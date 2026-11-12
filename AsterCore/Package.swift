@@ -7,11 +7,18 @@ let package = Package(
     products: [
         .library(name: "AsterCore", targets: ["AsterCore"]),
     ],
+    dependencies: [
+        // The only approved third-party dependency.
+        .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.0"),
+    ],
     targets: [
-        .target(name: "AsterCore"),
+        .target(
+            name: "AsterCore",
+            dependencies: [.product(name: "GRDB", package: "GRDB.swift")]
+        ),
         .testTarget(
             name: "AsterCoreTests",
-            dependencies: ["AsterCore"],
+            dependencies: ["AsterCore", .product(name: "GRDB", package: "GRDB.swift")],
             resources: [.copy("Fixtures")]
         ),
     ]

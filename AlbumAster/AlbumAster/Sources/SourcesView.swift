@@ -52,7 +52,7 @@ struct SourcesView: View {
         HStack(alignment: .bottom, spacing: 16) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Choose a").font(Typography.serif(34))
-                Text("Source").displayText(112).foregroundStyle(accent.accent).padding(.top, -6)
+                Text("Source").headlineText(112).foregroundStyle(accent.accent).padding(.top, 8)
             }
             Spacer()
             HStack(spacing: 18) {

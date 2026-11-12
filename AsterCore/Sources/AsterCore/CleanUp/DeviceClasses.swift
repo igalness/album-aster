@@ -90,6 +90,12 @@ extension CleanUp {
             (rule.brand, try! NSRegularExpression(pattern: "^(?:" + rule.pattern + ")", options: [.caseInsensitive]), rule.deviceClass)
         }
 
+    /// The device class for a camera group key (`Brand · Camera`).
+    public static func deviceClass(cameraKey: String) -> DeviceClass {
+        let parts = splitCameraKey(cameraKey)
+        return deviceClass(make: parts.brand, model: parts.camera)
+    }
+
     /// The device class for a raw make and model, from the built-in rules.
     public static func deviceClass(make: String?, model: String?) -> DeviceClass {
         guard let brand = brand(make: make, model: model), let camera = camera(make: make, model: model) else { return .unknown }

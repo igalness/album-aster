@@ -148,8 +148,12 @@ final class Library {
         lightroom.phase = .scanning(progress)
     }
 
+    /// Bumped after every scan, so open statistics know to reload.
+    private(set) var scanGeneration = 0
+
     private func finished(_ outcome: Phase) {
         scanTask = nil
+        scanGeneration += 1
         lightroom.phase = outcome
         refresh()
         FileHandle.standardError.write(Data("Album Aster: Lightroom scan ended: \(outcome), \(lightroom.photoCount) photos\n".utf8))

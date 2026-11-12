@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if CommandLine.arguments.contains("-rescanLightroom") { library.scanLightroom() }
             guard ScreenRenderer.isRequested else { return }
             ScreenRenderer.run(accent: Appearance().colors) { [library] in
-                ScreenRenderer.reviewScreens(library: library)
+                await ScreenRenderer.reviewScreens(library: library)
             }
         }
     }

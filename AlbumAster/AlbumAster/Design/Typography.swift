@@ -37,6 +37,12 @@ extension View {
         font(Typography.display(size)).textCase(.uppercase)
     }
 
+    /// Anton as a headline with the boards' tight line height (0.95): the
+    /// font's own line box is about half as tall again, so trim it.
+    func headlineText(_ size: CGFloat) -> some View {
+        displayText(size).padding(.vertical, -size * 0.2)
+    }
+
     /// Small labels: system font, upper case, tracked by `tracking` em.
     func labelText(_ size: CGFloat = 12, weight: Font.Weight = .semibold, tracking: CGFloat = 0.1) -> some View {
         font(Typography.body(size, weight: weight)).textCase(.uppercase).tracking(size * tracking)

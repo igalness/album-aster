@@ -1,0 +1,84 @@
+import Foundation
+import Testing
+@testable import AsterCore
+
+@Suite struct StatisticSummaryTests {
+    private func groups(_ pairs: [(String, Int)], unknown: Int = 0, unknownKey: String = "") -> [GroupCount] {
+        pairs.map { GroupCount(key: $0.0, value: Double($0.1), isUnknown: false) }
+            + (unknown > 0 ? [GroupCount(key: unknownKey, value: Double(unknown), isUnknown: true)] : [])
+    }
+
+    private var cameras: Statistic { Statistic.standard.first { $0.id == "cameras" }! }
+
+    @Test func eightStatisticsInStripOrder() {
+        #expect(Statistic.standard.map(\.title) == [
+            "Brands", "Cameras", "Phone cameras", "Lenses", "Focal ranges", "Focal lengths", "Years", "Countries",
+        ])
+        #expect(Statistic.standard.map(\.number) == Array(1...8))
+        let barOnly = Statistic.standard.filter { !$0.canSwitch }.map(\.id)
+        #expect(barOnly == ["focalLengths", "years"])
+        #expect(Statistic.standard.first { $0.id == "brands" }?.defaultChart == .pie)
+        #expect(Statistic.standard.first { $0.id == "cameras" }?.defaultChart == .bar)
+    }
+
+    @Test func totalsLeaveTheUnknownOut() {
+        let summary = StatisticSummary(groups: groups([("Nikon · D610", 30), ("Fujifilm · X-T5", 10)], unknown: 5), statistic: cameras, chart: .pie)
+        #expect(summary.total == 40)
+        #expect(summary.unknown == 5)
+        #expect(summary.listRows.map(\.share) == [0.75, 0.25])
+        #expect(summary.listRows.map(\.label) == ["D610", "X-T5"])
+    }
+
+    @Test func pieKeepsSevenAndFoldsTheRest() {
+        let pairs = (1...12).map { ("Nikon · D\($0)", 100 - $0) }
+        let summary = StatisticSummary(groups: groups(pairs), statistic: cameras, chart: .pie)
+        #expect(summary.chartRows.count == 8)
+        #expect(summary.chartRows.last?.isOther == true)
+        #expect(summary.chartRows.last?.value == (8...12).map { 100 - $0 }.reduce(0, +))
+        #expect(summary.listRows.count == 8)
+    }
+
+    @Test func barsKeepTheDimensionsTopN() {
+        let pairs = (1...20).map { ("Nikon · D\($0)", 100 - $0) }
+        let summary = StatisticSummary(groups: groups(pairs), statistic: cameras, chart: .bar)
+        #expect(summary.chartRows.count == 13)
+        #expect(summary.chartRows.last?.label == "Smaller items")
+        #expect(summary.listRows.count == 8)
+    }
+
+    @Test func orderedDimensionsKeepKeyOrderAndYearsFillGaps() {
+        let years = Statistic.standard.first { $0.id == "years" }!
+        let summary = StatisticSummary(groups: groups([("2019", 5), ("2016", 2), ("2021", 9)], unknown: 1, unknownKey: "undated"), statistic: years, chart: .bar)
+        #expect(summary.chartRows.map(\.key) == ["2016", "2017", "2018", "2019", "2020", "2021"])
+        #expect(summary.chartRows.map(\.value) == [2, 0, 0, 5, 0, 9])
+        #expect(summary.listRows.map(\.key) == ["2021", "2019", "2016"])
+        #expect(summary.unknown == 1)
+    }
+
+    @Test func labels() {
+        let ranges = Statistic.standard.first { $0.id == "focalRanges" }!
+        #expect(ranges.label(for: "<18") == "Under 18 mm")
+        #expect(ranges.label(for: "24-34") == "24–34 mm")
+        #expect(ranges.label(for: "400+") == "400 mm and over")
+        #expect(ranges.label(for: "unknown") == "Unknown focal range")
+        #expect(Statistic.standard.first { $0.id == "phoneCameras" }!.label(for: "backUltraWide") == "Back ultra wide")
+        #expect(Statistic.standard.first { $0.id == "focalLengths" }!.label(for: "24") == "24 mm")
+    }
+
+    @Test func lensBrandsComeFromTheCamerasThatUsedThem() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let store = try MediaStore.inMemory()
+        try store.importSource(LightroomSource(library: Fixture.library, workingDirectory: temp.url))
+        let brands = try Statistics(store: store).lensBrands()
+        #expect(brands["TAMRON SP 24-70mm F/2.8 Di VC USD G2 A032N"] == "Nikon")
+        #expect(brands["XF23mmF1.4 R LM WR"] == "Fujifilm")
+        #expect(brands["iPhone 13 front camera 2.71mm f/2.2"] == "Apple")
+    }
+
+    @Test func deviceClassFromACameraKey() {
+        #expect(CleanUp.deviceClass(cameraKey: "Nikon · D610") == .dslr)
+        #expect(CleanUp.deviceClass(cameraKey: "Apple · iPhone 13") == .phoneModern)
+        #expect(CleanUp.deviceClass(cameraKey: "Sony · Xperia V") == .phoneModern)
+    }
+}

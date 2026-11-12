@@ -1,0 +1,324 @@
+import AsterCore
+import SwiftUI
+
+/// Step two: one statistic at a time, as in `StatsPie.dc.html` and `StatsBar.dc.html`.
+struct StatisticsView: View {
+    @Bindable var model: StatisticsModel
+    var back: () -> Void = {}
+
+    @Environment(\.accentColors) private var accent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            topBar
+            StatisticStrip(selected: $model.selected)
+            if let summary = model.summary(for: model.selected) {
+                content(summary)
+            } else {
+                Text("Counting…").labelText().foregroundStyle(Theme.inkSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(EdgeInsets(top: 24, leading: 36, bottom: 24, trailing: 36))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.ground)
+        .foregroundStyle(Theme.ink)
+        .task { if !model.isLoaded { await model.load() } }
+        .onChange(of: model.selected) { model.hoveredKey = nil }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button(action: back) {
+                HStack(spacing: 8) {
+                    Text("←").accessibilityHidden(true)
+                    Text("Sources")
+                }
+                .labelText(13, tracking: 0.1)
+                .frame(minHeight: Theme.minHitTarget)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Spacer()
+            Text(model.sourceName).displayText(20).tracking(0.8)
+            Spacer()
+            Text("\(model.photoCount.formatted()) photos").labelText(12, weight: .regular, tracking: 0.12)
+                .foregroundStyle(Theme.inkSecondary)
+        }
+    }
+
+    private func content(_ summary: StatisticSummary) -> some View {
+        let statistic = model.selected
+        let style = model.chartStyle(for: statistic)
+        let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
+        let colors = palette.colors(for: summary.chartRows, style: style)
+            .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
+        return HStack(alignment: .top, spacing: 32) {
+            StatisticList(model: model, statistic: statistic, summary: summary, colors: colors)
+                .frame(width: 430)
+            ChartPanel(model: model, statistic: statistic, style: style, summary: summary, colors: colors)
+        }
+    }
+}
+
+// MARK: strip
+
+/// The numbered strip of statistics across the top.
+struct StatisticStrip: View {
+    @Binding var selected: Statistic
+    @Environment(\.accentColors) private var accent
+
+    var body: some View {
+        HStack(spacing: 22) {
+            ForEach(Statistic.standard) { statistic in
+                let on = statistic == selected
+                Button { selected = statistic } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(String(format: "%02d", statistic.number)).font(Typography.body(11, weight: .semibold))
+                        Text(statistic.title).displayText(19).tracking(0.57)
+                    }
+                    .foregroundStyle(on ? accent.accent : Theme.ink)
+                    .frame(minHeight: Theme.minHitTarget)
+                    .overlay(alignment: .bottom) { if on { Rectangle().fill(accent.accent).frame(height: 3) } }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.ink).frame(height: Theme.ruleWidth) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.ink).frame(height: Theme.ruleWidth) }
+    }
+}
+
+// MARK: list
+
+private struct StatisticList: View {
+    let model: StatisticsModel
+    let statistic: Statistic
+    let summary: StatisticSummary
+    let colors: [String: Color]
+
+    @Environment(\.accentColors) private var accent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Photos by").font(Typography.serif(28)).padding(.bottom, 6)
+                Text(statistic.headline).headlineText(statistic.headline.count > 10 ? 76 : 96)
+                    .foregroundStyle(accent.accent).lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if statistic.id == "focalLengths" {
+                LensPicker(model: model)
+            }
+            VStack(spacing: 0) {
+                ForEach(summary.listRows) { row in
+                    ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
+                            lensBrand: model.lensBrands[row.key], hovered: isHovered(row))
+                        .onHover { inside in
+                            if inside { model.hoveredKey = row.key } else if model.hoveredKey == row.key { model.hoveredKey = nil }
+                        }
+                }
+            }
+            VStack(spacing: 6) {
+                totalLine(model.lens == nil ? "Photos in this chart" : "Photos with this lens", summary.total)
+                if summary.unknown > 0 { totalLine(statistic.unknownLabel, summary.unknown) }
+            }
+        }
+    }
+
+    /// A list row lights for its own key, and "Smaller items" for any folded key.
+    private func isHovered(_ row: SummaryRow) -> Bool {
+        guard let hovered = model.hoveredKey else { return false }
+        if row.key == hovered { return true }
+        return row.isOther && !summary.listRows.contains { $0.key == hovered }
+    }
+
+    private func totalLine(_ label: String, _ value: Int) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(value.formatted()).monospacedDigit()
+        }
+        .labelText(12.5, weight: .regular, tracking: 0.06)
+        .foregroundStyle(Theme.inkSecondary)
+    }
+}
+
+private struct ListRow: View {
+    let statistic: Statistic
+    let row: SummaryRow
+    let color: Color
+    let lensBrand: String?
+    let hovered: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Rectangle().fill(color).frame(width: 14, height: 14)
+                .overlay(Rectangle().stroke(Theme.ink, lineWidth: 1))
+            icon
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.label).displayText(20).lineLimit(1).truncationMode(.middle)
+                if let subtitle { Text(subtitle).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary).lineLimit(1) }
+            }
+            Spacer(minLength: 8)
+            Text(row.value.formatted()).font(Typography.display(22)).monospacedDigit()
+            Text(row.share.formatted(.percent.precision(.fractionLength(1))))
+                .font(Typography.body(12.5)).monospacedDigit().foregroundStyle(Theme.inkSecondary)
+                .frame(width: 52, alignment: .trailing)
+        }
+        .padding(.vertical, subtitle == nil ? 8 : 4)
+        .padding(.horizontal, 6)
+        .background(hovered ? Theme.rule : .clear)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var hasIcons: Bool { ["cameras", "lenses", "phoneCameras"].contains(statistic.id) }
+
+    @ViewBuilder private var icon: some View {
+        if hasIcons {
+            if row.isOther {
+                GlyphView(glyph: .more, size: 28, lineWidth: 2)
+            } else if statistic.id == "cameras" {
+                let brand = CleanUp.splitCameraKey(row.key).brand
+                DeviceIcon(deviceClass: CleanUp.deviceClass(cameraKey: row.key), brand: brand, size: 28)
+            } else if statistic.id == "phoneCameras" {
+                GlyphView(glyph: .phoneLens, size: 28, lineWidth: 1.4)
+            } else {
+                let isPhone = lensBrand.map { _ in row.key.localizedCaseInsensitiveContains("camera") } ?? false
+                GlyphView(glyph: Glyph.forLens(row.key, isPhone: isPhone) ?? .prime, size: 28, lineWidth: 1.4)
+            }
+        }
+    }
+
+    private var subtitle: String? {
+        if row.isOther { return hasIcons ? "All other \(statistic.itemNoun)" : nil }
+        switch statistic.id {
+        case "cameras":
+            let deviceClass = CleanUp.deviceClass(cameraKey: row.key)
+            return [CleanUp.splitCameraKey(row.key).brand, deviceClass == .unknown ? nil : deviceClass.displayName]
+                .compactMap { $0 }.joined(separator: " · ")
+        case "lenses":
+            return lensBrand.map { "On \($0) cameras" }
+        default:
+            return nil
+        }
+    }
+}
+
+// MARK: chart panel
+
+private struct ChartPanel: View {
+    let model: StatisticsModel
+    let statistic: Statistic
+    let style: ChartStyle
+    let summary: StatisticSummary
+    let colors: [String: Color]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                readout
+                Spacer()
+                ChartSwitch(statistic: statistic, style: style) { model.setChartStyle($0, for: statistic) }
+            }
+            chart.frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(alignment: .bottom) {
+                Text(String(format: "%02d", statistic.number)).font(Typography.display(44))
+                Spacer()
+                Text(caption).labelText(12, weight: .regular, tracking: 0.12).foregroundStyle(Theme.panelInkSecondary)
+            }
+        }
+        .foregroundStyle(Theme.panelInk)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.panel)
+    }
+
+    @ViewBuilder private var chart: some View {
+        if summary.total == 0 {
+            Text(model.lens == nil ? "No photos with this field" : "No photos with this lens")
+                .labelText().foregroundStyle(Theme.panelInkSecondary)
+        } else if let kind = ChartKinds.kind(for: style), kind.canDraw(statistic) {
+            kind.makeChart(ChartInput(
+                statistic: statistic, rows: summary.chartRows, total: summary.total, colors: colors,
+                listKeys: Set(summary.listRows.filter { !$0.isOther }.map(\.key)),
+                hoveredKey: Binding(get: { model.hoveredKey }, set: { model.hoveredKey = $0 })
+            ))
+        }
+    }
+
+    /// Name, count and share of whatever the pointer is over.
+    @ViewBuilder private var readout: some View {
+        let rows = summary.chartRows + summary.listRows
+        if let key = model.hoveredKey, let row = rows.first(where: { $0.key == key }) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(row.label).displayText(20).lineLimit(1)
+                Text(row.value.formatted()).font(Typography.display(20)).monospacedDigit()
+                Text(row.share.formatted(.percent.precision(.fractionLength(1)))).font(Typography.body(13)).monospacedDigit()
+                    .foregroundStyle(Theme.panelInkSecondary)
+            }
+        } else {
+            GlyphView(glyph: .crosshair, size: 32, lineWidth: 1.8, color: Theme.panelInk)
+        }
+    }
+
+    private var caption: String {
+        switch (statistic.id, style) {
+        case ("years", _): return "One bar per year"
+        case ("focalLengths", _): return "One bar per focal length"
+        case ("focalRanges", .bar): return "In focal order"
+        default:
+            let shown = summary.chartRows.filter { !$0.isOther }.count
+            let folded = summary.chartRows.contains { $0.isOther }
+            return folded ? "\(Self.numberWord(shown)) largest, the rest grouped" : "Every \(statistic.headline.lowercased())"
+        }
+    }
+
+    static func numberWord(_ n: Int) -> String {
+        let words = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve",
+                     "Thirteen", "Fourteen", "Fifteen"]
+        return n < words.count ? words[n] : String(n)
+    }
+}
+
+/// The Pie / Bars switch on the panel. A style the statistic cannot use is shown greyed.
+private struct ChartSwitch: View {
+    let statistic: Statistic
+    let style: ChartStyle
+    let pick: (ChartStyle) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            option(.pie, "Pie")
+            option(.bar, "Bars")
+        }
+        .overlay(Rectangle().stroke(Theme.panelInk, lineWidth: Theme.ruleWidth))
+    }
+
+    @ViewBuilder private func option(_ option: ChartStyle, _ title: String) -> some View {
+        let on = option == style
+        let allowed = statistic.charts.contains(option)
+        Button { pick(option) } label: {
+            Text(title).labelText(12, tracking: 0.1)
+                .foregroundStyle(on ? Theme.ink : allowed ? Theme.panelInk : Theme.switchInactive)
+                .padding(.horizontal, 16)
+                .frame(minHeight: Theme.minHitTarget)
+                .background(on ? Theme.panelInk : .clear)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!allowed)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Placeholder until M2-05 adds the lens picker.
+struct LensPicker: View {
+    let model: StatisticsModel
+    var body: some View { EmptyView() }
+}

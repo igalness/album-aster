@@ -71,4 +71,28 @@ public struct Statistics: Sendable {
     private func placeholders(_ count: Int) -> String {
         Array(repeating: "?", count: count).joined(separator: ", ")
     }
+
+    /// For each lens, the clean brand of the cameras that took most of its
+    /// photos, so a lens is drawn in its camera brand's colour.
+    public func lensBrands(filters: FilterSet = FilterSet()) throws -> [String: String] {
+        var conditions = ["m.lens IS NOT NULL"]
+        var arguments: [any DatabaseValueConvertible] = []
+        if let sourceIds = filters.sourceIds {
+            conditions.append("m.source_id IN (\(placeholders(sourceIds.count)))")
+            arguments += sourceIds.sorted().map { $0 as any DatabaseValueConvertible }
+        }
+        let sql = """
+            SELECT m.lens AS lens, aster_brand(m.make_raw, m.model_raw) AS brand, COUNT(*) AS n
+            FROM media_item m WHERE \(conditions.joined(separator: " AND ")) AND brand IS NOT NULL
+            GROUP BY lens, brand ORDER BY lens, n DESC, brand
+            """
+        return try store.writer.read { db in
+            var brands: [String: String] = [:]
+            for row in try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)) {
+                let lens: String = row["lens"]
+                if brands[lens] == nil { brands[lens] = row["brand"] }
+            }
+            return brands
+        }
+    }
 }

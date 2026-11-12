@@ -1,0 +1,98 @@
+import AsterCore
+import Foundation
+
+/// The numbers behind the statistics screen for one source: grouped counts
+/// for every statistic, worked out off the main thread, plus which statistic
+/// and chart style are showing and what the pointer is over.
+@MainActor @Observable
+final class StatisticsModel {
+    let store: MediaStore
+    let sourceId: Int64
+    let sourceName: String
+    private(set) var photoCount = 0
+
+    var selected: Statistic
+    /// The key under the pointer, in the list or the chart.
+    var hoveredKey: String?
+    /// One lens for the focal lengths statistic; `nil` is all lenses.
+    var lens: String? {
+        didSet { if lens != oldValue { Task { await loadFocalLengths() } } }
+    }
+
+    private(set) var groups: [String: [GroupCount]] = [:]
+    private(set) var lensBrands: [String: String] = [:]
+    /// Clean brands, largest first: the order brand colours are handed out in.
+    private(set) var brandOrder: [String] = []
+    /// Every lens of the source, largest first, for the lens picker.
+    private(set) var lenses: [GroupCount] = []
+
+    private let defaults: UserDefaults
+
+    init(store: MediaStore, sourceId: Int64, sourceName: String, selected: Statistic = Statistic.standard[0], defaults: UserDefaults = .standard) {
+        self.store = store
+        self.sourceId = sourceId
+        self.sourceName = sourceName
+        self.selected = selected
+        self.defaults = defaults
+    }
+
+    private var filters: FilterSet { FilterSet(sourceIds: [sourceId]) }
+
+    /// Loads every statistic. Safe to await before rendering.
+    func load() async {
+        let store = store, filters = filters
+        let result = await Task.detached(priority: .userInitiated) { () -> ([String: [GroupCount]], [String: String], Int) in
+            let statistics = Statistics(store: store)
+            var groups: [String: [GroupCount]] = [:]
+            for statistic in Statistic.standard {
+                groups[statistic.id] = (try? statistics.groupedCounts(statistic.dimension, measure: statistic.measure, filters: filters)) ?? []
+            }
+            let brands = (try? statistics.lensBrands(filters: filters)) ?? [:]
+            let photos = filters.sourceIds.flatMap { ids in ids.first.flatMap { try? store.itemCount(inSource: $0, kind: .photo) } } ?? 0
+            return (groups, brands, photos)
+        }.value
+        groups = result.0
+        lensBrands = result.1
+        photoCount = result.2
+        brandOrder = (groups["brands"] ?? []).filter { !$0.isUnknown }.map(\.key)
+        lenses = (groups["lenses"] ?? []).filter { !$0.isUnknown }
+        if lens != nil { await loadFocalLengths() }
+    }
+
+    /// Reloads the focal lengths statistic for the picked lens.
+    func loadFocalLengths() async {
+        guard let statistic = Statistic.standard.first(where: { $0.id == "focalLengths" }) else { return }
+        var filters = filters
+        filters.lens = lens
+        let store = store
+        let groups = await Task.detached(priority: .userInitiated) {
+            (try? Statistics(store: store).groupedCounts(statistic.dimension, measure: statistic.measure, filters: filters)) ?? []
+        }.value
+        self.groups[statistic.id] = groups
+    }
+
+    // MARK: chart style, remembered per statistic
+
+    func chartStyle(for statistic: Statistic) -> ChartStyle {
+        guard let raw = defaults.string(forKey: "chartStyle.\(statistic.id)"), let style = ChartStyle(rawValue: raw),
+              statistic.charts.contains(style) else { return statistic.defaultChart }
+        return style
+    }
+
+    func setChartStyle(_ style: ChartStyle, for statistic: Statistic) {
+        guard statistic.charts.contains(style) else { return }
+        defaults.set(style.rawValue, forKey: "chartStyle.\(statistic.id)")
+        revision += 1
+    }
+
+    /// Bumped when a stored choice changes, so views re-read it.
+    private(set) var revision = 0
+
+    func summary(for statistic: Statistic) -> StatisticSummary? {
+        _ = revision
+        guard let groups = groups[statistic.id] else { return nil }
+        return StatisticSummary(groups: groups, statistic: statistic, chart: chartStyle(for: statistic))
+    }
+
+    var isLoaded: Bool { !groups.isEmpty }
+}

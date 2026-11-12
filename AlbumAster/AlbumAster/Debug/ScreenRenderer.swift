@@ -1,4 +1,5 @@
 import AppKit
+import AsterCore
 import SwiftUI
 
 /// Renders screens to PNG for review. Started by launching the app binary
@@ -54,12 +55,20 @@ enum ScreenRenderer {
     }
 
     /// The screens sent for review: one per screen of the app.
-    static func reviewScreens(library: Library) -> [Screen] {
+    static func reviewScreens(library: Library) async -> [Screen] {
         let window = CGSize(width: 1280, height: 820)
-        return [
+        var screens = [
             Screen(name: "00-design-reference", size: CGSize(width: 1280, height: 1560), view: AnyView(DesignReferenceSheet())),
             Screen(name: "01-sources", size: window, view: AnyView(SourcesView(library: library))),
         ]
+        guard let record = library.lightroom.record else { return screens }
+        for statistic in Statistic.standard {
+            let model = StatisticsModel(store: library.store, sourceId: record.id, sourceName: "Lightroom", selected: statistic)
+            await model.load()
+            let name = String(format: "%02d-%@-%@", statistic.number + 1, statistic.id, model.chartStyle(for: statistic).rawValue)
+            screens.append(Screen(name: name, size: window, view: AnyView(StatisticsView(model: model))))
+        }
+        return screens
     }
 
     enum RenderError: Error {

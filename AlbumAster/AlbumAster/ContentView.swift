@@ -13,6 +13,9 @@ enum Screen: Hashable {
 struct ContentView: View {
     let library: Library
     @State private var screen = Screen.sources
+    @State private var statistics: StatisticsModel?
+    /// The scan the open statistics were counted from.
+    @State private var statisticsGeneration = -1
 
     var body: some View {
         Group {
@@ -20,14 +23,21 @@ struct ContentView: View {
             case .sources:
                 SourcesView(
                     library: library,
-                    openStatistics: { screen = .statistics(sourceId: $0) },
+                    openStatistics: { id in
+                        // Keep the open statistic and lens unless a scan has changed the numbers.
+                        if statistics?.sourceId != id || statisticsGeneration != library.scanGeneration {
+                            statistics = StatisticsModel(store: library.store, sourceId: id, sourceName: "Lightroom",
+                                                         selected: statistics?.selected ?? Statistic.standard[0])
+                            statisticsGeneration = library.scanGeneration
+                        }
+                        screen = .statistics(sourceId: id)
+                    },
                     openAppearance: { screen = .appearance }
                 )
             case .statistics:
-                // M2-04 replaces this with the statistics view.
-                Button("← Sources") { screen = .sources }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Theme.ground)
+                if let statistics {
+                    StatisticsView(model: statistics) { screen = .sources }
+                }
             case .appearance:
                 // M2-06 replaces this with the appearance screen.
                 Button("← Sources") { screen = .sources }

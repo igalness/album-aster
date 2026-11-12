@@ -65,11 +65,19 @@ final class StatisticsModel {
         var filters = filters
         filters.lens = lens
         let store = store
-        let groups = await Task.detached(priority: .userInitiated) {
-            (try? Statistics(store: store).groupedCounts(statistic.dimension, measure: statistic.measure, filters: filters)) ?? []
+        let lens = lens
+        let (groups, crop) = await Task.detached(priority: .userInitiated) { () -> ([GroupCount], Double?) in
+            let statistics = Statistics(store: store)
+            let groups = (try? statistics.groupedCounts(statistic.dimension, measure: statistic.measure, filters: filters)) ?? []
+            let crop = lens.flatMap { try? statistics.cropFactor(forLens: $0, filters: filters) }
+            return (groups, crop)
         }.value
         self.groups[statistic.id] = groups
+        lensCropFactor = crop
     }
+
+    /// The crop factor the picked lens was used at, for its prime markers.
+    private(set) var lensCropFactor: Double?
 
     // MARK: chart style, remembered per statistic
 

@@ -68,6 +68,13 @@ enum ScreenRenderer {
             let name = String(format: "%02d-%@-%@", statistic.number + 1, statistic.id, model.chartStyle(for: statistic).rawValue)
             screens.append(Screen(name: name, size: window, view: AnyView(StatisticsView(model: model))))
         }
+        // Focal lengths with the Tamron 24-70 picked (M2-05).
+        let tamron = StatisticsModel(store: library.store, sourceId: record.id, sourceName: "Lightroom",
+                                     selected: Statistic.standard[5])
+        await tamron.load()
+        tamron.lens = "TAMRON SP 24-70mm F/2.8 Di VC USD G2 A032N"
+        await tamron.loadFocalLengths()
+        screens.append(Screen(name: "10-focalLengths-tamron-24-70", size: window, view: AnyView(StatisticsView(model: tamron))))
         return screens
     }
 

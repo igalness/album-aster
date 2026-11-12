@@ -95,4 +95,25 @@ public struct Statistics: Sendable {
             return brands
         }
     }
+
+    /// The crop factor a lens was used at: the median of its photos' 35mm
+    /// equivalent over the focal length as shot (derived equivalents
+    /// included). `nil` when none of its photos has both.
+    public func cropFactor(forLens lens: String, filters: FilterSet = FilterSet()) throws -> Double? {
+        var conditions = ["m.lens = ?", "m.focal_length > 0"]
+        var arguments: [any DatabaseValueConvertible] = [lens]
+        if let sourceIds = filters.sourceIds {
+            conditions.append("m.source_id IN (\(placeholders(sourceIds.count)))")
+            arguments += sourceIds.sorted().map { $0 as any DatabaseValueConvertible }
+        }
+        let sql = """
+            SELECT aster_focal35(m.make_raw, m.model_raw, m.focal_length, m.focal_length_35) / m.focal_length AS ratio
+            FROM media_item m WHERE \(conditions.joined(separator: " AND ")) AND ratio IS NOT NULL
+            ORDER BY ratio
+            """
+        let ratios = try store.writer.read { db in try Double.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)) }
+        guard !ratios.isEmpty else { return nil }
+        let middle = ratios.count / 2
+        return ratios.count.isMultiple(of: 2) ? (ratios[middle - 1] + ratios[middle]) / 2 : ratios[middle]
+    }
 }

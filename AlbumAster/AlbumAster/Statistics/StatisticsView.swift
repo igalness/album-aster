@@ -247,7 +247,9 @@ private struct ChartPanel: View {
             kind.makeChart(ChartInput(
                 statistic: statistic, rows: summary.chartRows, total: summary.total, colors: colors,
                 listKeys: Set(summary.listRows.filter { !$0.isOther }.map(\.key)),
-                hoveredKey: Binding(get: { model.hoveredKey }, set: { model.hoveredKey = $0 })
+                hoveredKey: Binding(get: { model.hoveredKey }, set: { model.hoveredKey = $0 }),
+                lensCropFactor: model.lensCropFactor,
+                lensPicked: statistic.id == "focalLengths" && model.lens != nil
             ))
         }
     }
@@ -262,6 +264,17 @@ private struct ChartPanel: View {
                 Text(row.share.formatted(.percent.precision(.fractionLength(1)))).font(Typography.body(13)).monospacedDigit()
                     .foregroundStyle(Theme.panelInkSecondary)
             }
+        } else if statistic.id == "focalLengths" {
+            HStack(spacing: 16) {
+                HStack(spacing: 8) { Rectangle().fill(Theme.panelInk).frame(width: 12, height: 12); Text("Photos") }
+                HStack(spacing: 8) {
+                    Rectangle().stroke(Theme.panelInkSecondary, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                        .frame(width: 16, height: 0.5)
+                    Text("Classic primes")
+                }
+            }
+            .labelText(12, weight: .regular, tracking: 0.08)
+            .foregroundStyle(Theme.panelInkSecondary)
         } else {
             GlyphView(glyph: .crosshair, size: 32, lineWidth: 1.8, color: Theme.panelInk)
         }
@@ -317,8 +330,61 @@ private struct ChartSwitch: View {
     }
 }
 
-/// Placeholder until M2-05 adds the lens picker.
+/// "All lenses" or one lens of the source, as in StatsBar.dc.html. A plain
+/// button opening a list, so it draws the same on screen and in a rendered image.
 struct LensPicker: View {
     let model: StatisticsModel
-    var body: some View { EmptyView() }
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Lens").labelText(12, weight: .regular, tracking: 0.12).foregroundStyle(Theme.inkSecondary)
+            Button { open.toggle() } label: {
+                HStack {
+                    Text(model.lens ?? "All lenses").font(Typography.body(14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Text("▾").font(Typography.body(13)).accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: Theme.minHitTarget)
+                .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Lens: \(model.lens ?? "All lenses")")
+            .popover(isPresented: $open, arrowEdge: .bottom) { list }
+        }
+    }
+
+    private var list: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                option(nil, "All lenses", count: nil)
+                ForEach(model.lenses, id: \.key) { group in
+                    option(group.key, group.key, count: Int(group.value))
+                }
+            }
+        }
+        .frame(width: 420, height: 420)
+        .background(Theme.ground)
+    }
+
+    private func option(_ lens: String?, _ title: String, count: Int?) -> some View {
+        Button {
+            model.lens = lens
+            open = false
+        } label: {
+            HStack {
+                Text(title).font(Typography.body(13, weight: lens == model.lens ? .semibold : .regular)).lineLimit(1)
+                Spacer()
+                if let count { Text(count.formatted()).font(Typography.body(12)).monospacedDigit().foregroundStyle(Theme.inkSecondary) }
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(lens == model.lens ? Theme.rule : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 }

@@ -82,3 +82,30 @@ import Testing
         #expect(CleanUp.deviceClass(cameraKey: "Sony · Xperia V") == .phoneModern)
     }
 }
+
+@Suite struct LensDetailTests {
+    let store: MediaStore
+
+    init() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        store = try MediaStore.inMemory()
+        try store.importSource(LightroomSource(library: Fixture.library, workingDirectory: temp.url))
+    }
+
+    @Test func cropFactorOfALensComesFromItsPhotos() throws {
+        let statistics = Statistics(store: store)
+        #expect(try statistics.cropFactor(forLens: "TAMRON SP 24-70mm F/2.8 Di VC USD G2 A032N") == 1.0)
+        // a13: 85 mm on the D500 recorded as 127 mm equivalent.
+        #expect(try statistics.cropFactor(forLens: "85.0 mm f/1.8").map { ($0 * 100).rounded() / 100 } == 1.49)
+        // a05 has no file value; the X-T5 crop factor fills it in.
+        #expect(try statistics.cropFactor(forLens: "XF33mmF1.4 R LM WR") == 1.5)
+        #expect(try statistics.cropFactor(forLens: "no such lens") == nil)
+    }
+
+    @Test func primeMarkersConvertToTheLensScale() {
+        let markers = CleanUp.primeMarkers(cropFactor: 1.5)
+        #expect(markers.map(\.equivalent) == [24, 28, 35, 50, 85, 135])
+        #expect(markers.first { $0.equivalent == 35 }.map { ($0.asShot * 100).rounded() / 100 } == 23.33)
+    }
+}

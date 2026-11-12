@@ -85,6 +85,17 @@ extension CleanUp {
         return (focalLength * factor * 10).rounded() / 10
     }
 
+    // MARK: prime markers
+
+    /// The classic prime focal lengths, in 35mm-equivalent millimetres.
+    public static let classicPrimes: [Double] = [24, 28, 35, 50, 85, 135]
+
+    /// Where the classic primes fall on a lens's own scale (focal length as
+    /// shot), for a lens used at `cropFactor`.
+    public static func primeMarkers(cropFactor: Double) -> [(equivalent: Double, asShot: Double)] {
+        classicPrimes.map { ($0, $0 / cropFactor) }
+    }
+
     // MARK: focal buckets
 
     /// Lower edges of the focal-range buckets, in millimetres (35mm equivalent).

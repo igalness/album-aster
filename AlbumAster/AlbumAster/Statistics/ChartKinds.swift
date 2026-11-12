@@ -12,8 +12,9 @@ struct ChartInput {
     /// Keys the list shows on their own; anything else is in its "Smaller items" row.
     let listKeys: Set<String>
     let hoveredKey: Binding<String?>
-    /// Extra marks drawn by a statistic, such as the focal lengths' prime markers.
-    var focalMarkers: [FocalMarker] = []
+    /// Focal lengths only: the picked lens's crop factor, or `nil` for all lenses.
+    var lensCropFactor: Double?
+    var lensPicked = false
 
     /// Whether `key` is lit by the current hover (everything is lit with no hover).
     func isLit(_ key: String) -> Bool {
@@ -24,13 +25,6 @@ struct ChartInput {
     }
 
     func color(_ row: SummaryRow) -> Color { colors[row.key] ?? Theme.panelInk }
-}
-
-/// A classic prime focal length marked on the focal lengths axis.
-struct FocalMarker: Hashable {
-    /// Where on the axis, in the bars' own units (focal length as shot).
-    let position: Double
-    let label: String
 }
 
 /// A registered way to draw a statistic. Adding a chart kind is one new
@@ -124,7 +118,12 @@ private struct PieChartView: View {
 struct BarChartKind: ChartKind {
     let style = ChartStyle.bar
     func canDraw(_ statistic: Statistic) -> Bool { statistic.charts.contains(.bar) }
-    func makeChart(_ input: ChartInput) -> AnyView { AnyView(BarChartView(input: input)) }
+    func makeChart(_ input: ChartInput) -> AnyView {
+        if input.statistic.dimension.id == Dimension.focalLength.id, input.lensPicked {
+            return AnyView(LensFocalLengthsView(input: input))
+        }
+        return AnyView(BarChartView(input: input))
+    }
 }
 
 private struct BarChartView: View {
@@ -179,6 +178,15 @@ private struct BarChartView: View {
                         .foregroundStyle(input.color(row))
                         .opacity(input.isLit(row.key) ? 1 : 0.3)
                 }
+                // All lenses: the classic primes, where those focal lengths were shot.
+                ForEach(primeKeys, id: \.self) { key in
+                    RuleMark(x: .value(input.statistic.headline, key))
+                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 5]))
+                        .foregroundStyle(Theme.panelInkSecondary)
+                        .annotation(position: .top, spacing: 2) {
+                            Text(key).font(Typography.display(16)).foregroundStyle(Theme.panelInkSecondary)
+                        }
+                }
             }
             .chartXScale(domain: keys)
             .chartXAxis {
@@ -203,6 +211,11 @@ private struct BarChartView: View {
         }
     }
 
+    private var primeKeys: [String] {
+        guard input.statistic.dimension.id == Dimension.focalLength.id else { return [] }
+        return CleanUp.classicPrimes.map { CleanUp.focalLengthKey($0) }.filter(keys.contains)
+    }
+
     /// With many bars, label only every n-th one so labels never collide.
     private var thinnedKeys: [String] {
         let step = max(1, Int((Double(keys.count) / 14).rounded(.up)))
@@ -220,5 +233,119 @@ private struct BarChartView: View {
         default:
             return label
         }
+    }
+}
+
+// MARK: one lens's focal lengths
+
+/// Focal lengths of one lens on a true millimetre scale, as in StatsBar.dc.html:
+/// bars placed by focal length as shot, the classic primes converted to this
+/// lens's scale, and the 35mm equivalent under each tick when it differs.
+private struct LensFocalLengthsView: View {
+    let input: ChartInput
+
+    private var crop: Double { input.lensCropFactor ?? 1 }
+    private var points: [(row: SummaryRow, mm: Double)] { input.rows.compactMap { row in Double(row.key).map { (row, $0) } } }
+    private var range: ClosedRange<Double> {
+        let values = points.map(\.mm)
+        guard let low = values.min(), let high = values.max() else { return 0...1 }
+        let pad = max(1, (high - low) * 0.04)
+        return (low - pad)...(high + pad)
+    }
+    private var markers: [(equivalent: Double, asShot: Double)] {
+        CleanUp.primeMarkers(cropFactor: crop).filter { range.contains($0.asShot) }
+    }
+    private var peak: Int { points.map(\.row.value).max() ?? 0 }
+    private var barWidth: CGFloat { points.count > 60 ? 4 : 10 }
+
+    var body: some View {
+        Chart {
+            ForEach(markers, id: \.equivalent) { marker in
+                RuleMark(x: .value("Focal length", marker.asShot))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 5]))
+                    .foregroundStyle(Theme.panelInkSecondary)
+                    .annotation(position: .top, spacing: 4) {
+                        Text(Self.format(marker.equivalent)).font(Typography.display(18)).foregroundStyle(Theme.panelInkSecondary)
+                    }
+            }
+            ForEach(points, id: \.row.key) { point in
+                BarMark(x: .value("Focal length", point.mm), y: .value("Photos", max(point.row.value, 0)), width: .fixed(barWidth))
+                    .foregroundStyle(input.color(point.row))
+                    .opacity(input.isLit(point.row.key) ? 1 : 0.3)
+                    .annotation(position: .top, spacing: 4) {
+                        if point.row.value * 2 >= peak {
+                            Text(point.row.value.formatted()).font(Typography.display(24)).foregroundStyle(Theme.panelInk)
+                        }
+                    }
+            }
+        }
+        .chartXScale(domain: range)
+        .chartXAxis {
+            AxisMarks(values: tickValues) { value in
+                AxisTick().foregroundStyle(Theme.panelInkSecondary)
+                AxisValueLabel(anchor: .top) {
+                    if let mm = value.as(Double.self) {
+                        VStack(spacing: 1) {
+                            Text(Self.format(mm)).font(Typography.body(12)).foregroundStyle(Theme.panelInk)
+                            if abs(crop - 1) > 0.05 {
+                                Text("\(Self.format(mm * crop)) eq").font(Typography.body(10.5)).foregroundStyle(Theme.panelInkSecondary)
+                            }
+                        }
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Theme.gridLine)
+                AxisValueLabel {
+                    Text((value.as(Int.self) ?? 0).formatted()).font(Typography.body(12)).foregroundStyle(Theme.panelInkSecondary)
+                }
+            }
+        }
+        .chartXAxisLabel(position: .bottom, alignment: .center) {
+            Text("Focal length as shot, mm").labelText(11, weight: .regular, tracking: 0.16).foregroundStyle(Theme.panelInkSecondary)
+        }
+        .chartLegend(.hidden)
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        guard case .active(let location) = phase, let plot = proxy.plotFrame.map({ geometry[$0] }),
+                              plot.contains(location), let mm: Double = proxy.value(atX: location.x - plot.minX) else {
+                            input.hoveredKey.wrappedValue = nil
+                            return
+                        }
+                        let nearest = points.min { abs($0.mm - mm) < abs($1.mm - mm) }
+                        input.hoveredKey.wrappedValue = nearest?.row.key
+                    }
+            }
+        }
+        .accessibilityLabel("Bar chart of photos by focal length for one lens")
+    }
+
+    /// The lens's shortest and longest focal lengths, the primes in range, and the busiest lengths.
+    private var tickValues: [Double] {
+        let values = points.map(\.mm)
+        guard let low = values.min(), let high = values.max() else { return [] }
+        var ticks = [low, high] + markers.map(\.asShot)
+        ticks += points.sorted { $0.row.value > $1.row.value }.prefix(3).map(\.mm)
+        // Drop ticks that would sit on top of each other.
+        let minGap = (high - low) / 14
+        var kept: [Double] = []
+        for tick in Set(ticks).sorted() {
+            if let last = kept.last, tick - last < minGap {
+                // The longest focal length always keeps its tick.
+                if tick == high && kept.count > 1 { kept[kept.count - 1] = tick }
+                continue
+            }
+            kept.append(tick)
+        }
+        return kept
+    }
+
+    static func format(_ mm: Double) -> String {
+        mm < 10 ? String(format: "%.1f", mm) : String(Int(mm.rounded()))
     }
 }

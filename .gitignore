@@ -1,0 +1,27 @@
+# macOS
+.DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+Package.resolved.orig
+
+# Never commit a real Lightroom library or catalog.
+# The synthetic test fixture is allowed explicitly.
+*.lrlibrary
+!**/Fixtures/Fixture.lrlibrary/
+*.mcat-wal
+*.mcat-shm

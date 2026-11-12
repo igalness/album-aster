@@ -47,3 +47,7 @@ swift run -c release aster-scan ~/Pictures/"Lightroom Library.lrlibrary"
 ```
 
 Add `--lens "<lens name>"` to also print the focal lengths of one lens.
+
+## Review screenshots
+
+`scripts/render-screens.sh [folder]` builds the Debug app and renders the sources grid, every statistic in both chart styles, the focal lengths of one lens, a linked hover and the appearance screen to PNG files (default `../pm/m2-screens`). They are drawn by the app's own views from the library the app has already scanned, so scan one in the app first.

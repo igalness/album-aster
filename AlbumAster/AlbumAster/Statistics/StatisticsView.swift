@@ -9,7 +9,7 @@ struct StatisticsView: View {
     @Environment(\.accentColors) private var accent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 14) {
             topBar
             StatisticStrip(selected: $model.selected)
             if let summary = model.summary(for: model.selected) {
@@ -19,7 +19,7 @@ struct StatisticsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(EdgeInsets(top: 24, leading: 36, bottom: 24, trailing: 36))
+        .padding(EdgeInsets(top: 18, leading: 36, bottom: 24, trailing: 36))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.ground)
         .foregroundStyle(Theme.ink)
@@ -107,8 +107,9 @@ private struct StatisticList: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Photos by").font(Typography.serif(28)).padding(.bottom, 6)
-                Text(statistic.headline).headlineText(statistic.headline.count > 10 ? 76 : 96)
-                    .foregroundStyle(accent.accent).lineLimit(1)
+                // Never truncated: a long headline scales down to fit the column.
+                Text(statistic.headline).headlineText(96)
+                    .foregroundStyle(accent.accent).lineLimit(1).minimumScaleFactor(0.4)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if statistic.id == "focalLengths" {
@@ -157,11 +158,11 @@ private struct ListRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Rectangle().fill(color).frame(width: 14, height: 14)
-                .overlay(Rectangle().stroke(Theme.ink, lineWidth: 1))
+            SwatchChip(color: color)
             icon
             VStack(alignment: .leading, spacing: 1) {
-                Text(row.label).displayText(20).lineLimit(1).truncationMode(.middle)
+                // Long names wrap to a second line instead of losing their middle.
+                Text(row.label).displayText(20).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 if let subtitle { Text(subtitle).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary).lineLimit(1) }
             }
             Spacer(minLength: 8)
@@ -386,5 +387,17 @@ struct LensPicker: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A series swatch on a small paper chip, so every colour, black included,
+/// reads as a colour on the black ground.
+struct SwatchChip: View {
+    let color: Color
+
+    var body: some View {
+        Rectangle().fill(Theme.panel).frame(width: 20, height: 20)
+            .overlay(Rectangle().fill(color).frame(width: 12, height: 12))
+            .accessibilityHidden(true)
     }
 }

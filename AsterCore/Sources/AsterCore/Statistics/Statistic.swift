@@ -59,6 +59,7 @@ public struct Statistic: Sendable, Hashable, Identifiable {
         case Dimension.phoneCamera.id: return PhoneCamera(rawValue: key)?.displayName ?? key
         case Dimension.focalRange.id, Dimension.focalRangeFileOnly.id: return Self.focalRangeLabel(key)
         case Dimension.focalLength.id: return "\(key) mm"
+        case Dimension.lens.id: return CleanUp.phoneLensLabel(key) ?? key
         default: return key
         }
     }

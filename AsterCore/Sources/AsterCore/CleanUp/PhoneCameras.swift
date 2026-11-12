@@ -36,7 +36,13 @@ extension CleanUp {
     /// raises the equivalent without changing the lens. `nil` for a phone
     /// photo with no lens name, and for anything that is not a phone.
     public static func phoneCamera(make: String?, model: String?, lens: String?, focalLength: Double?) -> PhoneCamera? {
-        guard deviceClass(make: make, model: model).isPhone, let lens = nonBlank(lens)?.lowercased() else { return nil }
+        guard deviceClass(make: make, model: model).isPhone, let lens = nonBlank(lens) else { return nil }
+        return classifyPhoneLens(lens, focalLength: focalLength, camera: camera(make: make, model: model) ?? "")
+    }
+
+    /// The rule shared by `phoneCamera` and `phoneLensLabel`.
+    static func classifyPhoneLens(_ lensName: String, focalLength: Double?, camera: String) -> PhoneCamera? {
+        let lens = lensName.lowercased()
         if lens.contains("front") { return .front }
         guard lens.contains("back") else { return nil }
         if lens.contains("telephoto") { return .backTelephoto }
@@ -44,11 +50,27 @@ extension CleanUp {
         guard let millimetres = lensMillimetres(lens) ?? focalLength, millimetres > 0 else { return .backMain }
         if millimetres < ultraWideBelowMillimetres { return .backUltraWide }
         if millimetres >= telephotoFromMillimetres { return .backTelephoto }
-        let camera = camera(make: make, model: model) ?? ""
         if shortTelephotos.contains(where: { camera.hasPrefix($0.modelPrefix) && abs($0.millimetres - millimetres) < 0.05 }) {
             return .backTelephoto
         }
         return .backMain
+    }
+
+    /// A short name for an Apple phone or tablet lens: the device, then which
+    /// camera. "iPhone 13 back dual wide camera 1.54mm f/2.4" → "iPhone 13 · ultra wide".
+    /// `nil` for any other lens.
+    public static func phoneLensLabel(_ lens: String) -> String? {
+        guard lens.hasPrefix("iPhone") || lens.hasPrefix("iPad"),
+              let side = lens.range(of: #" (front|back) "#, options: .regularExpression) else { return nil }
+        let device = String(lens[..<side.lowerBound])
+        guard let kind = classifyPhoneLens(lens, focalLength: nil, camera: device) else { return nil }
+        let word = switch kind {
+        case .front: "front"
+        case .backUltraWide: "ultra wide"
+        case .backMain: "main"
+        case .backTelephoto: "telephoto"
+        }
+        return device + cameraKeySeparator + word
     }
 
     /// The actual focal length written in a lens name: "… 5.1mm f/1.6" → 5.1.

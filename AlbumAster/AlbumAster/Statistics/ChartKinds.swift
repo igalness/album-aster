@@ -170,6 +170,7 @@ private struct BarChartView: View {
                     }
                 }
             }
+            .chartXScale(domain: 0...axis.upper)
             .chartXAxis { valueAxis }
         } else {
             Chart {
@@ -198,12 +199,16 @@ private struct BarChartView: View {
                     }
                 }
             }
+            .chartYScale(domain: 0...axis.upper)
             .chartYAxis { valueAxis }
         }
     }
 
+    /// Ends at the next sensible step above the largest bar.
+    private var axis: ValueAxis { ValueAxis(maximum: input.rows.map(\.value).max() ?? 0) }
+
     private var valueAxis: some AxisContent {
-        AxisMarks(values: .automatic(desiredCount: 4)) { value in
+        AxisMarks(values: axis.ticks) { value in
             AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Theme.gridLine)
             AxisValueLabel {
                 Text((value.as(Int.self) ?? 0).formatted()).font(Typography.body(12)).foregroundStyle(Theme.panelInkSecondary)
@@ -296,8 +301,9 @@ private struct LensFocalLengthsView: View {
                 }
             }
         }
+        .chartYScale(domain: 0...ValueAxis(maximum: peak).upper)
         .chartYAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { value in
+            AxisMarks(values: ValueAxis(maximum: peak).ticks) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Theme.gridLine)
                 AxisValueLabel {
                     Text((value.as(Int.self) ?? 0).formatted()).font(Typography.body(12)).foregroundStyle(Theme.panelInkSecondary)

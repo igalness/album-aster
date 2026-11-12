@@ -19,18 +19,32 @@ public struct ScanReport: Sendable {
         ("byCountry", .country),
     ]
 
-    /// Photos with a value in each field, the way the reference counts them.
+    /// Photos with a value in each field. An empty or blank string is a
+    /// missing value, the same as no value at all.
     static let coverageColumns: [(key: String, condition: String)] = [
-        ("captureDate", "m.capture_date IS NOT NULL"),
-        ("make", "m.make_raw IS NOT NULL"),
-        ("model", "m.model_raw IS NOT NULL"),
-        ("lens", "m.lens IS NOT NULL"),
+        ("captureDate", "NULLIF(TRIM(m.capture_date), '') IS NOT NULL"),
+        ("make", "NULLIF(TRIM(m.make_raw), '') IS NOT NULL"),
+        ("model", "NULLIF(TRIM(m.model_raw), '') IS NOT NULL"),
+        ("lens", "NULLIF(TRIM(m.lens), '') IS NOT NULL"),
         ("focalLength", "m.focal_length IS NOT NULL"),
         ("focal35", "m.focal_length_35 IS NOT NULL"),
         ("fNumber", "m.aperture IS NOT NULL"),
         ("iso", "m.iso IS NOT NULL"),
         ("location", "(m.latitude IS NOT NULL OR m.country_name IS NOT NULL)"),
     ]
+
+    /// Photos in `store` with a value in each of `coverageColumns`.
+    static func fieldCoverage(in store: MediaStore) throws -> [String: Int] {
+        try store.writer.read { db in
+            var coverage: [String: Int] = [:]
+            for (key, condition) in coverageColumns {
+                coverage[key] = try Int.fetchOne(
+                    db, sql: "SELECT COUNT(*) FROM media_item m WHERE m.media_kind = 'photo' AND \(condition)"
+                ) ?? 0
+            }
+            return coverage
+        }
+    }
 
     public static func scan(library: URL, workingDirectory: URL) throws -> ScanReport {
         let start = ContinuousClock.now
@@ -41,15 +55,7 @@ public struct ScanReport: Sendable {
         for (key, dimension) in dimensionKeys {
             groups[key] = try statistics.groupedCounts(dimension)
         }
-        let coverage = try store.writer.read { db in
-            var coverage: [String: Int] = [:]
-            for (key, condition) in coverageColumns {
-                coverage[key] = try Int.fetchOne(
-                    db, sql: "SELECT COUNT(*) FROM media_item m WHERE m.media_kind = 'photo' AND \(condition)"
-                ) ?? 0
-            }
-            return coverage
-        }
+        let coverage = try fieldCoverage(in: store)
         let elapsed = ContinuousClock.now - start
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
         return ScanReport(summary: result.summary, scanSeconds: seconds, groups: groups, coverage: coverage)

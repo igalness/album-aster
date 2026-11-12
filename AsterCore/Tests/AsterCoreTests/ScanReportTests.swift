@@ -45,6 +45,26 @@ import Testing
         #expect(report["accountFolder"] as? String == "0123456789abcdef0123456789abcdef")
     }
 
+    @Test func coverageTreatsEmptyStringsAsMissing() throws {
+        let store = try MediaStore.inMemory()
+        var blank = MediaItem(sourceItemId: "blank", kind: .photo)
+        blank.captureDate = ""
+        blank.makeRaw = " "
+        blank.modelRaw = ""
+        blank.lens = ""
+        var full = MediaItem(sourceItemId: "full", kind: .photo)
+        full.captureDate = "2020-01-01T00:00:00"
+        full.makeRaw = "Apple"
+        full.modelRaw = "iPhone 13"
+        full.lens = "iPhone 13 front camera 2.71mm f/2.2"
+        try store.importSource(ListSource(location: "l", items: [blank, full]))
+        let coverage = try ScanReport.fieldCoverage(in: store)
+        #expect(coverage["captureDate"] == 1)
+        #expect(coverage["make"] == 1)
+        #expect(coverage["model"] == 1)
+        #expect(coverage["lens"] == 1)
+    }
+
     @Test func jsonIsStableAndSorted() throws {
         let temp = try TemporaryDirectory()
         defer { temp.cleanUp() }

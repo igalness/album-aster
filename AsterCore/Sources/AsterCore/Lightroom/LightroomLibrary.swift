@@ -129,10 +129,11 @@ public enum LightroomLibrary {
 
     /// Copies the `.mcat` with its `-wal` and `-shm` siblings. If any of them
     /// changes size or modification date during the copy, it tries again.
-    static func copyCatalog(_ catalog: URL, into folder: URL, attempts: Int = 3) throws -> URL {
+    /// Also used for the Photos library's database, under its own `name`.
+    static func copyCatalog(_ catalog: URL, into folder: URL, name: String = catalogName, attempts: Int = 3) throws -> URL {
         let fm = FileManager.default
         let sources = ["", "-wal", "-shm"].map { URL(filePath: catalog.path + $0) }
-        let destination = folder.appending(path: catalogName)
+        let destination = folder.appending(path: name)
 
         for _ in 0..<attempts {
             try? fm.removeItem(at: folder)

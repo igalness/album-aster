@@ -162,7 +162,9 @@ final class Library {
     /// Lightroom library or a folder. Keeps a read-only bookmark so later
     /// launches need no dialog, and scans it.
     func open(_ url: URL) {
-        if url.pathExtension.lowercased() == "lrlibrary" {
+        if url.pathExtension.lowercased() == "photoslibrary" {
+            openPhotosLibrary(url)
+        } else if url.pathExtension.lowercased() == "lrlibrary" {
             openLightroom(url)
         } else if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             addFolder(url)
@@ -307,11 +309,79 @@ final class Library {
                 outcome = .failed("Apple Photos could not be read. Try the scan again.")
             }
             await self?.finished("applePhotos", outcome, detail: " (pass one \(ContinuousClock.now - start))")
-            await self?.startHeaderPass(userAsked: false)
+            await self?.fillFromPhotosDatabase { [weak self] in self?.startHeaderPass(userAsked: false) }
         }
     }
 
     private func setPhotosAccess(_ access: PhotoKitLibrary.Access) { photosAccess = access }
+
+    // MARK: Apple Photos camera details from the library's database (M4-01)
+
+    static let photosLibraryBookmarkKey = "photosLibrary.bookmark"
+    /// Whether the user has given Album Aster the Photos library file to read camera details from.
+    var hasPhotosLibraryFile: Bool { defaults.data(forKey: Self.photosLibraryBookmarkKey) != nil }
+    private(set) var photosDatabaseMessage: String?
+
+    /// Shows the open dialog in ~/Pictures for "Photos Library.photoslibrary".
+    func choosePhotosLibraryFile() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose your Photos library"
+        panel.message = "Pick \u{201C}Photos Library.photoslibrary\u{201D} to read camera details for photos stored in iCloud. Album Aster only reads it."
+        panel.prompt = "Choose"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.treatsFilePackagesAsDirectories = false
+        panel.directoryURL = URL.picturesDirectory
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        open(url)
+    }
+
+    private func openPhotosLibrary(_ url: URL) {
+        if let data = Self.bookmark(url) { defaults.set(data, forKey: Self.photosLibraryBookmarkKey) }
+        fillFromPhotosDatabase()
+    }
+
+    /// Reads camera details for every photo still without them from a copy of
+    /// the Photos library's database. Runs before pass two, which then only
+    /// has the rest to do.
+    func fillFromPhotosDatabase(then continuation: (@MainActor () -> Void)? = nil) {
+        guard let data = defaults.data(forKey: Self.photosLibraryBookmarkKey),
+              let url = resolve(data, refresh: { [defaults] in defaults.set($0, forKey: Self.photosLibraryBookmarkKey) }),
+              let sourceId = applePhotos.record?.id else {
+            continuation?()
+            return
+        }
+        let store = store
+        let workingDirectory = FileManager.default.temporaryDirectory
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            let start = ContinuousClock.now
+            var message: String?
+            var log: String
+            do {
+                let result = try PhotosDatabase.read(url, workingDirectory: workingDirectory)
+                let filled = try PhotosDatabase.fill(store: store, sourceId: sourceId, details: result.details)
+                log = "Photos database (schema \(result.schemaVersion ?? "?")): \(result.details.count) assets with details, \(filled) photos filled in \(ContinuousClock.now - start)"
+            } catch PhotosDatabaseError.unknownSchema(let detail) {
+                message = "This Photos library has a format Album Aster does not know, so camera details come from files only."
+                log = "Photos database refused: \(detail)"
+            } catch {
+                message = "The Photos library could not be read. Camera details come from files only."
+                log = "Photos database failed: \(error)"
+            }
+            FileHandle.standardError.write(Data("Album Aster: \(log)\n".utf8))
+            await self?.photosDatabaseFinished(message, continuation: continuation)
+        }
+    }
+
+    private func photosDatabaseFinished(_ message: String?, continuation: (@MainActor () -> Void)?) {
+        photosDatabaseMessage = message
+        refresh()
+        headerGeneration += 1
+        scanGeneration += 1
+        continuation?()
+    }
 
     /// Runs pass two over every photo that still needs a header, unless the
     /// user paused it (then `userAsked` resumes it).

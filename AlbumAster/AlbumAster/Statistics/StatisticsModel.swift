@@ -29,9 +29,9 @@ final class StatisticsModel {
 
     /// A note for statistics that need file headers while some Apple Photos have none.
     func headerNote(for statistic: Statistic) -> String? {
-        guard let coverage = headerCoverage, coverage.read < coverage.photos,
+        guard let coverage = headerCoverage, coverage.withDetails < coverage.photos,
               ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths"].contains(statistic.id) else { return nil }
-        var note = "Apple Photos camera details from \(coverage.read.formatted()) of \(coverage.photos.formatted()) photos"
+        var note = "Apple Photos camera details for \(coverage.withDetails.formatted()) of \(coverage.photos.formatted()) photos"
         if coverage.notLocal > 0 { note += " · \(coverage.notLocal.formatted()) are in iCloud and not read yet" }
         if coverage.pending > 0 { note += " · still reading" }
         return note

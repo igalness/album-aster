@@ -45,7 +45,7 @@ public struct PhotoAsset: Sendable, Hashable {
     /// a cached item for the same unchanged asset, its header fields carry over.
     public func passOneItem(cached: MediaItem?) -> MediaItem {
         if let cached, cached.attributes[ApplePhotosHeader.stampKey] == .text(stamp),
-           cached.attributes[ApplePhotosHeader.stateKey] == .text(ApplePhotosHeader.State.read.rawValue) {
+           let state = ApplePhotosHeader.state(of: cached), state == .read || state == .library {
             return cached
         }
         var item = MediaItem(sourceItemId: id, kind: flags.contains(.screenshot) ? .screenshot : kind)
@@ -88,6 +88,8 @@ public enum ApplePhotosHeader {
         case notLocal
         /// The file could not be read as an image.
         case failed
+        /// Camera details came from the Photos library's own database.
+        case library
     }
 
     /// Photos (not videos or screenshots) whose header is not read yet.
@@ -104,7 +106,7 @@ public enum ApplePhotosHeader {
 
     /// The pass-one item with the header's camera, lens, exposure and the
     /// camera's local capture time added. Location stays from Photos unless it had none.
-    public static func merge(header: MediaItem, into item: MediaItem) -> MediaItem {
+    public static func merge(header: MediaItem, into item: MediaItem, state: State = .read) -> MediaItem {
         var merged = item
         merged.makeRaw = header.makeRaw
         merged.modelRaw = header.modelRaw
@@ -126,7 +128,7 @@ public enum ApplePhotosHeader {
         merged.fileFormat = header.fileFormat ?? item.fileFormat
         merged.fileSize = header.fileSize ?? item.fileSize
         for (key, value) in header.attributes { merged.attributes[key] = value }
-        merged.attributes[stateKey] = .text(State.read.rawValue)
+        merged.attributes[stateKey] = .text(state.rawValue)
         return merged
     }
 

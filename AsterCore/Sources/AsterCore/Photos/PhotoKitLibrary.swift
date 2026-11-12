@@ -168,9 +168,14 @@ public enum ApplePhotosHeaderPass {
         /// Original in iCloud only: not read, not downloaded.
         public var notLocal = 0
         public var failed = 0
-        public var photos: Int { read + pending + notLocal + failed }
+        /// Camera details from the Photos library's database instead of the file.
+        public var fromLibrary = 0
+        public var photos: Int { read + pending + notLocal + failed + fromLibrary }
+        /// Photos with camera details, from either route.
+        public var withDetails: Int { read + fromLibrary }
 
-        public init(read: Int = 0, pending: Int = 0, notLocal: Int = 0, failed: Int = 0) {
+        public init(read: Int = 0, pending: Int = 0, notLocal: Int = 0, failed: Int = 0, fromLibrary: Int = 0) {
+            self.fromLibrary = fromLibrary
             self.read = read
             self.pending = pending
             self.notLocal = notLocal
@@ -192,6 +197,7 @@ public enum ApplePhotosHeaderPass {
                 case .read: coverage.read += n
                 case .notLocal: coverage.notLocal += n
                 case .failed: coverage.failed += n
+                case .library: coverage.fromLibrary += n
                 case nil: coverage.pending += n
                 }
             }

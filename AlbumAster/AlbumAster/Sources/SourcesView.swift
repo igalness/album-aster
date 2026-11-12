@@ -280,9 +280,20 @@ private struct ApplePhotosTile: View {
                 default:
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
                          status: limited + Self.doneStatus(state, coverage), filled: true) {
-                        HStack(spacing: 8) {
-                            TileButton("Rescan", style: .outlineDark) { library.scanApplePhotos() }
-                            TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
+                        VStack(alignment: .leading, spacing: 6) {
+                            if coverage.notLocal > 0 && !library.hasPhotosLibraryFile {
+                                Button("Add camera details from iCloud photos…") { library.choosePhotosLibraryFile() }
+                                    .buttonStyle(.plain)
+                                    .labelText(11, tracking: 0.08)
+                                    .underline()
+                                    .foregroundStyle(Theme.panelInk)
+                                    .frame(minHeight: 28)
+                                    .help("Reads camera details from your Photos library's own database. Nothing is downloaded.")
+                            }
+                            HStack(spacing: 8) {
+                                TileButton("Rescan", style: .outlineDark) { library.scanApplePhotos() }
+                                TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
+                            }
                         }
                     }
                 }
@@ -298,6 +309,7 @@ private struct ApplePhotosTile: View {
 
     static func doneStatus(_ state: Library.SourceState, _ coverage: ApplePhotosHeaderPass.Coverage) -> String {
         var parts = ["\(state.photoCount.formatted()) photos"]
+        parts.append("camera details for \(coverage.withDetails.formatted())")
         if coverage.notLocal > 0 { parts.append("\(coverage.notLocal.formatted()) in iCloud, not read yet") }
         return parts.joined(separator: " · ")
     }

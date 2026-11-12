@@ -62,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // Debug: scan Apple Photos at launch (pass one, then pass two).
             if CommandLine.arguments.contains("-scanApplePhotos") { library.scanApplePhotos() }
+            // Debug: show an error state without causing it, e.g. -simulate photos-denied.
+            if let index = CommandLine.arguments.firstIndex(of: "-simulate"), index + 1 < CommandLine.arguments.count {
+                library.simulate(CommandLine.arguments[index + 1])
+            }
             // Debug: rescan the remembered library at launch, to check the bookmark needs no dialog.
             if CommandLine.arguments.contains("-rescanLightroom") { library.scanLightroom() }
             guard ScreenRenderer.isRequested else { return }

@@ -62,6 +62,41 @@ final class Library {
     /// Bumped every few header batches, so open statistics can refresh as charts fill in.
     private(set) var headerGeneration = 0
     static let headerPausedKey = "applePhotos.headerPaused"
+
+    /// Messages shown above the grid, newest first.
+    private(set) var notices: [Notice] = []
+
+    func post(_ notice: Notice) {
+        notices.removeAll { $0.id == notice.id }
+        notices.insert(notice, at: 0)
+    }
+
+    func dismiss(_ notice: Notice) { notices.removeAll { $0.id == notice.id } }
+
+    /// Does what a notice's button says.
+    func perform(_ notice: Notice) {
+        dismiss(notice)
+        switch notice.action {
+        case .scanAgain(let id), .resume(let id): scan(id)
+        case .openPhotosSettings: NSWorkspace.shared.open(Notice.photosSettingsURL)
+        case nil: break
+        }
+    }
+
+    // A scan marks itself as running in the defaults; one still marked at
+    // launch was interrupted.
+    private static func runningKey(_ id: String) -> String { "scanRunning.\(id)" }
+
+    private func markRunning(_ id: String, _ running: Bool) {
+        defaults.set(running, forKey: Self.runningKey(id))
+    }
+
+    private func noticeInterruptedScans() {
+        for state in all where defaults.bool(forKey: Self.runningKey(state.id)) {
+            post(.interrupted(state.name, sourceId: state.id))
+            markRunning(state.id, false)
+        }
+    }
     private var scanTasks: [String: Task<Void, Never>] = [:]
     /// Bumped after every scan, so open statistics know to reload.
     private(set) var scanGeneration = 0
@@ -87,6 +122,7 @@ final class Library {
             resolve(data, refresh: nil).map { url in SourceState(id: Self.folderId(url), kind: .folder, url: url) }
         }
         refresh()
+        noticeInterruptedScans()
         resumeHeaderPassIfNeeded()
     }
 
@@ -241,6 +277,8 @@ final class Library {
             return
         }
         update(id) { $0.phase = .scanning(nil) }
+        markRunning(id, true)
+        dismissNotices(for: id)
         let store = store
         let kind = state.kind
         let workingDirectory = FileManager.default.temporaryDirectory
@@ -270,6 +308,8 @@ final class Library {
                 outcome = .idle
             } catch {
                 outcome = .failed(Self.message(for: error, kind: kind))
+                let name = state.name
+                await self?.post(Self.notice(for: error, name: name, sourceId: id, kind: kind))
             }
             await self?.finished(id, outcome, detail: detail)
         }
@@ -283,16 +323,18 @@ final class Library {
     func scanApplePhotos() {
         guard !applePhotos.isScanning else { return }
         applePhotos.phase = .scanning(nil)
+        markRunning(applePhotos.id, true)
+        dismissNotices(for: applePhotos.id)
         let store = store
         scanTasks[applePhotos.id] = Task.detached(priority: .userInitiated) { [weak self] in
             let access = await PhotoKitLibrary.requestAccess()
             await self?.setPhotosAccess(access)
             guard access == .full || access == .limited else {
-                await self?.finished("applePhotos", .failed(
-                    "Album Aster has no access to Photos. Turn it on in System Settings › Privacy & Security › Photos."
-                ), detail: "")
+                await self?.post(.photosDenied)
+                await self?.finished("applePhotos", .failed("No access to Photos"), detail: "")
                 return
             }
+            if access == .limited { await self?.post(.photosLimited) }
             let start = ContinuousClock.now
             let outcome: Phase
             do {
@@ -306,7 +348,8 @@ final class Library {
             } catch is CancellationError {
                 outcome = .idle
             } catch {
-                outcome = .failed("Apple Photos could not be read. Try the scan again.")
+                outcome = .failed("Scan failed")
+                await self?.post(.couldNotRead("Apple Photos", sourceId: "applePhotos", isFolder: false))
             }
             await self?.finished("applePhotos", outcome, detail: " (pass one \(ContinuousClock.now - start))")
             await self?.fillFromPhotosDatabase { [weak self] in self?.startHeaderPass(userAsked: false) }
@@ -449,7 +492,25 @@ final class Library {
         update(id) { if $0.isScanning { $0.phase = .scanning(progress) } }
     }
 
+    private func dismissNotices(for id: String) {
+        notices.removeAll { notice in
+            switch notice.action {
+            case .scanAgain(let sourceId), .resume(let sourceId): sourceId == id
+            default: notice.id == "lightroom-format" && id == lightroom.id
+            }
+        }
+    }
+
+    nonisolated static func notice(for error: Error, name: String, sourceId: String, kind: Kind) -> Notice {
+        switch error {
+        case LightroomError.unsupportedSchemaVersion(let version): .unknownLightroomFormat(version)
+        case LightroomError.catalogChangedDuringCopy: .lightroomBusy(sourceId: sourceId)
+        default: .couldNotRead(name, sourceId: sourceId, isFolder: kind == .folder)
+        }
+    }
+
     private func finished(_ id: String, _ outcome: Phase, detail: String) {
+        markRunning(id, false)
         scanTasks[id] = nil
         scanGeneration += 1
         update(id) { $0.phase = outcome }
@@ -460,19 +521,39 @@ final class Library {
         ))
     }
 
-    /// Plain words for what went wrong. M4 settles the final wording.
+    /// The tile's short status after a failed scan; the notice above the grid says more.
     nonisolated static func message(for error: Error, kind: Kind) -> String {
         switch error {
-        case LightroomError.unsupportedSchemaVersion(let version):
-            "This library uses Lightroom format \(version), which Album Aster does not know yet. Nothing was imported."
-        case LightroomError.noAccountFolder, LightroomError.notACatalog:
-            "This does not look like a Lightroom library. Nothing was imported."
-        case LightroomError.catalogChangedDuringCopy:
-            "Lightroom kept changing the library while it was being read. Quit Lightroom and scan again."
-        default:
-            kind == .folder
-                ? "The folder could not be read. Check it is still there, then scan again."
-                : "The library could not be copied or opened. Check there is free disk space, then scan again."
+        case LightroomError.unsupportedSchemaVersion: "Unknown Lightroom format · nothing imported"
+        case LightroomError.catalogChangedDuringCopy: "Lightroom was busy · scan again"
+        default: kind == .folder ? "Folder could not be read" : "Library could not be opened"
         }
     }
+
+    #if DEBUG
+    /// Debug: shows one of the error states without causing it (`-simulate <case>`).
+    static let simulatedCases = ["lightroom-format", "lightroom-copy", "folder-read", "photos-denied", "photos-limited", "interrupted"]
+
+    func simulate(_ name: String) {
+        switch name {
+        case "lightroom-format":
+            post(.unknownLightroomFormat("1.3"))
+            lightroom.phase = .failed(Self.message(for: LightroomError.unsupportedSchemaVersion("1.3"), kind: .lightroom))
+        case "lightroom-copy":
+            post(.couldNotRead("Lightroom", sourceId: lightroom.id, isFolder: false))
+            lightroom.phase = .failed("Library could not be opened")
+        case "folder-read":
+            post(.couldNotRead(folders.first?.name ?? "Wedding", sourceId: folders.first?.id ?? "folder", isFolder: true))
+        case "photos-denied":
+            post(.photosDenied)
+            photosAccess = .denied
+        case "photos-limited":
+            post(.photosLimited)
+            photosAccess = .limited
+        case "interrupted":
+            post(.interrupted("Lightroom", sourceId: lightroom.id))
+        default: break
+        }
+    }
+    #endif
 }

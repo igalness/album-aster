@@ -31,6 +31,7 @@ struct ContentView: View {
                                                          selected: statistics?.selected ?? Statistic.standard[0])
                             statisticsGeneration = library.scanGeneration
                         }
+                        statistics?.scanInProgress = library.isScanning || library.headerPass.status == .running
                         screen = .statistics(sourceId: id)
                     },
                     openAppearance: { screen = .appearance }
@@ -45,6 +46,9 @@ struct ContentView: View {
         }
         .frame(minWidth: 1120, minHeight: 720)
         // Apple Photos pass two fills charts in as it goes.
+        .onChange(of: library.isScanning || library.headerPass.status == .running) { _, running in
+            statistics?.scanInProgress = running
+        }
         .onChange(of: library.headerGeneration) {
             if let statistics { Task { await statistics.load() } }
         }

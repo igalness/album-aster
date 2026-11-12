@@ -24,6 +24,28 @@ final class StatisticsModel {
     private(set) var lensBrands: [String: String] = [:]
     /// Clean brands, largest first: the order brand colours are handed out in.
     private(set) var brandOrder: [String] = []
+    /// Set by the window while a scan that feeds this view is still running.
+    var scanInProgress = false
+    /// Sources in the store; none means nothing has been scanned yet.
+    private(set) var sourceCount = 0
+
+    /// Why a chart has nothing to draw, in plain words.
+    func emptyReason(for statistic: Statistic) -> String {
+        if sourceCount == 0 { return "No source yet. Add a Lightroom library, Apple Photos or a folder on the sources screen." }
+        if scanInProgress { return "Still scanning. This chart fills in when the scan has read the photos." }
+        if lens != nil, statistic.id == "focalLengths" { return "No photos with this lens have a focal length." }
+        if statistic.id == "phoneCameras" { return "No photos here were taken with a phone." }
+        let field = switch statistic.id {
+        case "brands": "a camera brand"
+        case "cameras": "a camera model"
+        case "lenses": "a lens name"
+        case "focalRanges", "focalLengths": "a focal length"
+        case "years": "a capture date"
+        default: "a location"
+        }
+        return "None of these photos records \(field)."
+    }
+
     /// Apple Photos header coverage when this view includes Apple Photos.
     private(set) var headerCoverage: ApplePhotosHeaderPass.Coverage?
 
@@ -72,6 +94,7 @@ final class StatisticsModel {
         groups = result.0
         lensBrands = result.1
         photoCount = result.2
+        sourceCount = ((try? store.sources()) ?? []).count
         headerCoverage = await Task.detached { [sourceId] () -> ApplePhotosHeaderPass.Coverage? in
             // Apple Photos camera details come from file headers read in pass two.
             guard let photos = (try? store.sources())?.first(where: { $0.kind == ApplePhotosSource.kind }),

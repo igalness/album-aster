@@ -246,8 +246,12 @@ private struct ChartPanel: View {
 
     @ViewBuilder private var chart: some View {
         if summary.total == 0 {
-            Text(model.lens == nil ? "No photos with this field" : "No photos with this lens")
-                .labelText().foregroundStyle(Theme.panelInkSecondary)
+            VStack(spacing: 12) {
+                GlyphView(glyph: .crosshair, size: 44, lineWidth: 1.5, color: Theme.panelInkSecondary)
+                Text(model.emptyReason(for: statistic))
+                    .font(Typography.body(16)).foregroundStyle(Theme.panelInk)
+                    .multilineTextAlignment(.center).frame(maxWidth: 360)
+            }
         } else if let kind = ChartKinds.kind(for: style), kind.canDraw(statistic) {
             kind.makeChart(ChartInput(
                 statistic: statistic, rows: summary.chartRows, total: summary.total, colors: colors,

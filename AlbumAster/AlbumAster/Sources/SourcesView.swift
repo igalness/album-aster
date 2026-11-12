@@ -17,6 +17,9 @@ struct SourcesView: View {
         VStack(alignment: .leading, spacing: 24) {
             header
             headline
+            ForEach(library.notices.prefix(2)) { notice in
+                NoticeBanner(notice: notice, perform: { library.perform(notice) }, dismiss: { library.dismiss(notice) })
+            }
             if scrolls {
                 ScrollView { grid }.scrollIndicators(.automatic)
             } else {
@@ -308,10 +311,7 @@ private struct ApplePhotosTile: View {
     }
 
     static func doneStatus(_ state: Library.SourceState, _ coverage: ApplePhotosHeaderPass.Coverage) -> String {
-        var parts = ["\(state.photoCount.formatted()) photos"]
-        parts.append("camera details for \(coverage.withDetails.formatted())")
-        if coverage.notLocal > 0 { parts.append("\(coverage.notLocal.formatted()) in iCloud, not read yet") }
-        return parts.joined(separator: " · ")
+        "\(state.photoCount.formatted()) photos · \(coverage.withDetails.formatted()) with camera details"
     }
 }
 
@@ -423,5 +423,35 @@ struct TileButton: View {
         case .outlineDark: Theme.panelInk
         default: nil
         }
+    }
+}
+
+/// One message above the grid: title in the accent, what happened, and what to do.
+struct NoticeBanner: View {
+    let notice: Notice
+    let perform: () -> Void
+    let dismiss: () -> Void
+
+    @Environment(\.accentColors) private var accent
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 20) {
+            Rectangle().fill(accent.accent).frame(width: 6)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(notice.title).displayText(22).foregroundStyle(accent.accent)
+                Text(notice.message).font(Typography.body(14)).foregroundStyle(Theme.ink)
+                    .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 12)
+            Spacer(minLength: 12)
+            if let title = notice.actionTitle {
+                TileButton(title, style: .accent, action: perform).fixedSize()
+            }
+            TileButton("Dismiss", style: .outline, action: dismiss).fixedSize()
+        }
+        .padding(.trailing, 16)
+        .fixedSize(horizontal: false, vertical: true)
+        .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth))
+        .accessibilityElement(children: .contain)
     }
 }

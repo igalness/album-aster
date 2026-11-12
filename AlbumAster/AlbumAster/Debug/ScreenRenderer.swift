@@ -64,6 +64,27 @@ enum ScreenRenderer {
             Screen(name: "design-reference", size: CGSize(width: 1280, height: 1560), view: AnyView(DesignReferenceSheet())),
             Screen(name: "sources", size: window, view: AnyView(SourcesView(library: library, scrolls: false))),
         ]
+        // M4-04: each error message, and the three empty chart states.
+        for name in Library.simulatedCases {
+            let simulated = Library(store: library.store, defaults: .standard)
+            simulated.simulate(name)
+            screens.append(Screen(name: "error-\(name)", size: window, view: AnyView(SourcesView(library: simulated, scrolls: false))))
+        }
+        if let empty = try? MediaStore.inMemory() {
+            let none = StatisticsModel(store: empty, sourceId: nil, sourceName: "All sources", selected: Statistic.standard[1])
+            await none.load()
+            screens.append(Screen(name: "empty-no-source", size: window, view: AnyView(StatisticsView(model: none))))
+            let scanning = StatisticsModel(store: library.store, sourceId: -1, sourceName: "Apple Photos", selected: Statistic.standard[3])
+            await scanning.load()
+            scanning.scanInProgress = true
+            screens.append(Screen(name: "empty-still-scanning", size: window, view: AnyView(StatisticsView(model: scanning))))
+        }
+        if let folder = library.folders.first(where: { $0.record != nil }), let id = folder.record?.id {
+            let noPhones = StatisticsModel(store: library.store, sourceId: id, sourceName: folder.name, selected: Statistic.standard[2])
+            await noPhones.load()
+            screens.append(Screen(name: "empty-no-field", size: window, view: AnyView(StatisticsView(model: noPhones))))
+        }
+
         // Every statistic in the style it opens with, for every scanned source and for all sources.
         var sources: [(slug: String, id: Int64?, name: String)] = library.scannedSources.compactMap { state in
             guard let record = state.record else { return nil }

@@ -34,9 +34,10 @@ struct ChartPalette {
                 result[row.key] = color(rank: rank, series: series).color
             }
         } else {
-            let sequence = [accent.rgb] + Self.neutrals.prefix(5)
+            // The accent for the largest only; the rest cycle through the neutrals.
+            let neutrals = Array(Self.neutrals.prefix(5))
             for (index, row) in rows.sorted(by: { $0.value > $1.value }).filter({ !$0.isOther }).enumerated() {
-                result[row.key] = sequence[index % sequence.count].color
+                result[row.key] = (index == 0 ? accent.rgb : neutrals[(index - 1) % neutrals.count]).color
             }
         }
         for row in rows where row.isOther { result[row.key] = Self.other.color }

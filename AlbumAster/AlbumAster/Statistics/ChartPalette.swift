@@ -49,7 +49,7 @@ struct ChartPalette {
         switch statistic.dimension.id {
         case Dimension.brand.id: { $0 }
         case Dimension.camera.id: { CleanUp.splitCameraKey($0).brand }
-        case Dimension.lens.id: { lensBrands[$0] }
+        case Dimension.lens.id, Dimension.lensName.id: { lensBrands[$0] }
         default: nil
         }
     }

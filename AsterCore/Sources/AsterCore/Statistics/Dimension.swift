@@ -62,7 +62,7 @@ public struct FilterSet: Sendable, Hashable {
     public var sourceIds: Set<Int64>?
     /// 1.0.0 charts count photos only.
     public var mediaKinds: Set<MediaKind>
-    /// One lens, by its name as stored. `nil` means every lens.
+    /// One lens by its clean name (see `Dimension.lensName`). `nil` means every lens.
     public var lens: String?
 
     public init(sourceIds: Set<Int64>? = nil, mediaKinds: Set<MediaKind> = [.photo], lens: String? = nil) {

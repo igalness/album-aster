@@ -55,8 +55,11 @@ final class StatisticsModel {
     /// Loads every statistic. Safe to await before rendering.
     func load() async {
         let store = store, filters = filters
-        let result = await Task.detached(priority: .userInitiated) { () -> ([String: [GroupCount]], [String: String], Int) in
+        let result = await Task.detached(priority: .userInitiated) { () -> ([String: [GroupCount]], [String: String], Int, [String]) in
             let statistics = Statistics(store: store)
+            // Brand colours come from the ranking of all sources together, so a
+            // brand has one colour whichever source is open.
+            let allBrands = ((try? statistics.groupedCounts(.brand, filters: FilterSet())) ?? []).filter { !$0.isUnknown }.map(\.key)
             var groups: [String: [GroupCount]] = [:]
             for statistic in Statistic.standard {
                 groups[statistic.id] = (try? statistics.groupedCounts(statistic.dimension, measure: statistic.measure, filters: filters)) ?? []
@@ -64,7 +67,7 @@ final class StatisticsModel {
             let brands = (try? statistics.lensBrands(filters: filters)) ?? [:]
             let ids = filters.sourceIds.map(Array.init) ?? ((try? store.sources()) ?? []).map(\.id)
             let photos = ids.reduce(0) { $0 + ((try? store.itemCount(inSource: $1, kind: .photo)) ?? 0) }
-            return (groups, brands, photos)
+            return (groups, brands, photos, allBrands)
         }.value
         groups = result.0
         lensBrands = result.1
@@ -75,7 +78,7 @@ final class StatisticsModel {
                   sourceId == nil || sourceId == photos.id else { return nil }
             return try? ApplePhotosHeaderPass.coverage(store: store, sourceId: photos.id)
         }.value
-        brandOrder = (groups["brands"] ?? []).filter { !$0.isUnknown }.map(\.key)
+        brandOrder = result.3
         lenses = (groups["lenses"] ?? []).filter { !$0.isUnknown }
         if lens != nil { await loadFocalLengths() }
     }

@@ -194,7 +194,7 @@ private struct ListRow: View {
             } else if statistic.id == "phoneCameras" {
                 GlyphView(glyph: .phoneLens, size: 28, lineWidth: 1.4)
             } else {
-                let isPhone = lensBrand.map { _ in row.key.localizedCaseInsensitiveContains("camera") } ?? false
+                let isPhone = (row.key.hasPrefix("iPhone") || row.key.hasPrefix("iPad")) && row.key.contains(CleanUp.cameraKeySeparator)
                 GlyphView(glyph: Glyph.forLens(row.key, isPhone: isPhone) ?? .prime, size: 28, lineWidth: 1.4)
             }
         }

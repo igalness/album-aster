@@ -73,7 +73,7 @@ import Testing
         let brands = try Statistics(store: store).lensBrands()
         #expect(brands["TAMRON SP 24-70mm F/2.8 Di VC USD G2 A032N"] == "Nikon")
         #expect(brands["XF23mmF1.4 R LM WR"] == "Fujifilm")
-        #expect(brands["iPhone 13 front camera 2.71mm f/2.2"] == "Apple")
+        #expect(brands["iPhone 13 · front"] == "Apple")
     }
 
     @Test func deviceClassFromACameraKey() {

@@ -59,7 +59,7 @@ public struct Statistic: Sendable, Hashable, Identifiable {
         case Dimension.phoneCamera.id: return PhoneCamera(rawValue: key)?.displayName ?? key
         case Dimension.focalRange.id, Dimension.focalRangeFileOnly.id: return Self.focalRangeLabel(key)
         case Dimension.focalLength.id: return "\(key) mm"
-        case Dimension.lens.id: return CleanUp.phoneLensLabel(key) ?? key
+        case Dimension.lens.id, Dimension.lensName.id: return CleanUp.phoneLensLabel(key) ?? key
         default: return key
         }
     }
@@ -80,7 +80,7 @@ extension Statistic {
                   charts: [.bar, .pie], barDirection: .horizontal, unknownLabel: "Unknown camera", itemNoun: "cameras"),
         Statistic(id: "phoneCameras", number: 3, title: "Phone cameras", headline: "Phone camera", dimension: .phoneCamera,
                   charts: [.pie, .bar], barDirection: .horizontal, unknownLabel: "Unknown phone camera", itemNoun: "phone cameras"),
-        Statistic(id: "lenses", number: 4, title: "Lenses", headline: "Lens", dimension: .lens,
+        Statistic(id: "lenses", number: 4, title: "Lenses", headline: "Lens", dimension: .lensName,
                   charts: [.bar, .pie], barDirection: .horizontal, unknownLabel: "Unknown lens", itemNoun: "lenses"),
         Statistic(id: "focalRanges", number: 5, title: "Focal ranges", headline: "Focal range", dimension: .focalRange,
                   charts: [.bar, .pie], barDirection: .vertical, unknownLabel: "Unknown focal range", itemNoun: "ranges"),

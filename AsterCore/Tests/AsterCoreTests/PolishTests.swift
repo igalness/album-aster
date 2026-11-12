@@ -45,3 +45,32 @@ import Testing
         #expect(ValueAxis(maximum: 654).ticks == [0, 250, 500, 750])
     }
 }
+
+@Suite struct MergedLensTests {
+    @Test func phoneLensesWithTheSameLabelAreOneRow() throws {
+        let store = try MediaStore.inMemory()
+        let lenses = [
+            "iPhone 13 back dual wide camera 5.1mm f/1.6", "iPhone 13 back dual wide camera 5.1mm f/1.6",
+            "iPhone 13 back camera 5.1mm f/1.6", "XF23mmF1.4 R LM WR",
+        ]
+        let items = lenses.enumerated().map { index, lens in
+            var item = MediaItem(sourceItemId: "\(index)", kind: .photo)
+            item.makeRaw = lens.hasPrefix("iPhone") ? "Apple" : "FUJIFILM"
+            item.modelRaw = lens.hasPrefix("iPhone") ? "iPhone 13" : "X-T5"
+            item.lens = lens
+            item.focalLength = lens.hasPrefix("iPhone") ? 5.1 : 23
+            return item
+        }
+        try store.importSource(ListSource(location: "l", items: items))
+        let statistics = Statistics(store: store)
+        let groups = try statistics.groupedCounts(.lensName)
+        #expect(Dictionary(uniqueKeysWithValues: groups.map { ($0.key, Int($0.value)) }) == ["iPhone 13 · main": 3, "XF23mmF1.4 R LM WR": 1])
+        // The lens filter takes the merged name.
+        let main = try statistics.groupedCounts(.focalLength, filters: FilterSet(lens: "iPhone 13 · main"))
+        #expect(main.map(\.value).reduce(0, +) == 3)
+        #expect(try statistics.lensBrands()["iPhone 13 · main"] == "Apple")
+        #expect(Statistic.standard.first { $0.id == "lenses" }?.dimension == .lensName)
+        // The raw dimension still keeps each string, for the reference comparison.
+        #expect(try statistics.groupedCounts(.lens).count == 3)
+    }
+}

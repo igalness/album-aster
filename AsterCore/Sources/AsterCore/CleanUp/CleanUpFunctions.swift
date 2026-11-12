@@ -31,6 +31,17 @@ enum CleanUpFunctions {
     }
 
     private static func string(_ value: DatabaseValue) -> String? { String.fromDatabaseValue(value) }
+
+    private static let lensCache = Mutex<[String: String]>([:])
+
+    /// The clean lens name: an Apple phone lens as "iPhone 13 · main", any other as found.
+    static func lensName(_ raw: String?) -> String? {
+        guard let raw = CleanUp.nonBlank(raw) else { return nil }
+        if let hit = lensCache.withLock({ $0[raw] }) { return hit }
+        let name = CleanUp.phoneLensLabel(raw) ?? raw
+        lensCache.withLock { $0[raw] = name }
+        return name
+    }
     private static func double(_ value: DatabaseValue) -> Double? { Double.fromDatabaseValue(value) }
 
     static let all: [DatabaseFunction] = [
@@ -56,6 +67,9 @@ enum CleanUpFunctions {
         DatabaseFunction("aster_focal_length", argumentCount: 1, pure: true) { v in
             guard let focal = double(v[0]), focal > 0 else { return nil }
             return CleanUp.focalLengthKey(focal)
+        },
+        DatabaseFunction("aster_lens", argumentCount: 1, pure: true) { v in
+            lensName(string(v[0]))
         },
         DatabaseFunction("aster_phone_camera", argumentCount: 4, pure: true) { v in
             CleanUp.phoneCamera(make: string(v[0]), model: string(v[1]), lens: string(v[2]), focalLength: double(v[3]))?.rawValue

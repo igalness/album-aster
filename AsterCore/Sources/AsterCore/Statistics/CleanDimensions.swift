@@ -15,6 +15,13 @@ extension Dimension {
         unknownKey: "", ordering: .countDescending, topN: 12
     )
 
+    /// Lens as found, except Apple phone lenses, which read "iPhone 13 · main"
+    /// so two strings for one physical lens are one group.
+    public static let lensName = Dimension(
+        id: "lensName", name: "Lens", keyExpression: "aster_lens(m.lens)",
+        unknownKey: "", ordering: .countDescending, topN: 15
+    )
+
     /// Which camera of a phone: front, or back ultra wide, main or telephoto.
     /// Photos not taken with a phone are left out entirely.
     public static let phoneCamera = Dimension(

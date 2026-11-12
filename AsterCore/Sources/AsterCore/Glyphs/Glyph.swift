@@ -12,6 +12,8 @@ public enum Glyph: String, Sendable, CaseIterable {
     case prime, zoom, telephoto, wide, phoneLens
     // Sources and interface (boards)
     case lightroom, applePhotos, folder, add, crosshair, lock, more
+    // All sources (M4-03): three stacked frames, in the icons.json style
+    case allSources
 
     /// Width and height of the square the path is drawn in.
     public var viewBox: Double {
@@ -49,6 +51,8 @@ public enum Glyph: String, Sendable, CaseIterable {
         case .lock: "M5 11h14v9H5zM8 11V8a4 4 0 0 1 8 0v3"
         // StatsPie.dc.html: the "smaller items" row.
         case .more: "M6 12h.01M12 12h.01M18 12h.01"
+        // Drawn for M4-03: a front frame with two more stacked behind it.
+        case .allSources: "M3 9h12v12H3zM6 9V6h12v12h-3M9 6V3h12v12h-3M5.5 18l3-3.5 2.5 2.5 2-2 1.5 1.5"
         }
     }
 

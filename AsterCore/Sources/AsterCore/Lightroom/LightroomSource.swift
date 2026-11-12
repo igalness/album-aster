@@ -90,8 +90,11 @@ public struct LightroomSource: LibrarySource {
         set("lightroom.importedOnDevice", importSource["importedOnDevice"].stringValue.map(AttributeValue.text))
         set("lightroom.importTimestamp", importSource["importTimestamp"].stringValue.map(AttributeValue.text))
         set("lightroom.contentType", importSource["contentType"].stringValue.map(AttributeValue.text))
-        for (key, value) in doc["aesthetics"].mapValue ?? [:] {
-            if let score = value.intValue { attributes["lightroom.aesthetics.\(key)"] = .int(score) }
+        // The overall score gets its own row so a dimension can group on it;
+        // the per-aspect scores are kept together as JSON.
+        set("lightroom.aesthetics.score", doc["aesthetics"]["score"].intValue.map(AttributeValue.int))
+        if let scores = doc["aesthetics"].mapValue?.filter({ $0.value.intValue != nil }), !scores.isEmpty {
+            set("lightroom.aesthetics", jsonObject(scores).map(AttributeValue.text))
         }
         if let tags = doc["autoTags"]["tags"].mapValue, !tags.isEmpty {
             set("lightroom.autoTags", jsonObject(tags).map(AttributeValue.text))
@@ -116,9 +119,9 @@ public struct LightroomSource: LibrarySource {
         return value.isNil ? nil : value
     }
 
-    /// Tag-to-confidence map as compact JSON with sorted keys.
-    private static func jsonObject(_ tags: [String: MessagePackValue]) -> String? {
-        let numbers = tags.compactMapValues { $0.doubleValue.map { $0 == $0.rounded() ? Int($0) as Any : $0 as Any } }
+    /// A name-to-number map as compact JSON with sorted keys.
+    private static func jsonObject(_ map: [String: MessagePackValue]) -> String? {
+        let numbers = map.compactMapValues { $0.doubleValue.map { $0 == $0.rounded() ? Int($0) as Any : $0 as Any } }
         guard let data = try? JSONSerialization.data(withJSONObject: numbers, options: [.sortedKeys]) else { return nil }
         return String(decoding: data, as: UTF8.self)
     }

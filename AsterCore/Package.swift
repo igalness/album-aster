@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "AsterCore", targets: ["AsterCore"]),
+        .executable(name: "aster-scan", targets: ["aster-scan"]),
     ],
     dependencies: [
         // The only approved third-party dependency.
@@ -15,6 +16,10 @@ let package = Package(
         .target(
             name: "AsterCore",
             dependencies: [.product(name: "GRDB", package: "GRDB.swift")]
+        ),
+        .executableTarget(
+            name: "aster-scan",
+            dependencies: ["AsterCore"]
         ),
         .testTarget(
             name: "AsterCoreTests",

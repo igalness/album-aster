@@ -127,7 +127,6 @@ public final class MediaStore: Sendable {
                   value,
                   PRIMARY KEY (item_id, key)
                 ) WITHOUT ROWID;
-                CREATE INDEX item_attribute_key ON item_attribute(key);
                 """)
         }
         return migrator

@@ -36,3 +36,12 @@ xcodebuild -project AlbumAster/AlbumAster.xcodeproj -scheme AlbumAster build
 cd AsterCore
 swift test
 ```
+
+## Scan a Lightroom library from the command line
+
+`aster-scan` prints raw statistics for a Lightroom (cloud) library as JSON. It only reads the library: the catalog is copied to a temporary folder and the copy is opened.
+
+```sh
+cd AsterCore
+swift run -c release aster-scan ~/Pictures/"Lightroom Library.lrlibrary"
+```

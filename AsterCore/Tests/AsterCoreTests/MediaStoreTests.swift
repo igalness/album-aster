@@ -255,8 +255,10 @@ private func fullyPopulatedItem(id: String = "x1") -> MediaItem {
         #expect(item.attributes["lightroom.importedOnDevice"] == .text("mac"))
         #expect(item.attributes["lightroom.importTimestamp"] == .text("2021"))
         #expect(item.attributes["lightroom.aesthetics.score"] == .int(87))
-        #expect(item.attributes["lightroom.aesthetics.harmony"] == .int(50))
-        #expect(item.attributes["lightroom.aesthetics.application"] == nil)
+        // The other scores go in one JSON row, like auto-tags, to keep the
+        // attributes table small: about 13 rows per photo otherwise.
+        #expect(item.attributes["lightroom.aesthetics.harmony"] == nil)
+        #expect(item.attributes["lightroom.aesthetics"] == .text(#"{"harmony":50,"score":87}"#))
         #expect(item.attributes["lightroom.autoTags"] == .text(#"{"beach":93,"sea":80}"#))
     }
 

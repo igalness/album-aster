@@ -1,0 +1,57 @@
+import Foundation
+import Testing
+@testable import AsterCore
+
+@Suite struct ScanReportTests {
+    private func fixtureReport() throws -> [String: Any] {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let json = try ScanReport.scan(library: Fixture.library, workingDirectory: temp.url).jsonData()
+        return try JSONSerialization.jsonObject(with: json) as! [String: Any]
+    }
+
+    @Test func fixtureReportMatchesExpected() throws {
+        let report = try fixtureReport()
+        let expected = Fixture.expected
+        #expect(report["schemaVersion"] as? String == "1.2")
+        #expect(report["imageDocsNotDeleted"] as? Int == expected["imageItems"] as? Int)
+        #expect(report["videoDocsNotDeleted"] as? Int == expected["videoItems"] as? Int)
+        #expect(report["deletedAssetsSkipped"] as? Int == expected["deletedImagesSkipped"] as? Int)
+        #expect(report["nonAssetDocsSkipped"] as? Int == expected["nonAssetDocsSkipped"] as? Int)
+        for key in ["byRawModel", "byRawMake", "byYear"] {
+            #expect(report[key] as? [String: Int] == expected[key] as? [String: Int], "\(key)")
+        }
+        #expect(report["byLens"] as? [String: Int] == expected["byLens"] as? [String: Int])
+        #expect(report["byCountry"] as? [String: Int] == expected["byCountry"] as? [String: Int])
+    }
+
+    @Test func fixtureReportHasCoverageAndTiming() throws {
+        let report = try fixtureReport()
+        #expect(report["withLocation"] as? Int == 4)
+        #expect(report["withFocal35"] as? Int == 8)
+        #expect(report["countries"] as? Int == 3)
+        let coverage = try #require(report["fieldCoverage"] as? [String: Int])
+        #expect(coverage["captureDate"] == 11)
+        #expect(coverage["make"] == 10)
+        #expect(coverage["model"] == 10)
+        #expect(coverage["lens"] == 8)
+        #expect(coverage["focalLength"] == 10)
+        #expect(coverage["focal35"] == 8)
+        #expect(coverage["fNumber"] == 10)
+        #expect(coverage["iso"] == 10)
+        #expect(coverage["location"] == 4)
+        #expect((report["scanSeconds"] as? Double ?? -1) >= 0)
+        #expect(report["decodeFailures"] as? Int == 0)
+        #expect(report["accountFolder"] as? String == "0123456789abcdef0123456789abcdef")
+    }
+
+    @Test func jsonIsStableAndSorted() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let report = try ScanReport.scan(library: Fixture.library, workingDirectory: temp.url)
+        let text = String(decoding: try report.jsonData(), as: UTF8.self)
+        let keys = ["accountFolder", "byCountry", "byLens", "byRawMake", "byRawModel", "byYear"]
+        let positions = keys.map { text.range(of: "\"\($0)\"")!.lowerBound }
+        #expect(positions == positions.sorted())
+    }
+}

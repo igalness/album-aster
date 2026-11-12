@@ -41,7 +41,7 @@ enum ScreenRenderer {
     /// Renders `screens()` and quits. A watchdog quits after 60 seconds.
     static func run(accent: AccentColors, screens: @escaping @MainActor () async throws -> [Screen]) {
         Thread.detachNewThread {
-            Thread.sleep(forTimeInterval: 60)
+            Thread.sleep(forTimeInterval: 300)
             FileHandle.standardError.write(Data("renderScreens: timed out\n".utf8))
             exit(3)
         }
@@ -61,22 +61,31 @@ enum ScreenRenderer {
     static func reviewScreens(library: Library) async -> [Screen] {
         let window = CGSize(width: 1280, height: 820)
         var screens = [
-            Screen(name: "00-design-reference", size: CGSize(width: 1280, height: 1560), view: AnyView(DesignReferenceSheet())),
-            Screen(name: "01-sources", size: window, view: AnyView(SourcesView(library: library))),
+            Screen(name: "design-reference", size: CGSize(width: 1280, height: 1560), view: AnyView(DesignReferenceSheet())),
+            Screen(name: "sources", size: window, view: AnyView(SourcesView(library: library, scrolls: false))),
         ]
+        // Every statistic in the style it opens with, for every scanned source and for all sources.
+        var sources: [(slug: String, id: Int64?, name: String)] = library.scannedSources.compactMap { state in
+            guard let record = state.record else { return nil }
+            let slug = state.kind == .folder ? "folder-" + state.name.lowercased().replacingOccurrences(of: " ", with: "-") : state.id.lowercased()
+            return (slug, record.id, state.name)
+        }
+        if sources.count >= 2 { sources.append(("all-sources", nil, "All sources")) }
+        for source in sources {
+            for (index, statistic) in Statistic.standard.enumerated() {
+                let shown = StatisticsModel(store: library.store, sourceId: source.id, sourceName: source.name, selected: statistic)
+                await shown.load()
+                let name = String(format: "%@-%02d-%@-%@", source.slug, statistic.number, statistic.id, shown.chartStyle(for: statistic).rawValue)
+                screens.append(Screen(name: name, size: window, view: AnyView(StatisticsView(model: shown))))
+            }
+        }
+
         guard let record = library.lightroom.record else { return screens }
         func model(_ index: Int, defaults: UserDefaults = .standard) async -> StatisticsModel {
             let model = StatisticsModel(store: library.store, sourceId: record.id, sourceName: "Lightroom",
                                         selected: Statistic.standard[index], defaults: defaults)
             await model.load()
             return model
-        }
-
-        // Every statistic in the chart style it opens with.
-        for (index, statistic) in Statistic.standard.enumerated() {
-            let shown = await model(index)
-            let name = String(format: "%02d-%@-%@", statistic.number + 1, statistic.id, shown.chartStyle(for: statistic).rawValue)
-            screens.append(Screen(name: name, size: window, view: AnyView(StatisticsView(model: shown))))
         }
 
         // The other style of every statistic that can switch (choices kept in a throwaway domain).
@@ -86,33 +95,33 @@ enum ScreenRenderer {
             guard let other = statistic.charts.first(where: { $0 != statistic.defaultChart }) else { continue }
             let shown = await model(index, defaults: switched)
             shown.setChartStyle(other, for: statistic)
-            screens.append(Screen(name: String(format: "%02d-%@-%@", statistic.number + 1, statistic.id, other.rawValue),
+            screens.append(Screen(name: String(format: "lightroom-%02d-%@-%@", statistic.number, statistic.id, other.rawValue),
                                   size: window, view: AnyView(StatisticsView(model: shown))))
         }
 
         // Linked hover: the pointer over the D500 bar lights its list row and shows its numbers.
         let hovered = await model(1)
         hovered.hoveredKey = "Nikon · D500"
-        screens.append(Screen(name: "10-cameras-hover-d500", size: window, view: AnyView(StatisticsView(model: hovered))))
+        screens.append(Screen(name: "lightroom-hover-cameras-d500", size: window, view: AnyView(StatisticsView(model: hovered))))
 
         // Focal lengths with the Tamron 24-70 picked (M2-05).
         let tamron = await model(5)
         tamron.lens = "TAMRON SP 24-70mm F/2.8 Di VC USD G2 A032N"
         await tamron.loadFocalLengths()
-        screens.append(Screen(name: "11-focalLengths-tamron-24-70", size: window, view: AnyView(StatisticsView(model: tamron))))
+        screens.append(Screen(name: "lightroom-focalLengths-tamron-24-70", size: window, view: AnyView(StatisticsView(model: tamron))))
 
         // Appearance (M2-06), then other screens in another accent to show it applies everywhere.
         let stored = Appearance(defaults: UserDefaults(suiteName: "render-appearance")!)
         stored.accentChoice = .default
-        screens.append(Screen(name: "12-appearance", size: window, view: AnyView(AppearanceView(appearance: stored)),
+        screens.append(Screen(name: "appearance", size: window, view: AnyView(AppearanceView(appearance: stored)),
                               accent: stored.colors))
         let safelight = Appearance(defaults: UserDefaults(suiteName: "render-appearance-safelight")!)
         safelight.accentChoice = .preset(.safelight)
-        screens.append(Screen(name: "13-appearance-safelight", size: window,
+        screens.append(Screen(name: "appearance-safelight", size: window,
                               view: AnyView(AppearanceView(appearance: safelight)), accent: safelight.colors))
-        screens.append(Screen(name: "14-sources-safelight", size: window,
-                              view: AnyView(SourcesView(library: library)), accent: safelight.colors))
-        screens.append(Screen(name: "15-cameras-safelight", size: window,
+        screens.append(Screen(name: "sources-safelight", size: window,
+                              view: AnyView(SourcesView(library: library, scrolls: false)), accent: safelight.colors))
+        screens.append(Screen(name: "lightroom-cameras-safelight", size: window,
                               view: AnyView(StatisticsView(model: await model(1))), accent: safelight.colors))
         return screens
     }

@@ -8,14 +8,21 @@ struct SourcesView: View {
     var openStatistics: (Int64?, String) -> Void = { _, _ in }
     var openAppearance: () -> Void = {}
 
+    /// Scroll when the tiles do not fit; off for rendered screenshots, which cannot scroll.
+    var scrolls = true
+
     @Environment(\.accentColors) private var accent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             header
             headline
-            grid
-            Spacer(minLength: 0)
+            if scrolls {
+                ScrollView { grid }.scrollIndicators(.automatic)
+            } else {
+                grid
+                Spacer(minLength: 0)
+            }
         }
         .padding(EdgeInsets(top: 28, leading: 36, bottom: 24, trailing: 36))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -67,7 +74,7 @@ struct SourcesView: View {
     }
 
     private var grid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 16)], spacing: 16) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 16)], spacing: 16) {
             if library.scannedSources.count >= 2 {
                 AllSourcesTile(library: library) { openStatistics(nil, "All sources") }
             }
@@ -113,7 +120,7 @@ private struct Tile<Actions: View>: View {
                     }
                 }
                 Spacer()
-                GlyphView(glyph: glyph, size: 84, lineWidth: 1.3, color: ink)
+                GlyphView(glyph: glyph, size: 68, lineWidth: 1.3, color: ink)
             }
             Spacer(minLength: 8)
             VStack(alignment: .leading, spacing: 8) {
@@ -123,7 +130,8 @@ private struct Tile<Actions: View>: View {
                 }
                 Text(status).font(Typography.body(13))
                     .foregroundStyle(filled ? Theme.panelInkSecondary : Theme.inkSecondary)
-                    .lineLimit(2)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                 actions.padding(.top, 2)
             }
         }

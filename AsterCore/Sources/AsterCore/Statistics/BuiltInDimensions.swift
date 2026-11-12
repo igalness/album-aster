@@ -2,7 +2,7 @@
 // declare it in its own file and list it in `builtIn`.
 
 extension Dimension {
-    public static let builtIn: [Dimension] = [.rawMake, .rawModel, .lens, .year, .country]
+    public static let builtIn: [Dimension] = [.rawMake, .rawModel, .lens, .year, .country, .aperture]
 
     /// Maker string exactly as found. Clean brands come in M2.
     public static let rawMake = Dimension(

@@ -12,6 +12,7 @@ enum Screen: Hashable {
 /// The one window. Shows the current screen and takes dropped libraries.
 struct ContentView: View {
     let library: Library
+    @Environment(Appearance.self) private var appearance
     @State private var screen = Screen.sources
     @State private var statistics: StatisticsModel?
     /// The scan the open statistics were counted from.
@@ -39,10 +40,7 @@ struct ContentView: View {
                     StatisticsView(model: statistics) { screen = .sources }
                 }
             case .appearance:
-                // M2-06 replaces this with the appearance screen.
-                Button("← Sources") { screen = .sources }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Theme.ground)
+                AppearanceView(appearance: appearance) { screen = .sources }
             }
         }
         .frame(minWidth: 1120, minHeight: 720)

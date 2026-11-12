@@ -18,13 +18,15 @@ enum ScreenRenderer {
         let name: String
         let size: CGSize
         let view: AnyView
+        /// Renders with this accent instead of the stored one.
+        var accent: AccentColors?
     }
 
     /// Writes each screen to standard output as a PNG at twice its point size.
     static func render(_ screens: [Screen], accent: AccentColors) throws {
         for screen in screens {
             let content = screen.view
-                .environment(\.accentColors, accent)
+                .environment(\.accentColors, screen.accent ?? accent)
                 .environment(\.colorScheme, .dark)
                 .frame(width: screen.size.width, height: screen.size.height)
             let renderer = ImageRenderer(content: content)
@@ -68,6 +70,19 @@ enum ScreenRenderer {
             let name = String(format: "%02d-%@-%@", statistic.number + 1, statistic.id, model.chartStyle(for: statistic).rawValue)
             screens.append(Screen(name: name, size: window, view: AnyView(StatisticsView(model: model))))
         }
+        // Appearance (M2-06), then the same screens in another accent to show it applies everywhere.
+        let appearance = Appearance(defaults: UserDefaults(suiteName: "render-appearance")!)
+        screens.append(Screen(name: "12-appearance", size: CGSize(width: 1280, height: 820),
+                              view: AnyView(AppearanceView(appearance: appearance))))
+        let safelight = AccentColors(rgb: AccentPreset.safelight.rgb)
+        let picked = Appearance(defaults: UserDefaults(suiteName: "render-appearance-safelight")!)
+        picked.accentChoice = .preset(.safelight)
+        screens.append(Screen(name: "13-appearance-safelight", size: window, view: AnyView(AppearanceView(appearance: picked)), accent: safelight))
+        screens.append(Screen(name: "14-sources-safelight", size: window, view: AnyView(SourcesView(library: library)), accent: safelight))
+        let cameras = StatisticsModel(store: library.store, sourceId: record.id, sourceName: "Lightroom", selected: Statistic.standard[1])
+        await cameras.load()
+        screens.append(Screen(name: "15-cameras-safelight", size: window, view: AnyView(StatisticsView(model: cameras)), accent: safelight))
+
         // Focal lengths with the Tamron 24-70 picked (M2-05).
         let tamron = StatisticsModel(store: library.store, sourceId: record.id, sourceName: "Lightroom",
                                      selected: Statistic.standard[5])

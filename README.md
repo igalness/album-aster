@@ -51,3 +51,7 @@ Add `--lens "<lens name>"` to also print the focal lengths of one lens.
 ## Review screenshots
 
 `scripts/render-screens.sh [folder]` builds the Debug app and renders the sources grid, every statistic in both chart styles, the focal lengths of one lens, a linked hover and the appearance screen to PNG files (default `../pm/m2-screens`). They are drawn by the app's own views from the library the app has already scanned, so scan one in the app first.
+
+## Data
+
+Country lookup uses Natural Earth 1:50m Admin 0 country borders (public domain, naturalearthdata.com), packed by `scripts/make-countries.py` into `AsterCore/Sources/AsterCore/Resources/countries.json`.

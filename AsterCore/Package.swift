@@ -15,7 +15,8 @@ let package = Package(
     targets: [
         .target(
             name: "AsterCore",
-            dependencies: [.product(name: "GRDB", package: "GRDB.swift")]
+            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            resources: [.copy("Resources/countries.json")]
         ),
         .executableTarget(
             name: "aster-scan",

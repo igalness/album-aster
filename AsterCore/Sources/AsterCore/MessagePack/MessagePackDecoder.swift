@@ -17,8 +17,10 @@ public enum MessagePackError: Error, Equatable, Sendable {
 /// Supported: nil, bool, every int and uint width, float 32 and 64, every
 /// string width, arrays, maps. Bin and ext values are skipped.
 public enum MessagePackDecoder {
-    /// Guards against stack overflow on hostile input.
-    public static let maxDepth = 256
+    /// Guards against stack overflow on hostile input. Lightroom documents
+    /// nest only a few levels. 256 was too deep: throwing from that depth on a
+    /// 512 KB background thread stack overflowed in debug builds.
+    public static let maxDepth = 64
 
     public static func decode(_ bytes: [UInt8]) throws -> MessagePackValue {
         try bytes.withUnsafeBufferPointer { try decode($0) }

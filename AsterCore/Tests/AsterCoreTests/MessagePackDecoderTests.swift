@@ -113,10 +113,14 @@ private func decode(_ bytes: [UInt8]) throws -> MessagePackValue {
 
     @Test func nestedLookup() throws {
         // { "xmp": { "tiff": { "Make": "Apple" } } }
-        let bytes: [UInt8] = [0x81, 0xA3] + Array("xmp".utf8)
-            + [0x81, 0xA4] + Array("tiff".utf8)
-            + [0x81, 0xA4] + Array("Make".utf8)
-            + [0xA5] + Array("Apple".utf8)
+        var bytes: [UInt8] = [0x81, 0xA3]
+        bytes += Array("xmp".utf8)
+        bytes += [0x81, 0xA4]
+        bytes += Array("tiff".utf8)
+        bytes += [0x81, 0xA4]
+        bytes += Array("Make".utf8)
+        bytes += [0xA5]
+        bytes += Array("Apple".utf8)
         let value = try decode(bytes)
         #expect(value["xmp"]["tiff"]["Make"].stringValue == "Apple")
         #expect(value["xmp"]["missing"]["Make"] == .nil)
@@ -182,6 +186,22 @@ private func decode(_ bytes: [UInt8]) throws -> MessagePackValue {
     @Test func rejectsExcessiveNesting() {
         let bytes = [UInt8](repeating: 0x91, count: 10_000) + [0xC0]
         #expect(throws: MessagePackError.self) { try decode(bytes) }
+    }
+
+    /// Importers decode on background threads, which get 512 KB of stack.
+    /// Input nested right up to the limit must decode there without
+    /// overflowing, in debug builds too.
+    @Test func maximumNestingFitsInABackgroundThreadStack() async throws {
+        let depth = MessagePackDecoder.maxDepth
+        let bytes = [UInt8](repeating: 0x91, count: depth) + [0xC0]
+        let succeeded = await withCheckedContinuation { continuation in
+            let thread = Thread {
+                continuation.resume(returning: (try? MessagePackDecoder.decode(bytes)) != nil)
+            }
+            thread.stackSize = 512 * 1024
+            thread.start()
+        }
+        #expect(succeeded)
     }
 
     // MARK: fixture

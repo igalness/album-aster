@@ -22,6 +22,10 @@ Package.resolved.orig
 # Never commit a real Lightroom library or catalog.
 # The synthetic test fixture is allowed explicitly.
 *.lrlibrary
-!**/Fixtures/Fixture.lrlibrary/
+*.lrcat
+*.mcat
 *.mcat-wal
 *.mcat-shm
+*.wfindex
+!**/Fixtures/Fixture.lrlibrary/
+!**/Fixtures/Fixture.lrlibrary/**

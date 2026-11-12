@@ -10,7 +10,9 @@ extension CleanUp {
     /// System cameras use their sensor format. Fixed-lens compacts use the
     /// maker's published zoom range (35mm equivalent ÷ actual). Single-lens
     /// phones use the ratio their own files record. Multi-lens phones are
-    /// left out: one factor cannot fit all their lenses.
+    /// left out: one factor cannot fit all their lenses. Checked in M4-06
+    /// against the Lensfun camera database and maker specifications; every
+    /// factor found there is within 5%. Models found in neither are approximate.
     static let cropFactorRules: [String: [(pattern: String, factor: Double)]] = [
         "Nikon": [
             (#"D(3|4|5|6|600|610|700|750|780|800E?|810|850|3X|4S|DF)( .*)?"#, 1.0),
@@ -27,7 +29,7 @@ extension CleanUp {
             (#"PowerShot A620"#, 4.79),
             (#"PowerShot A520|PowerShot A700"#, 6.03),
             (#"PowerShot SX100 IS"#, 6.0),
-            (#"DIGITAL IXUS 80 IS"#, 5.65),
+            (#"DIGITAL IXUS 80 IS"#, 6.02), // Lensfun 6.02 (was 5.65)
         ],
         "Fujifilm": [
             (#"X-(T|S|E|H|Pro|A|M)\d+.*|X100.*|XF10|X-T\d+.*"#, 1.5),
@@ -47,7 +49,8 @@ extension CleanUp {
         ],
         "Olympus": [
             (#"E-M.*|E-P.*|E-PL.*"#, 2.0),
-            (#"X300,D565Z,C450Z|X250,D560Z,C350Z"#, 6.55),
+            // 5.8-17.4 mm = 35-105 mm (Olympus D-565 / D-560 specs; was 6.55)
+            (#"X300,D565Z,C450Z|X250,D560Z,C350Z"#, 6.03),
             (#"SP510UZ|C765UZ|C740UZ"#, 6.03),
             (#"SP350"#, 4.75),
             (#"X-2,C-50Z"#, 4.87),
@@ -56,7 +59,7 @@ extension CleanUp {
             (#"iPhone 4"#, 9.09),
         ],
         "Nokia": [
-            (#"N82|N95"#, 6.25),
+            (#"N82|N95"#, 6.25), // approximate: no published 35mm equivalent found (M4-06)
         ],
         "DJI": [
             (#"FC220"#, 5.5),

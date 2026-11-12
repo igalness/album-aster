@@ -1,0 +1,361 @@
+import Foundation
+import GRDB
+
+/// A library that has been imported into the store.
+public struct SourceRecord: Sendable, Hashable {
+    public let id: Int64
+    public let kind: String
+    public let name: String
+    public let location: String
+    /// ISO 8601, UTC.
+    public let importedAt: String?
+}
+
+/// The local media store: one SQLite database holding every imported item.
+/// Statistics read only from here, so the app and `aster-scan` always agree.
+public final class MediaStore: Sendable {
+    public static let latestSchemaVersion = 1
+
+    /// Items are inserted this many per prepared-statement batch before the
+    /// next batch starts; all batches of one import share one transaction.
+    static let batchSize = 1_000
+
+    public let writer: any DatabaseWriter
+
+    /// Opens or creates the store at `path`, migrating it to the latest schema.
+    public convenience init(path: String) throws {
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        try self.init(writer: DatabasePool(path: path, configuration: config))
+    }
+
+    /// A throwaway store for tests and one-off scans.
+    public static func inMemory() throws -> MediaStore {
+        var config = Configuration()
+        config.foreignKeysEnabled = true
+        return try MediaStore(writer: DatabaseQueue(configuration: config))
+    }
+
+    init(writer: any DatabaseWriter) throws {
+        self.writer = writer
+        try Self.migrator.migrate(writer)
+    }
+
+    // MARK: schema
+
+    /// Each registered migration is one schema version. Never edit a shipped
+    /// migration; add a new one.
+    static var migrator: DatabaseMigrator {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v1") { db in
+            try db.execute(sql: """
+                CREATE TABLE source (
+                  id INTEGER PRIMARY KEY,
+                  kind TEXT NOT NULL,
+                  name TEXT NOT NULL,
+                  location TEXT NOT NULL,
+                  imported_at TEXT,
+                  UNIQUE (kind, location)
+                );
+
+                CREATE TABLE media_item (
+                  id INTEGER PRIMARY KEY,
+                  source_id INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+                  source_item_id TEXT NOT NULL,
+                  media_kind TEXT NOT NULL,
+                  capture_date TEXT,
+                  make_raw TEXT,
+                  model_raw TEXT,
+                  lens TEXT,
+                  focal_length REAL,
+                  focal_length_35 REAL,
+                  aperture REAL,
+                  exposure_time REAL,
+                  iso INTEGER,
+                  flash_fired INTEGER,
+                  latitude REAL,
+                  longitude REAL,
+                  country_code TEXT,
+                  country_name TEXT,
+                  state TEXT,
+                  city TEXT,
+                  width INTEGER,
+                  height INTEGER,
+                  orientation TEXT,
+                  file_name TEXT,
+                  file_format TEXT,
+                  file_size INTEGER,
+                  duration REAL,
+                  frame_rate REAL,
+                  rating INTEGER,
+                  pick_flag TEXT,
+                  is_edited INTEGER,
+                  UNIQUE (source_id, source_item_id)
+                );
+
+                CREATE TABLE album (
+                  id INTEGER PRIMARY KEY,
+                  source_id INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+                  name TEXT NOT NULL,
+                  UNIQUE (source_id, name)
+                );
+
+                CREATE TABLE item_album (
+                  item_id INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
+                  album_id INTEGER NOT NULL REFERENCES album(id) ON DELETE CASCADE,
+                  PRIMARY KEY (item_id, album_id)
+                ) WITHOUT ROWID;
+                CREATE INDEX item_album_album ON item_album(album_id);
+
+                CREATE TABLE item_keyword (
+                  item_id INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
+                  keyword TEXT NOT NULL,
+                  PRIMARY KEY (item_id, keyword)
+                ) WITHOUT ROWID;
+
+                CREATE TABLE item_person (
+                  item_id INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
+                  person TEXT NOT NULL,
+                  PRIMARY KEY (item_id, person)
+                ) WITHOUT ROWID;
+
+                -- Open key-value table. `value` has no declared type so SQLite
+                -- keeps each value's own storage class (text, integer, real).
+                CREATE TABLE item_attribute (
+                  item_id INTEGER NOT NULL REFERENCES media_item(id) ON DELETE CASCADE,
+                  key TEXT NOT NULL,
+                  value,
+                  PRIMARY KEY (item_id, key)
+                ) WITHOUT ROWID;
+                CREATE INDEX item_attribute_key ON item_attribute(key);
+                """)
+        }
+        return migrator
+    }
+
+    /// The number of schema migrations applied to this store.
+    public func schemaVersion() throws -> Int {
+        try writer.read { db in try Self.migrator.appliedIdentifiers(db).count }
+    }
+
+    // MARK: importing
+
+    public struct ImportResult<Summary: Sendable>: Sendable {
+        public let sourceId: Int64
+        public let itemCount: Int
+        public let summary: Summary
+    }
+
+    /// Scans `source` and replaces everything previously imported from it, in
+    /// one transaction: if the scan throws, the earlier import stays as it was.
+    @discardableResult
+    public func importSource<S: LibrarySource>(_ source: S) throws -> ImportResult<S.ScanSummary> {
+        try writer.write { db in
+            let sourceId = try Self.upsertSource(db, kind: S.kind, name: source.displayName, location: source.location)
+            try db.execute(sql: "DELETE FROM media_item WHERE source_id = ?", arguments: [sourceId])
+            try db.execute(sql: "DELETE FROM album WHERE source_id = ?", arguments: [sourceId])
+
+            let inserter = try ItemInserter(db: db, sourceId: sourceId)
+            var batch: [MediaItem] = []
+            batch.reserveCapacity(Self.batchSize)
+            var count = 0
+            let summary = try source.scan { item in
+                batch.append(item)
+                if batch.count == Self.batchSize {
+                    try inserter.insert(batch)
+                    count += batch.count
+                    batch.removeAll(keepingCapacity: true)
+                }
+            }
+            try inserter.insert(batch)
+            count += batch.count
+
+            try db.execute(
+                sql: "UPDATE source SET imported_at = ? WHERE id = ?",
+                arguments: [ISO8601DateFormatter().string(from: Date()), sourceId]
+            )
+            return ImportResult(sourceId: sourceId, itemCount: count, summary: summary)
+        }
+    }
+
+    private static func upsertSource(_ db: Database, kind: String, name: String, location: String) throws -> Int64 {
+        try db.execute(sql: """
+            INSERT INTO source (kind, name, location) VALUES (?, ?, ?)
+            ON CONFLICT (kind, location) DO UPDATE SET name = excluded.name
+            """, arguments: [kind, name, location])
+        return try Int64.fetchOne(
+            db, sql: "SELECT id FROM source WHERE kind = ? AND location = ?", arguments: [kind, location]
+        )!
+    }
+
+    // MARK: reading
+
+    public func sources() throws -> [SourceRecord] {
+        try writer.read { db in
+            try Row.fetchAll(db, sql: "SELECT id, kind, name, location, imported_at FROM source ORDER BY id").map {
+                SourceRecord(id: $0[0], kind: $0[1], name: $0[2], location: $0[3], importedAt: $0[4])
+            }
+        }
+    }
+
+    public func itemCount() throws -> Int {
+        try writer.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM media_item") ?? 0 }
+    }
+
+    /// Every item of one source, ordered by its source item ID, with all
+    /// many-valued attributes filled in.
+    public func items(inSource sourceId: Int64) throws -> [MediaItem] {
+        try writer.read { db in
+            var items: [Int64: MediaItem] = [:]
+            var order: [Int64] = []
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT id, \(ItemColumns.list) FROM media_item WHERE source_id = ? ORDER BY source_item_id
+                """, arguments: [sourceId])
+            while let row = try rows.next() {
+                let id: Int64 = row[0]
+                items[id] = ItemColumns.item(from: row, offset: 1)
+                order.append(id)
+            }
+
+            let scope = "SELECT id FROM media_item WHERE source_id = ?"
+            for row in try Row.fetchAll(db, sql: """
+                SELECT ia.item_id, a.name FROM item_album ia JOIN album a ON a.id = ia.album_id
+                WHERE ia.item_id IN (\(scope)) ORDER BY a.name
+                """, arguments: [sourceId]) {
+                items[row[0]]?.albums.append(row[1])
+            }
+            for row in try Row.fetchAll(db, sql: """
+                SELECT item_id, keyword FROM item_keyword WHERE item_id IN (\(scope)) ORDER BY keyword
+                """, arguments: [sourceId]) {
+                items[row[0]]?.keywords.append(row[1])
+            }
+            for row in try Row.fetchAll(db, sql: """
+                SELECT item_id, person FROM item_person WHERE item_id IN (\(scope)) ORDER BY person
+                """, arguments: [sourceId]) {
+                items[row[0]]?.people.append(row[1])
+            }
+            for row in try Row.fetchAll(db, sql: """
+                SELECT item_id, key, value FROM item_attribute WHERE item_id IN (\(scope))
+                """, arguments: [sourceId]) {
+                let id: Int64 = row[0]
+                let key: String = row[1]
+                switch (row[2] as DatabaseValue).storage {
+                case .int64(let i): items[id]?.attributes[key] = .int(i)
+                case .double(let d): items[id]?.attributes[key] = .double(d)
+                case .string(let s): items[id]?.attributes[key] = .text(s)
+                case .null, .blob: break
+                }
+            }
+            return order.compactMap { items[$0] }
+        }
+    }
+}
+
+// MARK: - Column mapping
+
+/// The typed `media_item` columns, in one place so inserting and reading agree.
+enum ItemColumns {
+    static let names = [
+        "source_item_id", "media_kind", "capture_date", "make_raw", "model_raw", "lens",
+        "focal_length", "focal_length_35", "aperture", "exposure_time", "iso", "flash_fired",
+        "latitude", "longitude", "country_code", "country_name", "state", "city",
+        "width", "height", "orientation", "file_name", "file_format", "file_size",
+        "duration", "frame_rate", "rating", "pick_flag", "is_edited",
+    ]
+
+    static var list: String { names.joined(separator: ", ") }
+
+    static func arguments(for item: MediaItem) -> [(any DatabaseValueConvertible)?] {
+        [
+            item.sourceItemId, item.kind.rawValue, item.captureDate, item.makeRaw, item.modelRaw, item.lens,
+            item.focalLength, item.focalLength35, item.aperture, item.exposureTime, item.iso, item.flashFired,
+            item.latitude, item.longitude, item.countryCode, item.countryName, item.state, item.city,
+            item.width, item.height, item.orientation, item.fileName, item.fileFormat, item.fileSize,
+            item.duration, item.frameRate, item.rating, item.pickFlag, item.isEdited,
+        ]
+    }
+
+    static func item(from row: Row, offset o: Int) -> MediaItem {
+        var item = MediaItem(sourceItemId: row[o], kind: MediaKind(rawValue: row[o + 1]) ?? .photo)
+        item.captureDate = row[o + 2]
+        item.makeRaw = row[o + 3]
+        item.modelRaw = row[o + 4]
+        item.lens = row[o + 5]
+        item.focalLength = row[o + 6]
+        item.focalLength35 = row[o + 7]
+        item.aperture = row[o + 8]
+        item.exposureTime = row[o + 9]
+        item.iso = row[o + 10]
+        item.flashFired = row[o + 11]
+        item.latitude = row[o + 12]
+        item.longitude = row[o + 13]
+        item.countryCode = row[o + 14]
+        item.countryName = row[o + 15]
+        item.state = row[o + 16]
+        item.city = row[o + 17]
+        item.width = row[o + 18]
+        item.height = row[o + 19]
+        item.orientation = row[o + 20]
+        item.fileName = row[o + 21]
+        item.fileFormat = row[o + 22]
+        item.fileSize = row[o + 23]
+        item.duration = row[o + 24]
+        item.frameRate = row[o + 25]
+        item.rating = row[o + 26]
+        item.pickFlag = row[o + 27]
+        item.isEdited = row[o + 28]
+        return item
+    }
+}
+
+/// Inserts items with cached prepared statements, inside the caller's transaction.
+private struct ItemInserter {
+    let db: Database
+    let sourceId: Int64
+    let insertItem: Statement
+    let insertAlbum: Statement
+    let selectAlbum: Statement
+    let insertItemAlbum: Statement
+    let insertKeyword: Statement
+    let insertPerson: Statement
+    let insertAttribute: Statement
+
+    init(db: Database, sourceId: Int64) throws {
+        self.db = db
+        self.sourceId = sourceId
+        let placeholders = Array(repeating: "?", count: ItemColumns.names.count + 1).joined(separator: ", ")
+        insertItem = try db.cachedStatement(sql: "INSERT INTO media_item (source_id, \(ItemColumns.list)) VALUES (\(placeholders))")
+        insertAlbum = try db.cachedStatement(sql: "INSERT OR IGNORE INTO album (source_id, name) VALUES (?, ?)")
+        selectAlbum = try db.cachedStatement(sql: "SELECT id FROM album WHERE source_id = ? AND name = ?")
+        insertItemAlbum = try db.cachedStatement(sql: "INSERT OR IGNORE INTO item_album (item_id, album_id) VALUES (?, ?)")
+        insertKeyword = try db.cachedStatement(sql: "INSERT OR IGNORE INTO item_keyword (item_id, keyword) VALUES (?, ?)")
+        insertPerson = try db.cachedStatement(sql: "INSERT OR IGNORE INTO item_person (item_id, person) VALUES (?, ?)")
+        insertAttribute = try db.cachedStatement(sql: "INSERT OR REPLACE INTO item_attribute (item_id, key, value) VALUES (?, ?, ?)")
+    }
+
+    func insert(_ items: [MediaItem]) throws {
+        for item in items {
+            try insertItem.execute(arguments: StatementArguments([sourceId] + ItemColumns.arguments(for: item)))
+            let itemId = db.lastInsertedRowID
+            for album in item.albums {
+                try insertAlbum.execute(arguments: [sourceId, album])
+                let albumId = try Int64.fetchOne(selectAlbum, arguments: [sourceId, album])!
+                try insertItemAlbum.execute(arguments: [itemId, albumId])
+            }
+            for keyword in item.keywords {
+                try insertKeyword.execute(arguments: [itemId, keyword])
+            }
+            for person in item.people {
+                try insertPerson.execute(arguments: [itemId, person])
+            }
+            for (key, value) in item.attributes {
+                let stored: any DatabaseValueConvertible = switch value {
+                case .text(let s): s
+                case .int(let i): i
+                case .double(let d): d
+                }
+                try insertAttribute.execute(arguments: [itemId, key, stored])
+            }
+        }
+    }
+}

@@ -9,6 +9,10 @@ let package = Package(
     ],
     targets: [
         .target(name: "AsterCore"),
-        .testTarget(name: "AsterCoreTests", dependencies: ["AsterCore"]),
+        .testTarget(
+            name: "AsterCoreTests",
+            dependencies: ["AsterCore"],
+            resources: [.copy("Fixtures")]
+        ),
     ]
 )

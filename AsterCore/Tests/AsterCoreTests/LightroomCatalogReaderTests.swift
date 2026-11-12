@@ -182,6 +182,32 @@ private func sha256(of url: URL) throws -> String {
         }
     }
 
+    /// The real catalog stores every revision's MessagePack as TEXT, not
+    /// BLOB, with bytes that are not valid UTF-8.
+    @Test func readsContentStoredAsText() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let library = try temp.copyOfFixtureLibrary()
+        let catalog = library.appending(path: "0123456789abcdef0123456789abcdef/Managed Catalog.mcat")
+        let queue = try DatabaseQueue(path: catalog.path)
+        try queue.write { db in
+            try db.execute(sql: "UPDATE revs SET content = CAST(content AS TEXT)")
+            #expect(try String.fetchAll(db, sql: "SELECT DISTINCT typeof(content) FROM revs") == ["text"])
+        }
+        try queue.close()
+
+        let work = temp.url.appending(path: "work")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        var models: [String: String] = [:]
+        let summary = try LightroomLibrary.read(library, workingDirectory: work) { document in
+            models[document.fullDocId] = document.content["xmp"]["tiff"]["Model"].stringValue
+        }
+        #expect(summary.decodeFailures.isEmpty)
+        #expect(summary.images == 11)
+        #expect(models["a13"] == "NIKON D500")
+        #expect(models["a01"] == "NIKON D610")
+    }
+
     @Test func reportsUndecodableDocumentsAndKeepsGoing() throws {
         let temp = try TemporaryDirectory()
         defer { temp.cleanUp() }

@@ -1,0 +1,59 @@
+import AppKit
+import SwiftUI
+
+/// Renders screens to PNG for review. Started by launching the app binary
+/// with `-renderScreens`. The sandbox lets the app write only inside its own
+/// container, so each PNG is written to standard output as one line,
+/// `ASTER-PNG <name> <base64>`, for the caller to decode. The app quits when
+/// done, or after a minute whatever happens.
+@MainActor
+enum ScreenRenderer {
+    static let launchArgument = "-renderScreens"
+    static let linePrefix = "ASTER-PNG"
+
+    static var isRequested: Bool { CommandLine.arguments.contains(launchArgument) }
+
+    struct Screen {
+        let name: String
+        let size: CGSize
+        let view: AnyView
+    }
+
+    /// Writes each screen to standard output as a PNG at twice its point size.
+    static func render(_ screens: [Screen], accent: AccentColors) throws {
+        for screen in screens {
+            let content = screen.view
+                .environment(\.accentColors, accent)
+                .environment(\.colorScheme, .dark)
+                .frame(width: screen.size.width, height: screen.size.height)
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            guard let image = renderer.cgImage else { throw RenderError.noImage(screen.name) }
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            guard let png = bitmap.representation(using: .png, properties: [:]) else { throw RenderError.noImage(screen.name) }
+            FileHandle.standardOutput.write(Data("\(linePrefix) \(screen.name) \(png.base64EncodedString())\n".utf8))
+        }
+    }
+
+    /// Renders `screens()` and quits. A watchdog quits after 60 seconds.
+    static func run(accent: AccentColors, screens: @escaping @MainActor () async throws -> [Screen]) {
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 60)
+            FileHandle.standardError.write(Data("renderScreens: timed out\n".utf8))
+            exit(3)
+        }
+        Task { @MainActor in
+            do {
+                try render(try await screens(), accent: accent)
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("renderScreens: \(error)\n".utf8))
+                exit(1)
+            }
+        }
+    }
+
+    enum RenderError: Error {
+        case noImage(String)
+    }
+}

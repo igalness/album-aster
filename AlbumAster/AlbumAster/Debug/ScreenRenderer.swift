@@ -1,3 +1,5 @@
+#if DEBUG
+// Debug builds only.
 import AppKit
 import AsterCore
 import SwiftUI
@@ -151,3 +153,4 @@ enum ScreenRenderer {
         case noImage(String)
     }
 }
+#endif

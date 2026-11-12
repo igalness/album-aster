@@ -1,3 +1,5 @@
+#if DEBUG
+// Debug builds only.
 import AsterCore
 import SwiftUI
 
@@ -102,3 +104,4 @@ struct DesignReferenceSheet: View {
         }
     }
 }
+#endif

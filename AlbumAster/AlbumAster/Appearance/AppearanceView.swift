@@ -43,14 +43,11 @@ struct AppearanceView: View {
                 Text("Make it").font(Typography.serif(28)).padding(.bottom, 6)
                 Text("Yours").headlineText(96).foregroundStyle(accent.accent)
             }
+            // 1.0.0 has the Dark theme only; Paper and Auto are not shown until they exist.
             section("01 Theme") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ThemeOption(name: "Dark", selected: true, available: true)
-                    ThemeOption(name: "Paper", selected: false, available: false)
-                    ThemeOption(name: "Auto", selected: false, available: false)
                 }
-                Text("Paper and Auto come in a later build.")
-                    .font(Typography.body(13)).foregroundStyle(Theme.inkSecondary)
             }
             section("02 Accent") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {

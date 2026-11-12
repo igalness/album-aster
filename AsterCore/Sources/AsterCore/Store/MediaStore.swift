@@ -151,8 +151,14 @@ public final class MediaStore: Sendable {
 
     /// Scans `source` and replaces everything previously imported from it, in
     /// one transaction: if the scan throws, the earlier import stays as it was.
+    ///
+    /// `progress` hears the expected total (when the source knows it), then
+    /// every batch, then the end. Throwing from it cancels the import.
     @discardableResult
-    public func importSource<S: LibrarySource>(_ source: S) throws -> ImportResult<S.ScanSummary> {
+    public func importSource<S: LibrarySource>(
+        _ source: S,
+        progress: ((ImportProgress) throws -> Void)? = nil
+    ) throws -> ImportResult<S.ScanSummary> {
         try writer.write { db in
             let sourceId = try Self.upsertSource(db, kind: S.kind, name: source.displayName, location: source.location)
             try db.execute(sql: "DELETE FROM media_item WHERE source_id = ?", arguments: [sourceId])
@@ -162,16 +168,24 @@ public final class MediaStore: Sendable {
             var batch: [MediaItem] = []
             batch.reserveCapacity(Self.batchSize)
             var count = 0
-            let summary = try source.scan { item in
+            var total: Int?
+            let summary = try source.scan(expectedTotal: { expected in
+                total = expected
+                try progress?(ImportProgress(itemsRead: 0, expectedTotal: expected))
+            }) { item in
                 batch.append(item)
                 if batch.count == Self.batchSize {
                     try inserter.insert(batch)
                     count += batch.count
                     batch.removeAll(keepingCapacity: true)
+                    try progress?(ImportProgress(itemsRead: count, expectedTotal: total))
                 }
             }
             try inserter.insert(batch)
             count += batch.count
+            if count % Self.batchSize != 0 || count == 0 {
+                try progress?(ImportProgress(itemsRead: count, expectedTotal: total))
+            }
 
             try db.execute(
                 sql: "UPDATE source SET imported_at = ? WHERE id = ?",
@@ -203,6 +217,23 @@ public final class MediaStore: Sendable {
 
     public func itemCount() throws -> Int {
         try writer.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM media_item") ?? 0 }
+    }
+
+    /// Items of one kind in one source.
+    public func itemCount(inSource sourceId: Int64, kind: MediaKind) throws -> Int {
+        try writer.read { db in
+            try Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM media_item WHERE source_id = ? AND media_kind = ?",
+                arguments: [sourceId, kind.rawValue]
+            ) ?? 0
+        }
+    }
+
+    /// Deletes a source and everything imported from it, and nothing else.
+    public func removeSource(_ sourceId: Int64) throws {
+        try writer.write { db in
+            try db.execute(sql: "DELETE FROM source WHERE id = ?", arguments: [sourceId])
+        }
     }
 
     /// Every item of one source, ordered by its source item ID, with all

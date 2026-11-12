@@ -90,10 +90,12 @@ public enum LightroomLibrary {
     /// removed before returning, whether or not reading succeeded.
     ///
     /// On an unsupported schema version nothing is passed to `body`.
+    /// `expectedTotal` hears the number of documents before the first one.
     @discardableResult
     public static func read(
         _ library: URL,
         workingDirectory: URL,
+        expectedTotal: (Int) throws -> Void = { _ in },
         _ body: (LightroomDocument) throws -> Void
     ) throws -> LightroomReadSummary {
         let location = try locate(library)
@@ -117,7 +119,7 @@ public enum LightroomLibrary {
                 otherAccountFolders: location.otherAccountFolders,
                 schemaVersion: version
             )
-            try countSkipped(db, into: &summary)
+            try expectedTotal(try countSkipped(db, into: &summary))
             try readDocuments(db, into: &summary, body)
             return summary
         }
@@ -154,17 +156,20 @@ public enum LightroomLibrary {
         return version
     }
 
-    private static func countSkipped(_ db: Database, into summary: inout LightroomReadSummary) throws {
+    /// Fills in the skipped counts and returns how many documents will be read.
+    private static func countSkipped(_ db: Database, into summary: inout LightroomReadSummary) throws -> Int {
         let row = try Row.fetchOne(db, sql: """
             SELECT
               SUM(type = 'asset' AND subtype IN ('image', 'video') AND deleted != 0),
               SUM(type = 'asset' AND (subtype IS NULL OR subtype NOT IN ('image', 'video'))),
-              SUM(type IS NULL OR type != 'asset')
+              SUM(type IS NULL OR type != 'asset'),
+              SUM(type = 'asset' AND subtype IN ('image', 'video') AND deleted = 0)
             FROM docs
             """)
         summary.deletedAssetsSkipped = row?[0] ?? 0
         summary.otherAssetsSkipped = row?[1] ?? 0
         summary.nonAssetDocsSkipped = row?[2] ?? 0
+        return row?[3] ?? 0
     }
 
     private static func readDocuments(

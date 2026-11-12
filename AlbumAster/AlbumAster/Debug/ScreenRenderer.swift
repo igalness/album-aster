@@ -53,6 +53,15 @@ enum ScreenRenderer {
         }
     }
 
+    /// The screens sent for review: one per screen of the app.
+    static func reviewScreens(library: Library) -> [Screen] {
+        let window = CGSize(width: 1280, height: 820)
+        return [
+            Screen(name: "00-design-reference", size: CGSize(width: 1280, height: 1560), view: AnyView(DesignReferenceSheet())),
+            Screen(name: "01-sources", size: window, view: AnyView(SourcesView(library: library))),
+        ]
+    }
+
     enum RenderError: Error {
         case noImage(String)
     }

@@ -17,7 +17,11 @@ public struct LightroomSource: LibrarySource {
     public var location: String { library.standardizedFileURL.path }
 
     public func scan(_ emit: (MediaItem) throws -> Void) throws -> LightroomReadSummary {
-        try LightroomLibrary.read(library, workingDirectory: workingDirectory) { document in
+        try scan(expectedTotal: { _ in }, emit)
+    }
+
+    public func scan(expectedTotal: (Int) throws -> Void, _ emit: (MediaItem) throws -> Void) throws -> LightroomReadSummary {
+        try LightroomLibrary.read(library, workingDirectory: workingDirectory, expectedTotal: expectedTotal) { document in
             try emit(Self.mediaItem(from: document))
         }
     }

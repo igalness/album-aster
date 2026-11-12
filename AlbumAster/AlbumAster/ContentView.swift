@@ -1,9 +1,48 @@
+import AsterCore
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Placeholder window. The sources grid replaces it in M2-03.
+/// Where the window is: the sources grid, one source's statistics, or appearance.
+enum Screen: Hashable {
+    case sources
+    case statistics(sourceId: Int64)
+    case appearance
+}
+
+/// The one window. Shows the current screen and takes dropped libraries.
 struct ContentView: View {
+    let library: Library
+    @State private var screen = Screen.sources
+
     var body: some View {
-        Theme.ground
-            .frame(minWidth: 800, minHeight: 500)
+        Group {
+            switch screen {
+            case .sources:
+                SourcesView(
+                    library: library,
+                    openStatistics: { screen = .statistics(sourceId: $0) },
+                    openAppearance: { screen = .appearance }
+                )
+            case .statistics:
+                // M2-04 replaces this with the statistics view.
+                Button("← Sources") { screen = .sources }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.ground)
+            case .appearance:
+                // M2-06 replaces this with the appearance screen.
+                Button("← Sources") { screen = .sources }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.ground)
+            }
+        }
+        .frame(minWidth: 1120, minHeight: 720)
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            guard let provider = providers.first else { return false }
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in library.open(url) }
+            }
+            return true
+        }
     }
 }

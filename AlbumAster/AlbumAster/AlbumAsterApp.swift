@@ -12,7 +12,7 @@ struct AlbumAsterApp: App {
 
     var body: some Scene {
         WindowGroup("Album Aster") {
-            ContentView()
+            ContentView(library: delegate.library)
                 .environment(appearance)
                 .environment(\.accentColors, appearance.colors)
                 .preferredColorScheme(.dark)
@@ -44,13 +44,25 @@ struct DebugCommands: Commands {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor lazy var library = Library()
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if ScreenRenderer.isRequested {
-            MainActor.assumeIsolated {
-                ScreenRenderer.run(accent: Appearance().colors) {
-                    [.init(name: "design-reference", size: CGSize(width: 1280, height: 1560), view: AnyView(DesignReferenceSheet()))]
-                }
+        MainActor.assumeIsolated {
+            // Debug: rescan the remembered library at launch, to check the bookmark needs no dialog.
+            if CommandLine.arguments.contains("-rescanLightroom") { library.scanLightroom() }
+            guard ScreenRenderer.isRequested else { return }
+            ScreenRenderer.run(accent: Appearance().colors) { [library] in
+                ScreenRenderer.reviewScreens(library: library)
             }
         }
     }
+
+    /// A library opened with the app (Finder's Open With, or `open -a`).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            if let url = urls.first { library.open(url) }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

@@ -39,9 +39,11 @@ swift test
 
 ## Scan a Lightroom library from the command line
 
-`aster-scan` prints raw statistics for a Lightroom (cloud) library as JSON. It only reads the library: the catalog is copied to a temporary folder and the copy is opened.
+`aster-scan` prints statistics for a Lightroom (cloud) library as JSON: raw counts, and the clean brands, cameras, phone cameras, focal ranges and focal lengths the app charts. It only reads the library: the catalog is copied to a temporary folder and the copy is opened.
 
 ```sh
 cd AsterCore
 swift run -c release aster-scan ~/Pictures/"Lightroom Library.lrlibrary"
 ```
+
+Add `--lens "<lens name>"` to also print the focal lengths of one lens.

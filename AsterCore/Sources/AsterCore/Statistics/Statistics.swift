@@ -32,10 +32,18 @@ public struct Statistics: Sendable {
         }
         conditions.append("m.media_kind IN (\(placeholders(filters.mediaKinds.count)))")
         arguments += filters.mediaKinds.map(\.rawValue).sorted().map { $0 as any DatabaseValueConvertible }
+        if let lens = filters.lens {
+            conditions.append("m.lens = ?")
+            arguments.append(lens)
+        }
+        if let inclusion = dimension.inclusion {
+            conditions.append("(\(inclusion))")
+        }
 
         let order = switch dimension.ordering {
         case .countDescending: "value DESC, key"
-        case .keyAscending: "key"
+        case .keyAscending, .fixed: "key"
+        case .numericAscending: "CAST(key AS REAL), key"
         }
         let sql = """
             SELECT COALESCE(\(dimension.keyExpression), ?) AS key, \(measure.aggregate) AS value
@@ -45,12 +53,19 @@ public struct Statistics: Sendable {
             ORDER BY key = ?, \(order)
             """
         let all: [any DatabaseValueConvertible] = [dimension.unknownKey] + arguments + [dimension.unknownKey]
-        return try store.writer.read { db in
+        let groups = try store.writer.read { db in
             try Row.fetchAll(db, sql: sql, arguments: StatementArguments(all)).map { row in
                 let key: String = row["key"]
                 return GroupCount(key: key, value: row["value"] ?? 0, isUnknown: key == dimension.unknownKey)
             }
         }
+        guard case .fixed(let order) = dimension.ordering else { return groups }
+        let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        return groups.enumerated().sorted { a, b in
+            if a.element.isUnknown != b.element.isUnknown { return b.element.isUnknown }
+            let ra = rank[a.element.key] ?? order.count, rb = rank[b.element.key] ?? order.count
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
     }
 
     private func placeholders(_ count: Int) -> String {

@@ -5,8 +5,13 @@ public struct Dimension: Sendable, Hashable, Identifiable {
     public enum Ordering: Sendable, Hashable {
         /// Largest group first, ties by key.
         case countDescending
-        /// By key, for timelines and ranges.
+        /// By key as text, for timelines such as years.
         case keyAscending
+        /// By key as a number, for focal lengths.
+        case numericAscending
+        /// In this order, for buckets such as focal ranges. Keys not listed
+        /// follow in text order.
+        case fixed([String])
     }
 
     public let id: String
@@ -20,14 +25,21 @@ public struct Dimension: Sendable, Hashable, Identifiable {
     /// How many groups a chart shows before folding the rest into "smaller
     /// items". `nil` shows every group. Applied by the chart layer.
     public let topN: Int?
+    /// A SQL condition limiting which items the dimension covers at all.
+    /// Items outside it are left out, not counted as unknown.
+    public let inclusion: String?
 
-    public init(id: String, name: String, keyExpression: String, unknownKey: String, ordering: Ordering, topN: Int? = nil) {
+    public init(
+        id: String, name: String, keyExpression: String, unknownKey: String,
+        ordering: Ordering, topN: Int? = nil, inclusion: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.keyExpression = keyExpression
         self.unknownKey = unknownKey
         self.ordering = ordering
         self.topN = topN
+        self.inclusion = inclusion
     }
 }
 
@@ -50,10 +62,13 @@ public struct FilterSet: Sendable, Hashable {
     public var sourceIds: Set<Int64>?
     /// 1.0.0 charts count photos only.
     public var mediaKinds: Set<MediaKind>
+    /// One lens, by its name as stored. `nil` means every lens.
+    public var lens: String?
 
-    public init(sourceIds: Set<Int64>? = nil, mediaKinds: Set<MediaKind> = [.photo]) {
+    public init(sourceIds: Set<Int64>? = nil, mediaKinds: Set<MediaKind> = [.photo], lens: String? = nil) {
         self.sourceIds = sourceIds
         self.mediaKinds = mediaKinds
+        self.lens = lens
     }
 }
 

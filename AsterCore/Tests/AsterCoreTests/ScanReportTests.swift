@@ -65,6 +65,21 @@ import Testing
         #expect(coverage["lens"] == 1)
     }
 
+    @Test func reportHasCleanGroupsAndOneLensFocalLengths() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let tamron = "TAMRON SP 24-70mm F/2.8 Di VC USD G2 A032N"
+        let report = try JSONSerialization.jsonObject(
+            with: try ScanReport.scan(library: Fixture.library, workingDirectory: temp.url, lens: tamron).jsonData()
+        ) as! [String: Any]
+        #expect(report["byFocalLengthForLens"] as? [String: Int] == ["24": 1, "70": 1])
+        #expect((report["byBrand"] as? [String: Int])?["Olympus"] == 2)
+        #expect((report["focal35Buckets"] as? [String: Int])?["unknown"] == 3)
+        for key in ["byCamera", "byPhoneCamera", "byFocalRange", "byFocalLength"] {
+            #expect(report[key] is [String: Int], "\(key)")
+        }
+    }
+
     @Test func jsonIsStableAndSorted() throws {
         let temp = try TemporaryDirectory()
         defer { temp.cleanUp() }

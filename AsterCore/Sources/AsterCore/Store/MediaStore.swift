@@ -24,16 +24,20 @@ public final class MediaStore: Sendable {
 
     /// Opens or creates the store at `path`, migrating it to the latest schema.
     public convenience init(path: String) throws {
-        var config = Configuration()
-        config.foreignKeysEnabled = true
-        try self.init(writer: DatabasePool(path: path, configuration: config))
+        try self.init(writer: DatabasePool(path: path, configuration: Self.configuration()))
     }
 
     /// A throwaway store for tests and one-off scans.
     public static func inMemory() throws -> MediaStore {
+        try MediaStore(writer: DatabaseQueue(configuration: configuration()))
+    }
+
+    /// Every connection enforces foreign keys and knows the clean-up functions.
+    static func configuration() -> Configuration {
         var config = Configuration()
         config.foreignKeysEnabled = true
-        return try MediaStore(writer: DatabaseQueue(configuration: config))
+        config.prepareDatabase { db in CleanUpFunctions.register(in: db) }
+        return config
     }
 
     init(writer: any DatabaseWriter) throws {

@@ -66,8 +66,11 @@ import Testing
             let all = try statistics.groupedCounts(dimension).map(\.value).reduce(0, +)
             let one = try statistics.groupedCounts(dimension, filters: FilterSet(sourceIds: [sample])).map(\.value).reduce(0, +)
             let fixture = try statistics.groupedCounts(dimension, filters: FilterSet(sourceIds: [lightroom])).map(\.value).reduce(0, +)
-            #expect(one == 10, "\(dimension.id)")
-            #expect(all == fixture + 10, "\(dimension.id)")
+            // A dimension with an inclusion rule (phone cameras) covers only some items.
+            if dimension.inclusion == nil {
+                #expect(one == 10, "\(dimension.id)")
+            }
+            #expect(all == fixture + one, "\(dimension.id)")
         }
     }
 

@@ -1,4 +1,4 @@
-// aster-scan <path to .lrlibrary>
+// aster-scan <path to .lrlibrary> [--lens "<lens name>"]
 //
 // Scans a Lightroom library into a throwaway in-memory store and prints raw
 // statistics as JSON. Read-only: the catalog is copied to a temporary folder
@@ -12,9 +12,18 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-let arguments = CommandLine.arguments.dropFirst()
+var arguments = Array(CommandLine.arguments.dropFirst())
+var lens: String?
+if let flag = arguments.firstIndex(of: "--lens") {
+    guard flag + 1 < arguments.count else {
+        FileHandle.standardError.write(Data("usage: aster-scan <path to .lrlibrary> [--lens \"<lens name>\"]\n".utf8))
+        exit(2)
+    }
+    lens = arguments[flag + 1]
+    arguments.removeSubrange(flag...flag + 1)
+}
 guard arguments.count == 1, let path = arguments.first, !path.hasPrefix("-") else {
-    FileHandle.standardError.write(Data("usage: aster-scan <path to .lrlibrary>\n".utf8))
+    FileHandle.standardError.write(Data("usage: aster-scan <path to .lrlibrary> [--lens \"<lens name>\"]\n".utf8))
     exit(2)
 }
 
@@ -25,7 +34,7 @@ let workingDirectory = FileManager.default.temporaryDirectory
 do {
     try FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: workingDirectory) }
-    let report = try ScanReport.scan(library: library, workingDirectory: workingDirectory)
+    let report = try ScanReport.scan(library: library, workingDirectory: workingDirectory, lens: lens)
     FileHandle.standardOutput.write(try report.jsonData())
     FileHandle.standardOutput.write(Data("\n".utf8))
 } catch LightroomError.noAccountFolder {

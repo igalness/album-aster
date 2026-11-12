@@ -17,6 +17,12 @@ public struct ScanReport: Sendable {
         ("byLens", .lens),
         ("byYear", .year),
         ("byCountry", .country),
+        ("byBrand", .brand),
+        ("byCamera", .camera),
+        ("byPhoneCamera", .phoneCamera),
+        ("byFocalRange", .focalRange),
+        ("focal35Buckets", .focalRangeFileOnly),
+        ("byFocalLength", .focalLength),
     ]
 
     /// Photos with a value in each field. An empty or blank string is a
@@ -46,7 +52,9 @@ public struct ScanReport: Sendable {
         }
     }
 
-    public static func scan(library: URL, workingDirectory: URL) throws -> ScanReport {
+    /// Scans `library` and reports it. With `lens`, the report also has the
+    /// focal lengths of that one lens under `byFocalLengthForLens`.
+    public static func scan(library: URL, workingDirectory: URL, lens: String? = nil) throws -> ScanReport {
         let start = ContinuousClock.now
         let store = try MediaStore.inMemory()
         let result = try store.importSource(LightroomSource(library: library, workingDirectory: workingDirectory))
@@ -54,6 +62,9 @@ public struct ScanReport: Sendable {
         var groups: [String: [GroupCount]] = [:]
         for (key, dimension) in dimensionKeys {
             groups[key] = try statistics.groupedCounts(dimension)
+        }
+        if let lens {
+            groups["byFocalLengthForLens"] = try statistics.groupedCounts(.focalLength, filters: FilterSet(lens: lens))
         }
         let coverage = try fieldCoverage(in: store)
         let elapsed = ContinuousClock.now - start

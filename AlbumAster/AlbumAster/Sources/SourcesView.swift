@@ -4,7 +4,7 @@ import SwiftUI
 /// Step one: the grid of sources, as in `design/boards/Main.dc.html`.
 struct SourcesView: View {
     let library: Library
-    var openStatistics: (Int64) -> Void = { _ in }
+    var openStatistics: (Int64, String) -> Void = { _, _ in }
     var openAppearance: () -> Void = {}
 
     @Environment(\.accentColors) private var accent
@@ -67,9 +67,12 @@ struct SourcesView: View {
 
     private var grid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 16)], spacing: 16) {
-            LightroomTile(library: library, openStatistics: openStatistics)
+            SourceTile(library: library, state: library.lightroom, number: 1, openStatistics: openStatistics)
             ApplePhotosTile()
-            AddFolderTile()
+            ForEach(Array(library.folders.enumerated()), id: \.element.id) { index, folder in
+                SourceTile(library: library, state: folder, number: index + 3, openStatistics: openStatistics)
+            }
+            AddFolderTile { library.chooseFolder() }
         }
     }
 }
@@ -84,6 +87,7 @@ private struct Tile<Actions: View>: View {
     let status: String
     var progress: Double?? = nil
     var filled = false
+    var remove: (() -> Void)? = nil
     @ViewBuilder var actions: Actions
 
     @Environment(\.accentColors) private var accent
@@ -92,7 +96,18 @@ private struct Tile<Actions: View>: View {
         let ink = filled ? Theme.panelInk : Theme.ink
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
-                Text(number).font(Typography.display(22))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(number).font(Typography.display(22))
+                    if let remove {
+                        Button("Remove", action: remove)
+                            .buttonStyle(.plain)
+                            .labelText(11, tracking: 0.1)
+                            .foregroundStyle(filled ? Theme.panelInkSecondary : Theme.inkSecondary)
+                            .frame(minHeight: 28)
+                            .contentShape(Rectangle())
+                            .help("Removes this folder's photos from Album Aster. Nothing on disk changes.")
+                    }
+                }
                 Spacer()
                 GlyphView(glyph: glyph, size: 84, lineWidth: 1.3, color: ink)
             }
@@ -136,53 +151,65 @@ private struct ProgressBar: View {
     }
 }
 
-private struct LightroomTile: View {
+/// A Lightroom library or folder tile: choose, scan with progress, then Rescan and Open.
+private struct SourceTile: View {
     let library: Library
-    let openStatistics: (Int64) -> Void
+    let state: Library.SourceState
+    let number: Int
+    let openStatistics: (Int64, String) -> Void
+
+    private var glyph: Glyph { state.kind == .lightroom ? .lightroom : .folder }
+    private var numberText: String { String(format: "%02d", number) }
 
     var body: some View {
-        let state = library.lightroom
         switch state.phase {
         case .scanning(let progress):
-            Tile(number: "01", glyph: .lightroom, name: "Lightroom", status: Self.scanningStatus(progress),
+            Tile(number: numberText, glyph: glyph, name: state.name, status: Self.scanningStatus(progress, kind: state.kind),
                  progress: .some(progress?.fraction)) {
-                TileButton("Cancel", style: .outline) { library.cancelScan() }
+                TileButton("Cancel", style: .outline) { library.cancelScan(state.id) }
             }
         case .failed(let message) where state.record == nil:
-            Tile(number: "01", glyph: .lightroom, name: "Lightroom", status: message) {
+            Tile(number: numberText, glyph: glyph, name: state.name, status: message) {
                 TileButton(state.url == nil ? "Choose library" : "Scan again", style: .accent) {
-                    state.url == nil ? library.chooseLightroomLibrary() : library.scanLightroom()
+                    state.url == nil ? library.chooseLightroomLibrary() : library.scan(state.id)
                 }
             }
         default:
             if let record = state.record {
-                Tile(number: "01", glyph: .lightroom, name: "Lightroom", status: Self.scannedStatus(state), filled: true) {
+                Tile(number: numberText, glyph: glyph, name: state.name, status: Self.scannedStatus(state), filled: true,
+                     remove: state.kind == .folder ? { library.removeFolder(state.id) } : nil) {
                     HStack(spacing: 8) {
-                        TileButton("Rescan", style: .outlineDark) { library.scanLightroom() }
-                        TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id) }
+                        TileButton("Rescan", style: .outlineDark) { library.scan(state.id) }
+                        TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
                     }
                 }
-            } else {
-                Tile(number: "01", glyph: .lightroom, name: "Lightroom", status: "Library not chosen yet") {
+            } else if state.kind == .lightroom {
+                Tile(number: numberText, glyph: glyph, name: state.name, status: "Library not chosen yet") {
                     TileButton("Choose library", style: .accent) { library.chooseLightroomLibrary() }
+                }
+            } else {
+                Tile(number: numberText, glyph: glyph, name: state.name, status: "Folder · not scanned yet",
+                     remove: { library.removeFolder(state.id) }) {
+                    TileButton("Scan", style: .accent) { library.scan(state.id) }
                 }
             }
         }
     }
 
-    static func scanningStatus(_ progress: ImportProgress?) -> String {
-        guard let progress else { return "Copying the catalog…" }
+    static func scanningStatus(_ progress: ImportProgress?, kind: Library.Kind) -> String {
+        guard let progress else { return kind == .lightroom ? "Copying the catalog…" : "Looking for photos…" }
         let read = progress.itemsRead.formatted()
         if let total = progress.expectedTotal { return "Reading · \(read) of \(total.formatted()) items" }
         return "Reading · \(read) items"
     }
 
-    static func scannedStatus(_ state: Library.LightroomState) -> String {
+    static func scannedStatus(_ state: Library.SourceState) -> String {
+        if case .failed(let message) = state.phase { return message }
         var parts = ["\(state.photoCount.formatted()) photos"]
+        if state.kind == .folder, state.videoCount > 0 { parts.append("\(state.videoCount.formatted()) videos") }
         if let when = state.record?.importedAt.flatMap({ try? Date($0, strategy: .iso8601) }) {
             parts.append("scanned " + Self.relativeDay(when))
         }
-        if case .failed(let message) = state.phase { parts = [message] }
         return parts.joined(separator: " · ")
     }
 
@@ -204,21 +231,24 @@ private struct ApplePhotosTile: View {
     }
 }
 
-/// Folders arrive in M3; the tile is present but disabled.
+/// The last tile: adds a folder with the open dialog. Folders can also be dropped anywhere.
 private struct AddFolderTile: View {
+    let add: () -> Void
+
     var body: some View {
-        VStack(spacing: 14) {
-            GlyphView(glyph: .add, size: 72, lineWidth: 1.5)
-            Text("Add folder").displayText(28)
-            Text("Folders are coming in the next build").font(Typography.body(13)).foregroundStyle(Theme.inkSecondary)
+        Button(action: add) {
+            VStack(spacing: 14) {
+                GlyphView(glyph: .add, size: 72, lineWidth: 1.5)
+                Text("Add folder").displayText(28)
+                Text("or drop one anywhere").font(Typography.body(13)).foregroundStyle(Theme.inkSecondary)
+            }
+            .padding(20)
+            .square()
+            .overlay(Rectangle().stroke(Theme.dashedBorder, style: StrokeStyle(lineWidth: Theme.ruleWidth, dash: [6, 4])))
+            .contentShape(Rectangle())
         }
-        .padding(20)
-        .square()
-        .overlay(Rectangle().stroke(Theme.dashedBorder, style: StrokeStyle(lineWidth: Theme.ruleWidth, dash: [6, 4])))
-        .opacity(0.45)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Not available yet")
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.ink)
     }
 }
 

@@ -24,10 +24,10 @@ struct ContentView: View {
             case .sources:
                 SourcesView(
                     library: library,
-                    openStatistics: { id in
+                    openStatistics: { id, name in
                         // Keep the open statistic and lens unless a scan has changed the numbers.
                         if statistics?.sourceId != id || statisticsGeneration != library.scanGeneration {
-                            statistics = StatisticsModel(store: library.store, sourceId: id, sourceName: "Lightroom",
+                            statistics = StatisticsModel(store: library.store, sourceId: id, sourceName: name,
                                                          selected: statistics?.selected ?? Statistic.standard[0])
                             statisticsGeneration = library.scanGeneration
                         }

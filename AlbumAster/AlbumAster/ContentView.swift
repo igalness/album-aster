@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// Where the window is: the sources grid, one source's statistics, or appearance.
 enum Screen: Hashable {
     case sources
-    case statistics(sourceId: Int64)
+    case statistics(sourceId: Int64?)
     case appearance
 }
 
@@ -44,6 +44,10 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 1120, minHeight: 720)
+        // Apple Photos pass two fills charts in as it goes.
+        .onChange(of: library.headerGeneration) {
+            if let statistics { Task { await statistics.load() } }
+        }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             guard let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in

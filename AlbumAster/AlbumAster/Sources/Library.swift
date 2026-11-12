@@ -17,6 +17,16 @@ final class Library {
     enum Kind: Equatable {
         case lightroom
         case folder
+        case applePhotos
+    }
+
+    /// Apple Photos pass two: camera, lens and focal length from file headers.
+    struct HeaderPass: Equatable {
+        enum Status: Equatable { case idle, running, paused }
+        var status = Status.idle
+        var coverage = ApplePhotosHeaderPass.Coverage()
+        /// Photos still to try in this run.
+        var remaining: Int { coverage.pending }
     }
 
     /// What one tile shows.
@@ -35,6 +45,7 @@ final class Library {
             switch kind {
             case .lightroom: "Lightroom"
             case .folder: url?.lastPathComponent ?? record?.name ?? "Folder"
+            case .applePhotos: "Apple Photos"
             }
         }
 
@@ -44,6 +55,13 @@ final class Library {
     let store: MediaStore
     private(set) var lightroom = SourceState(id: "lightroom", kind: .lightroom)
     private(set) var folders: [SourceState] = []
+    private(set) var applePhotos = SourceState(id: "applePhotos", kind: .applePhotos)
+    private(set) var headerPass = HeaderPass()
+    private(set) var photosAccess = PhotoKitLibrary.access
+    private var headerTask: Task<Void, Never>?
+    /// Bumped every few header batches, so open statistics can refresh as charts fill in.
+    private(set) var headerGeneration = 0
+    static let headerPausedKey = "applePhotos.headerPaused"
     private var scanTasks: [String: Task<Void, Never>] = [:]
     /// Bumped after every scan, so open statistics know to reload.
     private(set) var scanGeneration = 0
@@ -69,11 +87,15 @@ final class Library {
             resolve(data, refresh: nil).map { url in SourceState(id: Self.folderId(url), kind: .folder, url: url) }
         }
         refresh()
+        resumeHeaderPassIfNeeded()
     }
 
-    var all: [SourceState] { [lightroom] + folders }
+    var all: [SourceState] { [lightroom, applePhotos] + folders }
 
     func state(_ id: String) -> SourceState? { all.first { $0.id == id } }
+
+    /// Sources with an import in the store.
+    var scannedSources: [SourceState] { all.filter { $0.record != nil } }
 
     var isScanning: Bool { all.contains(where: \.isScanning) }
 
@@ -88,6 +110,10 @@ final class Library {
             state.videoCount = record.flatMap { try? store.itemCount(inSource: $0.id, kind: .video) } ?? 0
         }
         fill(&lightroom, records.first { $0.kind == LightroomSource.kind })
+        fill(&applePhotos, records.first { $0.kind == ApplePhotosSource.kind })
+        if let id = applePhotos.record?.id, let coverage = try? ApplePhotosHeaderPass.coverage(store: store, sourceId: id) {
+            headerPass.coverage = coverage
+        }
         for index in folders.indices {
             let location = FolderSource(folder: folders[index].url!).location
             fill(&folders[index], records.first { $0.kind == FolderSource.kind && $0.location == location })
@@ -96,6 +122,7 @@ final class Library {
 
     private func update(_ id: String, _ change: (inout SourceState) -> Void) {
         if id == lightroom.id { change(&lightroom) }
+        if id == applePhotos.id { change(&applePhotos) }
         if let index = folders.firstIndex(where: { $0.id == id }) { change(&folders[index]) }
     }
 
@@ -203,6 +230,10 @@ final class Library {
     /// only files that are new or changed since its last scan.
     func scan(_ id: String) {
         guard let state = state(id), !state.isScanning else { return }
+        if state.kind == .applePhotos {
+            scanApplePhotos()
+            return
+        }
         guard let url = state.url else {
             if state.kind == .lightroom { chooseLightroomLibrary() }
             return
@@ -224,6 +255,8 @@ final class Library {
                 switch kind {
                 case .lightroom:
                     try store.importSource(LightroomSource(library: url, workingDirectory: workingDirectory), progress: report)
+                case .applePhotos:
+                    return
                 case .folder:
                     let previous = try FolderSource.previousItems(in: store, folder: url)
                     let result = try store.importSource(FolderSource(folder: url, previous: previous), progress: report)
@@ -238,6 +271,104 @@ final class Library {
             }
             await self?.finished(id, outcome, detail: detail)
         }
+    }
+
+    // MARK: Apple Photos
+
+    /// Asks for access the first time (the macOS prompt), then runs pass one:
+    /// every asset's date, location, kind and flags, imported in one
+    /// transaction. Pass two starts straight after.
+    func scanApplePhotos() {
+        guard !applePhotos.isScanning else { return }
+        applePhotos.phase = .scanning(nil)
+        let store = store
+        scanTasks[applePhotos.id] = Task.detached(priority: .userInitiated) { [weak self] in
+            let access = await PhotoKitLibrary.requestAccess()
+            await self?.setPhotosAccess(access)
+            guard access == .full || access == .limited else {
+                await self?.finished("applePhotos", .failed(
+                    "Album Aster has no access to Photos. Turn it on in System Settings › Privacy & Security › Photos."
+                ), detail: "")
+                return
+            }
+            let start = ContinuousClock.now
+            let outcome: Phase
+            do {
+                let assets = PhotoKitLibrary.fetchAssets()
+                let previous = try ApplePhotosSource.previousItems(in: store)
+                try store.importSource(ApplePhotosSource(assets: assets, previous: previous)) { progress in
+                    try Task.checkCancellation()
+                    Task { @MainActor in self?.progressed("applePhotos", progress) }
+                }
+                outcome = .idle
+            } catch is CancellationError {
+                outcome = .idle
+            } catch {
+                outcome = .failed("Apple Photos could not be read. Try the scan again.")
+            }
+            await self?.finished("applePhotos", outcome, detail: " (pass one \(ContinuousClock.now - start))")
+            await self?.startHeaderPass(userAsked: false)
+        }
+    }
+
+    private func setPhotosAccess(_ access: PhotoKitLibrary.Access) { photosAccess = access }
+
+    /// Runs pass two over every photo that still needs a header, unless the
+    /// user paused it (then `userAsked` resumes it).
+    func startHeaderPass(userAsked: Bool) {
+        guard headerTask == nil, let sourceId = applePhotos.record?.id else { return }
+        if userAsked { defaults.set(false, forKey: Self.headerPausedKey) }
+        guard !defaults.bool(forKey: Self.headerPausedKey) else {
+            headerPass.status = .paused
+            return
+        }
+        guard photosAccess == .full || photosAccess == .limited else { return }
+        headerPass.status = .running
+        let store = store
+        let start = ContinuousClock.now
+        headerTask = Task.detached(priority: .utility) { [weak self] in
+            var batches = 0
+            let result = try? ApplePhotosHeaderPass.run(
+                store: store, sourceId: sourceId,
+                shouldStop: { Task.isCancelled },
+                progress: { _ in
+                    batches += 1
+                    let refresh = batches % 5 == 0
+                    let coverage = try? ApplePhotosHeaderPass.coverage(store: store, sourceId: sourceId)
+                    Task { @MainActor in self?.headerProgressed(coverage, refreshCharts: refresh) }
+                }
+            )
+            await self?.headerFinished(result, elapsed: ContinuousClock.now - start)
+        }
+    }
+
+    /// Stops pass two after the current batch; it stays paused across launches until resumed.
+    func pauseHeaderPass() {
+        defaults.set(true, forKey: Self.headerPausedKey)
+        headerTask?.cancel()
+        headerPass.status = .paused
+    }
+
+    private func resumeHeaderPassIfNeeded() {
+        guard applePhotos.record != nil, headerPass.coverage.pending > 0 else { return }
+        startHeaderPass(userAsked: false)
+    }
+
+    private func headerProgressed(_ coverage: ApplePhotosHeaderPass.Coverage?, refreshCharts: Bool) {
+        if let coverage { headerPass.coverage = coverage }
+        if refreshCharts { headerGeneration += 1 }
+    }
+
+    private func headerFinished(_ result: ApplePhotosHeaderPass.Progress?, elapsed: Duration) {
+        headerTask = nil
+        if headerPass.status == .running { headerPass.status = .idle }
+        refresh()
+        headerGeneration += 1
+        scanGeneration += 1
+        let c = headerPass.coverage
+        FileHandle.standardError.write(Data(
+            "Album Aster: header pass \(headerPass.status == .paused ? "paused" : "ended") after \(elapsed): tried \(result?.done ?? 0), read \(c.read), in iCloud only \(c.notLocal), failed \(c.failed), not tried \(c.pending)\n".utf8
+        ))
     }
 
     func cancelScan(_ id: String? = nil) {

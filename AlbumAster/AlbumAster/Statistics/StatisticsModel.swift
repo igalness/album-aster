@@ -7,7 +7,8 @@ import Foundation
 @MainActor @Observable
 final class StatisticsModel {
     let store: MediaStore
-    let sourceId: Int64
+    /// One source, or `nil` for all sources.
+    let sourceId: Int64?
     let sourceName: String
     private(set) var photoCount = 0
 
@@ -23,12 +24,25 @@ final class StatisticsModel {
     private(set) var lensBrands: [String: String] = [:]
     /// Clean brands, largest first: the order brand colours are handed out in.
     private(set) var brandOrder: [String] = []
+    /// Apple Photos header coverage when this view includes Apple Photos.
+    private(set) var headerCoverage: ApplePhotosHeaderPass.Coverage?
+
+    /// A note for statistics that need file headers while some Apple Photos have none.
+    func headerNote(for statistic: Statistic) -> String? {
+        guard let coverage = headerCoverage, coverage.read < coverage.photos,
+              ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths"].contains(statistic.id) else { return nil }
+        var note = "Apple Photos camera details from \(coverage.read.formatted()) of \(coverage.photos.formatted()) photos"
+        if coverage.notLocal > 0 { note += " · \(coverage.notLocal.formatted()) are in iCloud and not read yet" }
+        if coverage.pending > 0 { note += " · still reading" }
+        return note
+    }
+
     /// Every lens of the source, largest first, for the lens picker.
     private(set) var lenses: [GroupCount] = []
 
     private let defaults: UserDefaults
 
-    init(store: MediaStore, sourceId: Int64, sourceName: String, selected: Statistic = Statistic.standard[0], defaults: UserDefaults = .standard) {
+    init(store: MediaStore, sourceId: Int64?, sourceName: String, selected: Statistic = Statistic.standard[0], defaults: UserDefaults = .standard) {
         self.store = store
         self.sourceId = sourceId
         self.sourceName = sourceName
@@ -36,7 +50,7 @@ final class StatisticsModel {
         self.defaults = defaults
     }
 
-    private var filters: FilterSet { FilterSet(sourceIds: [sourceId]) }
+    private var filters: FilterSet { FilterSet(sourceIds: sourceId.map { [$0] }) }
 
     /// Loads every statistic. Safe to await before rendering.
     func load() async {
@@ -48,12 +62,19 @@ final class StatisticsModel {
                 groups[statistic.id] = (try? statistics.groupedCounts(statistic.dimension, measure: statistic.measure, filters: filters)) ?? []
             }
             let brands = (try? statistics.lensBrands(filters: filters)) ?? [:]
-            let photos = filters.sourceIds.flatMap { ids in ids.first.flatMap { try? store.itemCount(inSource: $0, kind: .photo) } } ?? 0
+            let ids = filters.sourceIds.map(Array.init) ?? ((try? store.sources()) ?? []).map(\.id)
+            let photos = ids.reduce(0) { $0 + ((try? store.itemCount(inSource: $1, kind: .photo)) ?? 0) }
             return (groups, brands, photos)
         }.value
         groups = result.0
         lensBrands = result.1
         photoCount = result.2
+        headerCoverage = await Task.detached { [sourceId] () -> ApplePhotosHeaderPass.Coverage? in
+            // Apple Photos camera details come from file headers read in pass two.
+            guard let photos = (try? store.sources())?.first(where: { $0.kind == ApplePhotosSource.kind }),
+                  sourceId == nil || sourceId == photos.id else { return nil }
+            return try? ApplePhotosHeaderPass.coverage(store: store, sourceId: photos.id)
+        }.value
         brandOrder = (groups["brands"] ?? []).filter { !$0.isUnknown }.map(\.key)
         lenses = (groups["lenses"] ?? []).filter { !$0.isUnknown }
         if lens != nil { await loadFocalLengths() }

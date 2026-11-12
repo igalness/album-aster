@@ -112,6 +112,10 @@ private struct StatisticList: View {
                     .foregroundStyle(accent.accent).lineLimit(1).minimumScaleFactor(0.4)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let note = model.headerNote(for: statistic) {
+                Text(note).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if statistic.id == "focalLengths" {
                 LensPicker(model: model)
             }

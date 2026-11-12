@@ -48,6 +48,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
+            // Debug: the M3-04 Apple Photos measurement. Asks for access, measures, prints, quits.
+            if CommandLine.arguments.contains("-measurePhotos") {
+                Task.detached {
+                    let access = await PhotoKitLibrary.requestAccess()
+                    FileHandle.standardError.write(Data("Album Aster: Photos access \(access)\n".utf8))
+                    if access == .full || access == .limited {
+                        FileHandle.standardError.write(Data("Album Aster: measurement\n\(PhotoKitMeasurement.run())\nAlbum Aster: measurement done\n".utf8))
+                    }
+                    exit(0)
+                }
+                return
+            }
+            // Debug: scan Apple Photos at launch (pass one, then pass two).
+            if CommandLine.arguments.contains("-scanApplePhotos") { library.scanApplePhotos() }
             // Debug: rescan the remembered library at launch, to check the bookmark needs no dialog.
             if CommandLine.arguments.contains("-rescanLightroom") { library.scanLightroom() }
             guard ScreenRenderer.isRequested else { return }

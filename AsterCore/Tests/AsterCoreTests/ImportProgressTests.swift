@@ -55,3 +55,20 @@ private struct Stop: Error {}
         #expect(try store.itemCount() == 5)
     }
 }
+
+@Suite struct ReplaceItemsTests {
+    @Test func replacesMatchingItemsAndKeepsTheRest() throws {
+        let store = try MediaStore.inMemory()
+        let items = (0..<3).map { MediaItem(sourceItemId: "p\($0)", kind: .photo) }
+        let id = try store.importSource(ListSource(location: "l", items: items)).sourceId
+        var enriched = items[1]
+        enriched.modelRaw = "iPhone 13"
+        enriched.attributes["photos.header"] = .text("read")
+        try store.replaceItems([enriched], inSource: id)
+        let after = try store.items(inSource: id)
+        #expect(after.count == 3)
+        #expect(after.first { $0.sourceItemId == "p1" }?.modelRaw == "iPhone 13")
+        #expect(after.first { $0.sourceItemId == "p1" }?.attributes["photos.header"] == .text("read"))
+        #expect(after.first { $0.sourceItemId == "p0" }?.modelRaw == nil)
+    }
+}

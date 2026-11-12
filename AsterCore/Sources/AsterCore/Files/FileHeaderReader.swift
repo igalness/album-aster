@@ -37,6 +37,21 @@ public enum FileHeaderReader {
         return item
     }
 
+    /// The item for an image file's bytes (an Apple Photos original), reading
+    /// only its properties.
+    public static func item(data: Data, id: String) -> MediaItem? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options), CGImageSourceGetCount(source) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any]
+        else { return nil }
+        var item = item(from: properties, id: id)
+        item.fileSize = Int64(data.count)
+        if let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }) {
+            item.fileFormat = type.preferredFilenameExtension?.uppercased()
+        }
+        return item
+    }
+
     /// Maps an ImageIO property dictionary to a media item.
     public static func item(from properties: [CFString: Any], id: String) -> MediaItem {
         let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]

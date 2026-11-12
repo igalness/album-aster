@@ -229,6 +229,19 @@ public final class MediaStore: Sendable {
         }
     }
 
+    /// Replaces existing items of a source in one transaction, matched by
+    /// source item ID; items the source does not have yet are added. Used by
+    /// passes that enrich an import in batches (the Apple Photos header pass),
+    /// so charts fill in while it runs.
+    public func replaceItems(_ items: [MediaItem], inSource sourceId: Int64) throws {
+        guard !items.isEmpty else { return }
+        try writer.write { db in
+            let delete = try db.cachedStatement(sql: "DELETE FROM media_item WHERE source_id = ? AND source_item_id = ?")
+            for item in items { try delete.execute(arguments: [sourceId, item.sourceItemId]) }
+            try ItemInserter(db: db, sourceId: sourceId).insert(items)
+        }
+    }
+
     /// Deletes a source and everything imported from it, and nothing else.
     public func removeSource(_ sourceId: Int64) throws {
         try writer.write { db in

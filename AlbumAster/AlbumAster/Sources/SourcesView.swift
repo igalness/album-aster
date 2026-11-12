@@ -4,7 +4,8 @@ import SwiftUI
 /// Step one: the grid of sources, as in `design/boards/Main.dc.html`.
 struct SourcesView: View {
     let library: Library
-    var openStatistics: (Int64, String) -> Void = { _, _ in }
+    /// Opens one source's statistics, or all sources' with `nil`.
+    var openStatistics: (Int64?, String) -> Void = { _, _ in }
     var openAppearance: () -> Void = {}
 
     @Environment(\.accentColors) private var accent
@@ -67,8 +68,11 @@ struct SourcesView: View {
 
     private var grid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 16)], spacing: 16) {
+            if library.scannedSources.count >= 2 {
+                AllSourcesTile(library: library) { openStatistics(nil, "All sources") }
+            }
             SourceTile(library: library, state: library.lightroom, number: 1, openStatistics: openStatistics)
-            ApplePhotosTile()
+            ApplePhotosTile(library: library, openStatistics: openStatistics)
             ForEach(Array(library.folders.enumerated()), id: \.element.id) { index, folder in
                 SourceTile(library: library, state: folder, number: index + 3, openStatistics: openStatistics)
             }
@@ -156,7 +160,7 @@ private struct SourceTile: View {
     let library: Library
     let state: Library.SourceState
     let number: Int
-    let openStatistics: (Int64, String) -> Void
+    let openStatistics: (Int64?, String) -> Void
 
     private var glyph: Glyph { state.kind == .lightroom ? .lightroom : .folder }
     private var numberText: String { String(format: "%02d", number) }
@@ -221,13 +225,89 @@ private struct SourceTile: View {
     }
 }
 
-/// Apple Photos arrives in M3; the tile is listed but cannot be used yet.
+/// Apple Photos: pass one gives years and countries at once; pass two reads
+/// camera details from each photo whose original is on this Mac, with Pause.
 private struct ApplePhotosTile: View {
+    let library: Library
+    let openStatistics: (Int64?, String) -> Void
+
     var body: some View {
-        Tile(number: "02", glyph: .applePhotos, name: "Apple Photos", status: "Coming in the next build") {
-            TileButton("Scan", style: .accent) {}.disabled(true)
+        let state = library.applePhotos
+        let pass = library.headerPass
+        let coverage = pass.coverage
+        let limited = library.photosAccess == .limited ? "Selected photos only · " : ""
+        switch state.phase {
+        case .scanning(let progress):
+            Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
+                 status: progress == nil ? "Asking for access, then reading the library…" : "Reading dates and places…",
+                 progress: .some(progress?.fraction)) {
+                TileButton("Cancel", style: .outline) { library.cancelScan(state.id) }
+            }
+        case .failed(let message) where state.record == nil:
+            Tile(number: "02", glyph: .applePhotos, name: "Apple Photos", status: message) {
+                TileButton("Scan again", style: .accent) { library.scanApplePhotos() }
+            }
+        default:
+            if let record = state.record {
+                let tried = coverage.read + coverage.notLocal + coverage.failed
+                let fraction = coverage.photos > 0 ? Double(tried) / Double(coverage.photos) : 1
+                switch pass.status {
+                case .running:
+                    Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
+                         status: limited + "Years and countries ready · reading cameras", progress: .some(fraction)) {
+                        HStack(spacing: 8) {
+                            TileButton("Pause", style: .outline) { library.pauseHeaderPass() }
+                            TileButton("Open", style: .paper) { openStatistics(record.id, state.name) }
+                        }
+                    }
+                case .paused where coverage.pending > 0:
+                    Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
+                         status: limited + "Cameras paused · \(coverage.read.formatted()) of \(coverage.photos.formatted()) read",
+                         progress: .some(fraction)) {
+                        HStack(spacing: 8) {
+                            TileButton("Resume", style: .accent) { library.startHeaderPass(userAsked: true) }
+                            TileButton("Open", style: .paper) { openStatistics(record.id, state.name) }
+                        }
+                    }
+                default:
+                    Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
+                         status: limited + Self.doneStatus(state, coverage), filled: true) {
+                        HStack(spacing: 8) {
+                            TileButton("Rescan", style: .outlineDark) { library.scanApplePhotos() }
+                            TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
+                        }
+                    }
+                }
+            } else {
+                Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
+                     status: library.photosAccess == .denied ? "No access · turn it on in System Settings › Privacy & Security › Photos"
+                                                             : "System photo library · asks for access first") {
+                    TileButton("Scan", style: .accent) { library.scanApplePhotos() }
+                }
+            }
         }
-        .opacity(0.45)
+    }
+
+    static func doneStatus(_ state: Library.SourceState, _ coverage: ApplePhotosHeaderPass.Coverage) -> String {
+        var parts = ["\(state.photoCount.formatted()) photos"]
+        if coverage.notLocal > 0 { parts.append("\(coverage.notLocal.formatted()) in iCloud, not read yet") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// First in the grid once two or more sources are scanned: every source together.
+private struct AllSourcesTile: View {
+    let library: Library
+    let open: () -> Void
+
+    var body: some View {
+        let scanned = library.scannedSources
+        let photos = scanned.reduce(0) { $0 + $1.photoCount }
+        Tile(number: "00", glyph: .crosshair, name: "All sources",
+             status: "\(photos.formatted()) photos in \(scanned.count) sources · a photo in two sources counts once in each",
+             filled: true) {
+            TileButton("Open", style: .ground, arrow: true, action: open)
+        }
     }
 }
 
@@ -262,7 +342,7 @@ extension View {
 // MARK: buttons
 
 struct TileButton: View {
-    enum Style { case accent, ground, outline, outlineDark }
+    enum Style { case accent, ground, paper, outline, outlineDark }
 
     let title: String
     let style: Style
@@ -302,6 +382,7 @@ struct TileButton: View {
         switch style {
         case .accent: accent.onAccent
         case .ground: Theme.ink
+        case .paper: Theme.panelInk
         case .outline: Theme.ink
         case .outlineDark: Theme.panelInk
         }
@@ -311,6 +392,7 @@ struct TileButton: View {
         switch style {
         case .accent: accent.accent
         case .ground: Theme.ground
+        case .paper: Theme.panel
         case .outline, .outlineDark: .clear
         }
     }

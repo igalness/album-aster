@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Offline country lookup from coordinates: point-in-polygon against the
 /// bundled Natural Earth 1:50m borders. Used by every source whose items
@@ -42,9 +43,22 @@ public final class CountryLookup: Sendable {
         }
     }
 
+    /// Answers by 0.001° cell (about 100 m, the borders' own precision):
+    /// photos cluster, so most lookups are repeats.
+    private struct Cell: Hashable { let latitude: Int, longitude: Int }
+    private let cache = Mutex<[Cell: Country?]>([:])
+
     /// The country at a coordinate, or `nil` at sea or for invalid input.
     public func country(latitude: Double, longitude: Double) -> Country? {
         guard latitude.isFinite, longitude.isFinite, abs(latitude) <= 90, abs(longitude) <= 180 else { return nil }
+        let cell = Cell(latitude: Int((latitude * 1000).rounded()), longitude: Int((longitude * 1000).rounded()))
+        if let hit = cache.withLock({ $0[cell] }) { return hit }
+        let found = lookup(latitude: Double(cell.latitude) / 1000, longitude: Double(cell.longitude) / 1000)
+        cache.withLock { $0[cell] = .some(found) }
+        return found
+    }
+
+    private func lookup(latitude: Double, longitude: Double) -> Country? {
         for shape in shapes where Self.inBox(shape, longitude, latitude, margin: 0) {
             if shape.polygons.contains(where: { Self.contains($0, x: longitude, y: latitude) }) { return shape.country }
         }

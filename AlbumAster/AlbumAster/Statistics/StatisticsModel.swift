@@ -97,7 +97,7 @@ final class StatisticsModel {
             // Brand colours come from the ranking of all sources together, so a
             // brand has one colour whichever source is open.
             let allBrands = ((try? statistics.groupedCounts(.brand, filters: FilterSet())) ?? []).filter { !$0.isUnknown }.map(\.key)
-            let groups = (try? statistics.groupedCounts(first.dimension, measure: first.measure, filters: filters)) ?? []
+            let groups = (try? statistics.groupedCounts(first.dimension(lens: nil), measure: first.measure, filters: filters)) ?? []
             return (groups, allBrands)
         }.value
         brandOrder = allBrands
@@ -106,7 +106,7 @@ final class StatisticsModel {
             let statistics = Statistics(store: store)
             var groups: [String: [GroupCount]] = [first.id: firstGroups]
             for statistic in Statistic.standard where statistic.id != first.id {
-                groups[statistic.id] = (try? statistics.groupedCounts(statistic.dimension, measure: statistic.measure, filters: filters)) ?? []
+                groups[statistic.id] = (try? statistics.groupedCounts(statistic.dimension(lens: nil), measure: statistic.measure, filters: filters)) ?? []
             }
             let brands = (try? statistics.lensBrands(filters: filters)) ?? [:]
             let ids = filters.sourceIds.map(Array.init) ?? ((try? store.sources()) ?? []).map(\.id)
@@ -137,7 +137,7 @@ final class StatisticsModel {
         let lens = lens
         let (groups, crop) = await Task.detached(priority: .userInitiated) { () -> ([GroupCount], Double?) in
             let statistics = Statistics(store: store)
-            let groups = (try? statistics.groupedCounts(statistic.dimension, measure: statistic.measure, filters: filters)) ?? []
+            let groups = (try? statistics.groupedCounts(statistic.dimension(lens: lens), measure: statistic.measure, filters: filters)) ?? []
             let crop = lens.flatMap { try? statistics.cropFactor(forLens: $0, filters: filters) }
             return (groups, crop)
         }.value

@@ -4,7 +4,7 @@
 extension Dimension {
     public static let builtIn: [Dimension] = [
         .rawMake, .rawModel, .lens, .year, .country, .aperture,
-        .brand, .camera, .phoneCamera, .lensName, .focalRange, .focalLength,
+        .brand, .camera, .phoneCamera, .lensName, .focalRange, .focalLength, .focalLength35,
     ]
 
     /// Maker string exactly as found. `brand` is the clean version.

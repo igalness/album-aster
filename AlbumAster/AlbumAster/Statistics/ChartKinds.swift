@@ -179,17 +179,27 @@ private struct BarChartView: View {
                         .foregroundStyle(input.color(row))
                         .opacity(input.isLit(row.key) ? 1 : 0.3)
                 }
-                // All lenses: the classic primes, where those focal lengths were shot.
-                ForEach(primeKeys, id: \.self) { key in
-                    RuleMark(x: .value(input.statistic.headline, key))
+                // All lenses: the classic primes on the 35mm-equivalent scale. A label
+                // that would touch its neighbour moves up a row.
+                ForEach(primeLabels, id: \.key) { prime in
+                    RuleMark(x: .value(input.statistic.headline, prime.key))
                         .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 5]))
                         .foregroundStyle(Theme.panelInkSecondary)
-                        .annotation(position: .top, spacing: 2) {
-                            Text(key).font(Typography.display(16)).foregroundStyle(Theme.panelInkSecondary)
+                        .annotation(position: .top, spacing: 2 + CGFloat(prime.row) * Self.primeRowHeight) {
+                            Text(prime.key).font(Typography.display(16)).foregroundStyle(Theme.panelInkSecondary)
+                                .fixedSize()
                         }
                 }
             }
             .chartXScale(domain: keys)
+            .chartXAxisLabel(position: .bottom, alignment: .center) {
+                if isFocalLengths {
+                    Text("35mm equivalent, mm").labelText(11, weight: .regular, tracking: 0.16).foregroundStyle(Theme.panelInkSecondary)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { plotWidth = $0 }
+            // Room above the plot for prime labels moved up a row.
+            .padding(.top, CGFloat(primeLabels.map(\.row).max() ?? 0) * Self.primeRowHeight)
             .chartXAxis {
                 AxisMarks(values: thinnedKeys) { value in
                     AxisValueLabel {
@@ -216,9 +226,28 @@ private struct BarChartView: View {
         }
     }
 
-    private var primeKeys: [String] {
-        guard input.statistic.dimension.id == Dimension.focalLength.id else { return [] }
-        return CleanUp.classicPrimes.map { CleanUp.focalLengthKey($0) }.filter(keys.contains)
+    private var isFocalLengths: Bool { input.statistic.dimension.id == Dimension.focalLength.id }
+
+    /// The chart's width, for spacing the prime labels; a fair guess until measured.
+    @State private var plotWidth: CGFloat = 640
+    static let primeRowHeight: CGFloat = 20
+
+    /// The classic primes that have a bar, each with the label row that keeps
+    /// it clear of the label before it.
+    private var primeLabels: [(key: String, row: Int)] {
+        guard isFocalLengths, !keys.isEmpty else { return [] }
+        let index = Dictionary(keys.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        let slot = max(plotWidth - 48, 100) / CGFloat(keys.count)
+        var rowEnds: [CGFloat] = []
+        return CleanUp.classicPrimes.map { CleanUp.focalLengthKey($0) }.compactMap { key in
+            guard let position = index[key] else { return nil }
+            let centre = (CGFloat(position) + 0.5) * slot
+            let half = CGFloat(key.count) * 5 + 4
+            let row = rowEnds.firstIndex { $0 <= centre - half } ?? rowEnds.count
+            if row == rowEnds.count { rowEnds.append(0) }
+            rowEnds[row] = centre + half
+            return (key, row)
+        }
     }
 
     /// With many bars, label only every n-th one so labels never collide.
@@ -230,7 +259,7 @@ private struct BarChartView: View {
     /// "24 mm" reads as "24" under a focal-length bar; the axis title gives the unit.
     private func shortLabel(_ label: String) -> String {
         switch input.statistic.dimension.id {
-        case Dimension.focalLength.id:
+        case Dimension.focalLength.id, Dimension.focalLength35.id:
             return label.replacingOccurrences(of: " mm", with: "")
         case Dimension.focalRange.id:
             return label.replacingOccurrences(of: "Under ", with: "<").replacingOccurrences(of: " mm and over", with: "+")

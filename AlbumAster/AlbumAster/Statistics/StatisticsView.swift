@@ -319,7 +319,7 @@ private struct ChartPanel: View {
     private var caption: String {
         switch (statistic.id, style) {
         case ("years", _): return "One bar per year"
-        case ("focalLengths", _): return "One bar per focal length"
+        case ("focalLengths", _): return model.lens == nil ? "One bar per 35mm-equivalent length" : "One bar per focal length as shot"
         case ("focalRanges", .bar): return "In focal order"
         default:
             let shown = summary.chartRows.filter { !$0.isOther }.count

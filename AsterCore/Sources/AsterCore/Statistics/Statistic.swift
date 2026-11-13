@@ -49,6 +49,14 @@ public struct Statistic: Sendable, Hashable, Identifiable {
     }
 
     public var defaultChart: ChartStyle { charts[0] }
+
+    /// The dimension to group by. Focal lengths with no lens picked groups by
+    /// 35mm equivalent, so phone and full-frame millimetres share one scale;
+    /// with one lens picked, by focal length as shot.
+    public func dimension(lens: String?) -> Dimension {
+        if dimension.id == Dimension.focalLength.id, lens == nil { return .focalLength35 }
+        return dimension
+    }
     public var canSwitch: Bool { charts.count > 1 }
 
     /// The label shown for a group key.
@@ -58,7 +66,7 @@ public struct Statistic: Sendable, Hashable, Identifiable {
         case Dimension.camera.id: return CleanUp.splitCameraKey(key).camera
         case Dimension.phoneCamera.id: return PhoneCamera(rawValue: key)?.displayName ?? key
         case Dimension.focalRange.id, Dimension.focalRangeFileOnly.id: return Self.focalRangeLabel(key)
-        case Dimension.focalLength.id: return "\(key) mm"
+        case Dimension.focalLength.id, Dimension.focalLength35.id: return "\(key) mm"
         case Dimension.lens.id, Dimension.lensName.id: return CleanUp.phoneLensLabel(key) ?? key
         default: return key
         }

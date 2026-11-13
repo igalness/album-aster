@@ -134,3 +134,42 @@ private func expectedCounts(_ name: String) -> [String: Int] {
         #expect(counts(groups)["Apple"] == 2 * 1_234_567)
     }
 }
+
+/// M5-04: with no lens picked, Focal lengths charts 35mm-equivalent values,
+/// so phone and full-frame millimetres share one scale.
+struct FocalLengthEquivalentTests {
+    private func item(_ id: String, make: String, model: String, focal: Double, file35: Double?, lens: String) -> MediaItem {
+        var item = MediaItem(sourceItemId: id, kind: .photo)
+        item.makeRaw = make
+        item.modelRaw = model
+        item.focalLength = focal
+        item.focalLength35 = file35
+        item.lens = lens
+        return item
+    }
+
+    @Test func allLensesGroupsBy35mmEquivalent() throws {
+        let store = try MediaStore.inMemory()
+        try store.importSource(ListSource(location: "mixed", items: [
+            item("phone", make: "Apple", model: "iPhone 13", focal: 5.1, file35: 26, lens: "iPhone 13 back dual wide camera 5.1mm f/1.6"),
+            item("ff", make: "NIKON CORPORATION", model: "NIKON D610", focal: 26, file35: nil, lens: "24-70mm"),
+            item("apsc", make: "FUJIFILM", model: "X-T5", focal: 23, file35: 35, lens: "XF23mm"),
+            item("none", make: "Digital", model: "Digital Cam", focal: 6.2, file35: nil, lens: "Unknown"),
+        ]))
+        let statistic = try #require(Statistic.standard.first { $0.id == "focalLengths" })
+        #expect(statistic.dimension(lens: nil).id == Dimension.focalLength35.id)
+        #expect(statistic.dimension(lens: "24-70mm").id == Dimension.focalLength.id)
+        let all = counts(try Statistics(store: store).groupedCounts(statistic.dimension(lens: nil)))
+        #expect(all == ["26": 2, "35": 1, "unknown": 1])
+        var oneLens = FilterSet()
+        oneLens.lens = "24-70mm"
+        let asShot = counts(try Statistics(store: store).groupedCounts(statistic.dimension(lens: "24-70mm"), filters: oneLens))
+        #expect(asShot == ["26": 1])
+        #expect(statistic.label(for: "26") == "26 mm")
+    }
+
+    @Test func otherStatisticsKeepTheirDimension() throws {
+        let brands = try #require(Statistic.standard.first { $0.id == "brands" })
+        #expect(brands.dimension(lens: nil).id == brands.dimension.id)
+    }
+}

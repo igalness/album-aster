@@ -52,4 +52,12 @@ extension Dimension {
         id: "focalLength", name: "Focal length", keyExpression: "aster_focal_length(m.focal_length)",
         unknownKey: "unknown", ordering: .numericAscending
     )
+
+    /// 35mm-equivalent focal length, one group per millimetre, in focal order:
+    /// the file's value, else derived with the camera's crop factor.
+    public static let focalLength35 = Dimension(
+        id: "focalLength35", name: "Focal length, 35mm equivalent",
+        keyExpression: "aster_focal_length(aster_focal35(m.make_raw, m.model_raw, m.focal_length, m.focal_length_35))",
+        unknownKey: "unknown", ordering: .numericAscending
+    )
 }

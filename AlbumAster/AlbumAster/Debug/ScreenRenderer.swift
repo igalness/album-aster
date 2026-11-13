@@ -90,6 +90,30 @@ enum ScreenRenderer {
         return [before, Screen(name: "reset-after", size: size, view: AnyView(SourcesView(library: library, scrolls: false)))]
     }
 
+    /// App Review screenshots (M6-07): the sources grid and four statistics of
+    /// the sample library only, at 1440 × 900 points (2880 × 1800 pixels), in
+    /// the default Cyan accent. Nothing of the user's own appears: a throwaway
+    /// store with only the sample, and throwaway settings.
+    static func storeScreens() async -> [Screen] {
+        let size = CGSize(width: 1440, height: 900)
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let library = throwawayLibrary("store", sample: true)
+        var screens = [Screen(name: "store/1-sources", size: size,
+                              view: AnyView(SourcesView(library: library, scrolls: false)), accent: cyan)]
+        guard let id = library.sample.record?.id else { return screens }
+        let defaults = UserDefaults(suiteName: "render-store-charts")!
+        defaults.removePersistentDomain(forName: "render-store-charts")
+        for (index, statisticId) in ["brands", "cameras", "focalLengths", "countries"].enumerated() {
+            guard let statistic = Statistic.standard.first(where: { $0.id == statisticId }) else { continue }
+            let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, isSample: true,
+                                        selected: statistic, defaults: defaults)
+            await model.load()
+            screens.append(Screen(name: "store/\(index + 2)-\(statisticId)", size: size,
+                                  view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
+        }
+        return screens
+    }
+
     /// The sources grid with the sample library, and its eight statistics (M6-01).
     static func sampleScreens(size: CGSize) async -> [Screen] {
         let library = throwawayLibrary("sample", sample: true)
@@ -114,6 +138,7 @@ enum ScreenRenderer {
             Screen(name: "sources-minimum-window", size: ContentView.minimumSize,
                    view: AnyView(SourcesView(library: library, scrolls: false))),
         ]
+        screens += await storeScreens()
         screens += await sampleScreens(size: window)
         screens += firstRunScreens(size: window)
         screens += await resetScreens(size: window)

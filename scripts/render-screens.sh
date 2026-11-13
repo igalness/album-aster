@@ -3,6 +3,10 @@
 #
 #   scripts/render-screens.sh [output folder]     (default: ../pm/m2-screens)
 #
+# Also renders the App Review screenshots into <output folder>/store/: the
+# sources grid and four statistics of the built-in sample library only, at
+# 2880 x 1800 pixels in the default Cyan accent, with no personal data.
+#
 # Builds the Debug app and launches it with -renderScreens. The sandboxed app
 # may only write inside its container, so it prints each PNG as one line
 # "ASTER-PNG <name> <base64>" and this script writes the files. Statistics
@@ -19,7 +23,9 @@ out, count = sys.argv[1], 0
 for line in sys.stdin:
     if line.startswith("ASTER-PNG "):
         _, name, data = line.rstrip("\n").split(" ", 2)
-        with open(os.path.join(out, name + ".png"), "wb") as f:
+        path = os.path.join(out, name + ".png")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
             f.write(base64.b64decode(data))
         count += 1
 print(f"{count} screens written to {out}")

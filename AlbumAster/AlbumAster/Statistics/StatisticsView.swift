@@ -51,8 +51,10 @@ struct StatisticsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("back")
             Spacer()
             Text(model.sourceName).displayText(20).tracking(0.8)
+                .accessibilityIdentifier("statistics.source")
             Spacer()
             Text("\(model.photoCount.formatted()) photos").labelText(12, weight: .regular, tracking: 0.12)
                 .foregroundStyle(Theme.inkSecondary)
@@ -111,6 +113,7 @@ struct StatisticStrip: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("statistic.\(statistic.id)")
             }
             Spacer(minLength: 0)
         }
@@ -136,6 +139,7 @@ private struct StatisticList: View {
                 Text("Photos by").font(Typography.serif(28)).padding(.bottom, 6)
                 // Never truncated: a long headline scales down to fit the column.
                 Text(statistic.headline).headlineText(96)
+                    .accessibilityIdentifier("statistics.headline")
                     .foregroundStyle(accent.accent).lineLimit(1).minimumScaleFactor(0.4)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -361,6 +365,7 @@ private struct ChartSwitch: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("chart.\(option.rawValue)")
         .disabled(!allowed)
         .accessibilityAddTraits(on ? .isSelected : [])
     }

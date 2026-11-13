@@ -22,6 +22,7 @@ struct AppearanceView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("back")
                 Spacer()
                 Text("Appearance").displayText(20).tracking(0.8)
             }
@@ -115,6 +116,7 @@ private struct AccentOption: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("accent.\(name)")
     }
 }
 

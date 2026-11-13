@@ -54,6 +54,7 @@ struct SourcesView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("appearance")
                 .padding(.leading, 12)
             }
         }
@@ -80,13 +81,18 @@ struct SourcesView: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 16)], spacing: 16) {
             if library.scannedSources.count >= 2 {
                 AllSourcesTile(library: library) { openStatistics(nil, "All sources") }
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("tile.all")
             }
             SourceTile(library: library, state: library.lightroom, number: 1, openStatistics: openStatistics)
+                .accessibilityElement(children: .contain).accessibilityIdentifier("tile.lightroom")
             ApplePhotosTile(library: library, openStatistics: openStatistics)
+                .accessibilityElement(children: .contain).accessibilityIdentifier("tile.applePhotos")
             ForEach(Array(library.folders.enumerated()), id: \.element.id) { index, folder in
                 SourceTile(library: library, state: folder, number: index + 3, openStatistics: openStatistics)
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("tile.folder.\(index + 1)")
             }
             AddFolderTile { library.chooseFolder() }
+                .accessibilityIdentifier("tile.addFolder")
         }
     }
 }

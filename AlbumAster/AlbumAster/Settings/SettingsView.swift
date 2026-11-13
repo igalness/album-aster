@@ -1,13 +1,28 @@
 import AppKit
 import SwiftUI
 
-/// Theme and accent, as in `design/boards/Appearance.dc.html`. M2 has the
-/// Dark theme only; Paper and Auto are shown but not yet available.
-struct AppearanceView: View {
+/// Settings: theme and accent first, as in `design/boards/Appearance.dc.html`,
+/// then Reset (M6-04). 1.0.0 has the Dark theme only.
+struct SettingsView: View {
     @Bindable var appearance: Appearance
     var back: () -> Void = {}
+    /// Forgets everything Album Aster keeps; the window then shows the empty first run.
+    var reset: () async -> Void = {}
+    /// Scroll the settings column when it is taller than the window; off for rendered screenshots.
+    var scrolls = true
 
     @Environment(\.accentColors) private var accent
+    @State private var confirmingReset = false
+    @State private var resetting = false
+
+    static let resetTitle = "Reset Album Aster?"
+    static let resetMessage = """
+        This removes everything Album Aster keeps on this Mac: all sources, all scan data, \
+        the saved permissions for your Lightroom library and folders, and your appearance choices.
+
+        Nothing in any library or folder is touched. The macOS Photos permission stays; \
+        you can change it in System Settings › Privacy & Security › Photos.
+        """
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -24,10 +39,18 @@ struct AppearanceView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("back")
                 Spacer()
-                Text("Appearance").displayText(20).tracking(0.8)
+                Text("Settings").displayText(20).tracking(0.8)
+                    .accessibilityIdentifier("settings.title")
             }
             HStack(alignment: .top, spacing: 32) {
-                settings.frame(width: 470)
+                Group {
+                    if scrolls {
+                        ScrollView(.vertical) { settings.padding(.bottom, 4) }.scrollIndicators(.automatic)
+                    } else {
+                        settings
+                    }
+                }
+                .frame(width: 470)
                 AppearancePreview(themeName: "Dark", accentName: appearance.accentChoice.name)
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -63,6 +86,28 @@ struct AppearanceView: View {
                     .font(Typography.body(13)).foregroundStyle(Theme.inkSecondary).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            section("03 Reset") {
+                Text("Removes all sources, scan data, saved folder and library permissions and appearance choices. Nothing in your libraries or folders is touched.")
+                    .font(Typography.body(13)).foregroundStyle(Theme.inkSecondary).lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                TileButton(resetting ? "Resetting…" : "Reset Album Aster", style: .outline) { confirmingReset = true }
+                    .frame(width: 240)
+                    .disabled(resetting)
+                    .accessibilityIdentifier("reset")
+            }
+        }
+        .alert(Self.resetTitle, isPresented: $confirmingReset) {
+            Button("Reset", role: .destructive) {
+                resetting = true
+                Task {
+                    await reset()
+                    resetting = false
+                }
+            }
+            .accessibilityIdentifier("reset.confirm")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(Self.resetMessage)
         }
     }
 

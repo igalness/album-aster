@@ -77,7 +77,15 @@ final class Appearance {
     static let storageKey = "accent"
 
     var accentChoice: AccentChoice {
-        didSet { defaults.set(accentChoice.storageValue, forKey: Self.storageKey) }
+        didSet { if !reloading { defaults.set(accentChoice.storageValue, forKey: Self.storageKey) } }
+    }
+    private var reloading = false
+
+    /// Reads the stored choice again without writing it back: after a reset the default.
+    func reload() {
+        reloading = true
+        accentChoice = AccentChoice(storageValue: defaults.string(forKey: Self.storageKey) ?? "")
+        reloading = false
     }
 
     var colors: AccentColors { AccentColors(rgb: accentChoice.rgb) }

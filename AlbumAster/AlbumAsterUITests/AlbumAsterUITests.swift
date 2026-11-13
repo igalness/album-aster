@@ -1,5 +1,12 @@
 import XCTest
 
+extension XCUIElement {
+    /// A button by its title, whatever its case: tile buttons are drawn in capitals.
+    @MainActor func button(_ title: String) -> XCUIElement {
+        buttons.matching(NSPredicate(format: "label ==[c] %@", title)).firstMatch
+    }
+}
+
 /// Drives the app as a user would: every source, every statistic, the pie and
 /// bar switch, the accent and a Lightroom rescan. Runs against whatever the
 /// app has scanned on this Mac; a source that is not scanned is skipped.
@@ -28,7 +35,7 @@ final class AlbumAsterUITests: XCTestCase {
     @MainActor private func open(_ tileId: String) -> Bool {
         let tile = tile(tileId)
         guard tile.waitForExistence(timeout: 5) else { return false }
-        let open = tile.buttons["Open"]
+        let open = tile.button("Open")
         guard open.exists else { return false }
         open.click()
         XCTAssertTrue(app.staticTexts["statistics.source"].waitForExistence(timeout: 10), "statistics of \(tileId) did not open")
@@ -37,7 +44,7 @@ final class AlbumAsterUITests: XCTestCase {
 
     @MainActor private func back() {
         app.buttons["back"].click()
-        XCTAssertTrue(app.buttons["appearance"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 5))
     }
 
     /// M5-01: the header and strip sit at the top of the window, whatever the statistic.
@@ -84,7 +91,8 @@ final class AlbumAsterUITests: XCTestCase {
     }
 
     @MainActor func testChangeAccent() {
-        app.buttons["appearance"].click()
+        app.buttons["settings"].click()
+        XCTAssertTrue(app.staticTexts["settings.title"].waitForExistence(timeout: 5))
         let presets = ["Cyan", "Safelight", "Crimson", "Garnet", "Marigold", "Aster"].map { app.buttons["accent.\($0)"] }.filter(\.exists)
         XCTAssertGreaterThan(presets.count, 1)
         let original = presets.first(where: \.isSelected)
@@ -98,14 +106,81 @@ final class AlbumAsterUITests: XCTestCase {
     @MainActor func testRescanLightroom() throws {
         let tile = tile("tile.lightroom")
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
-        let rescan = tile.buttons["Rescan"]
+        let rescan = tile.button("Rescan")
         guard rescan.exists else { throw XCTSkip("Lightroom is not scanned on this Mac") }
         rescan.click()
         // While scanning the tile offers Cancel; when done, Rescan and Open again.
-        XCTAssertTrue(tile.buttons["Cancel"].waitForExistence(timeout: 5), "rescan did not start")
-        XCTAssertTrue(tile.buttons["Open"].waitForExistence(timeout: 120), "rescan did not finish within two minutes")
+        XCTAssertTrue(tile.button("Cancel").waitForExistence(timeout: 5), "rescan did not start")
+        XCTAssertTrue(tile.button("Open").waitForExistence(timeout: 120), "rescan did not finish within two minutes")
         XCTAssertTrue(open("tile.lightroom"))
         assertHeaderAtTop("Lightroom after rescan")
         back()
+    }
+}
+
+/// Tests that change data run on a throwaway store and settings (`-isolated`),
+/// so they never touch what the app has scanned on this Mac.
+final class AlbumAsterIsolatedUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app = await Self.isolatedApp()
+        await app.launch()
+    }
+
+    @MainActor private static func isolatedApp() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-isolated"]
+        return app
+    }
+
+    override func tearDown() async throws {
+        await app.terminate()
+    }
+
+    @MainActor private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
+
+    /// M6-03: an empty Mac shows the first run, with the sample on offer.
+    @MainActor func testEmptyFirstRun() {
+        XCTAssertTrue(element("tile.lightroom").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("tile.lightroom").button("Choose library").exists)
+        XCTAssertTrue(element("tile.applePhotos").button("Allow access").exists || element("tile.applePhotos").button("Settings").exists)
+        XCTAssertTrue(element("tile.addFolder").exists)
+        XCTAssertTrue(element("tile.trySample").exists)
+        XCTAssertFalse(element("tile.all").exists)
+    }
+
+    /// M6-01, M6-02: the sample opens, is labelled, and every statistic shows.
+    @MainActor func testSampleShowsEightLabelledStatistics() {
+        element("tile.trySample").click()
+        let open = element("tile.sample").button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        XCTAssertTrue(element("tile.trySample").waitForNonExistence(timeout: 5), "Try the sample still offered")
+        open.click()
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 10))
+        for statistic in ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "years", "countries"] {
+            app.buttons["statistic.\(statistic)"].click()
+            XCTAssertTrue(app.staticTexts["statistics.headline"].waitForExistence(timeout: 10), statistic)
+            XCTAssertTrue(app.staticTexts["statistics.sampleNote"].exists, statistic)
+        }
+        app.buttons["back"].click()
+    }
+
+    /// M6-04: add the sample, reset from Settings, land on the empty first run.
+    @MainActor func testResetAfterSampleLandsOnEmptyFirstRun() {
+        element("tile.trySample").click()
+        XCTAssertTrue(element("tile.sample").button("Open").waitForExistence(timeout: 20))
+        app.buttons["settings"].click()
+        XCTAssertTrue(app.staticTexts["settings.title"].waitForExistence(timeout: 5))
+        app.buttons["reset"].click()
+        // The alert's button, wherever macOS puts it (sheet or dialog).
+        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Reset'")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "no confirmation")
+        confirm.click()
+        XCTAssertTrue(element("tile.trySample").waitForExistence(timeout: 10), "not back on the first run")
+        XCTAssertFalse(element("tile.sample").exists)
+        XCTAssertFalse(element("tile.all").exists)
+        XCTAssertTrue(element("tile.lightroom").button("Choose library").exists)
     }
 }

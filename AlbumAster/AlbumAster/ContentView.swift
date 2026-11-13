@@ -2,11 +2,11 @@ import AsterCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Where the window is: the sources grid, one source's statistics, or appearance.
+/// Where the window is: the sources grid, one source's statistics, or settings.
 enum Screen: Hashable {
     case sources
     case statistics(sourceId: Int64?)
-    case appearance
+    case settings
 }
 
 /// The one window. Shows the current screen and takes dropped libraries.
@@ -41,14 +41,14 @@ struct ContentView: View {
                         statistics = model
                         screen = .statistics(sourceId: id)
                     },
-                    openAppearance: { screen = .appearance }
+                    openSettings: { screen = .settings }
                 )
             case .statistics:
                 if let statistics {
                     StatisticsView(model: statistics) { screen = .sources }
                 }
-            case .appearance:
-                AppearanceView(appearance: appearance) { screen = .sources }
+            case .settings:
+                SettingsView(appearance: appearance, back: { screen = .sources }, reset: resetEverything)
             }
         }
         .frame(minWidth: ContentView.minimumSize.width, minHeight: ContentView.minimumSize.height)
@@ -71,6 +71,16 @@ struct ContentView: View {
             }
             return true
         }
+    }
+
+    /// Settings › Reset: forget everything, then show the empty first run.
+    private func resetEverything() async {
+        await library.reset()
+        appearance.reload()
+        statistics = nil
+        cache = [:]
+        cacheGeneration = -1
+        screen = .sources
     }
 
     /// The cached statistics of a source, or new ones with the photo count the tile already shows.

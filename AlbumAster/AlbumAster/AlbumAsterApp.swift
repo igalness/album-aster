@@ -4,7 +4,7 @@ import SwiftUI
 @main
 struct AlbumAsterApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var appearance = Appearance()
+    @State private var appearance = Appearance(defaults: LaunchEnvironment.defaults)
 
     init() {
         Typography.registerFonts()
@@ -50,6 +50,27 @@ struct DebugCommands: Commands {
     }
 }
 #endif
+
+/// Where the app keeps its settings. Debug builds launched with `-isolated`
+/// (the data-changing UI tests) use a throwaway defaults suite, emptied at
+/// launch, together with an in-memory store.
+enum LaunchEnvironment {
+    static let isolatedSuite = "com.igalness.albumaster.isolated"
+
+    #if DEBUG
+    static let isolated = CommandLine.arguments.contains("-isolated")
+    #else
+    static let isolated = false
+    #endif
+
+    static let domain = isolated ? isolatedSuite : (Bundle.main.bundleIdentifier ?? "com.igalness.albumaster")
+
+    nonisolated(unsafe) static let defaults: UserDefaults = {
+        guard isolated, let suite = UserDefaults(suiteName: isolatedSuite) else { return .standard }
+        suite.removePersistentDomain(forName: isolatedSuite)
+        return suite
+    }()
+}
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor lazy var library = Library()

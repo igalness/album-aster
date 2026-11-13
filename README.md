@@ -43,7 +43,7 @@ Once two sources are scanned, an **All sources** tile charts them together. A ph
 | Path | What it is |
 | --- | --- |
 | `AsterCore/` | Swift package with the core logic: MessagePack decoder, Lightroom, folder and Apple Photos importers, file-header reader, country lookup, store (SQLite through GRDB), clean-up rules and statistics. No UI code. Also the `aster-scan` command-line tool. |
-| `AlbumAster/` | The SwiftUI app, a thin layer over `AsterCore`: sources grid, statistics view with Swift Charts, appearance. |
+| `AlbumAster/` | The SwiftUI app, a thin layer over `AsterCore`: sources grid, statistics view with Swift Charts, settings. |
 | `scripts/` | Screenshot rendering, the app icon and the country-border resource. |
 
 ## Build
@@ -87,7 +87,7 @@ This builds the Debug app and renders, from the store the app has already scanne
 - the sources grid
 - every statistic for every source and for All sources
 - the error messages and empty states
-- the appearance screen
+- the settings screen
 
 The PNG files are drawn by the app's own views at 1280 × 820 points.
 

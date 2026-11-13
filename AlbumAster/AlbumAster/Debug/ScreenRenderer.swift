@@ -65,7 +65,7 @@ enum ScreenRenderer {
         if sample { _ = try? store.importSource(SampleSource()) }
         let defaults = UserDefaults(suiteName: "render-\(name)")!
         defaults.removePersistentDomain(forName: "render-\(name)")
-        let library = Library(store: store, defaults: defaults)
+        let library = Library(store: store, defaults: defaults, defaultsDomain: "render-\(name)")
         library.refresh()
         return library
     }
@@ -80,6 +80,14 @@ enum ScreenRenderer {
             Screen(name: "first-run-empty", size: size, view: AnyView(SourcesView(library: empty, scrolls: false))),
             Screen(name: "first-run-photos-declined", size: size, view: AnyView(SourcesView(library: declined, scrolls: false))),
         ]
+    }
+
+    /// Settings › Reset (M6-04): a library with the sample, reset, back on the empty first run.
+    static func resetScreens(size: CGSize) async -> [Screen] {
+        let library = throwawayLibrary("reset", sample: true)
+        let before = Screen(name: "reset-before", size: size, view: AnyView(SourcesView(library: library, scrolls: false)))
+        await library.reset()
+        return [before, Screen(name: "reset-after", size: size, view: AnyView(SourcesView(library: library, scrolls: false)))]
     }
 
     /// The sources grid with the sample library, and its eight statistics (M6-01).
@@ -108,6 +116,7 @@ enum ScreenRenderer {
         ]
         screens += await sampleScreens(size: window)
         screens += firstRunScreens(size: window)
+        screens += await resetScreens(size: window)
         // M4-04: each error message, and the three empty chart states.
         for name in Library.simulatedCases {
             let simulated = Library(store: library.store, defaults: .standard)
@@ -178,12 +187,12 @@ enum ScreenRenderer {
         // Appearance (M2-06), then other screens in another accent to show it applies everywhere.
         let stored = Appearance(defaults: UserDefaults(suiteName: "render-appearance")!)
         stored.accentChoice = .default
-        screens.append(Screen(name: "appearance", size: window, view: AnyView(AppearanceView(appearance: stored)),
+        screens.append(Screen(name: "settings", size: window, view: AnyView(SettingsView(appearance: stored, scrolls: false)),
                               accent: stored.colors))
         let safelight = Appearance(defaults: UserDefaults(suiteName: "render-appearance-safelight")!)
         safelight.accentChoice = .preset(.safelight)
         screens.append(Screen(name: "appearance-safelight", size: window,
-                              view: AnyView(AppearanceView(appearance: safelight)), accent: safelight.colors))
+                              view: AnyView(SettingsView(appearance: safelight, scrolls: false)), accent: safelight.colors))
         screens.append(Screen(name: "sources-safelight", size: window,
                               view: AnyView(SourcesView(library: library, scrolls: false)), accent: safelight.colors))
         screens.append(Screen(name: "lightroom-cameras-safelight", size: window,

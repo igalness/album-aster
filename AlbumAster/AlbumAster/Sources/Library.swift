@@ -112,9 +112,19 @@ final class Library {
     static let bookmarkKey = "lightroom.bookmark"
     static let folderBookmarksKey = "folder.bookmarks"
     private let defaults: UserDefaults
+    /// The defaults domain a reset removes: the app's own, or a test suite's.
+    private let defaultsDomain: String
 
     /// Opens the store in the app container and remembers the picked sources.
     convenience init() {
+        #if DEBUG
+        // UI tests that change data (add the sample, reset) run on a throwaway
+        // store and defaults, never on what the user has scanned.
+        if LaunchEnvironment.isolated {
+            self.init(store: try! MediaStore.inMemory(), defaults: LaunchEnvironment.defaults, defaultsDomain: LaunchEnvironment.domain)
+            return
+        }
+        #endif
         let folder = URL.applicationSupportDirectory.appending(path: "Album Aster", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // A store that cannot open is a broken install; there is nothing to show without it.
@@ -122,9 +132,11 @@ final class Library {
         self.init(store: store, defaults: .standard)
     }
 
-    init(store: MediaStore, defaults: UserDefaults) {
+    init(store: MediaStore, defaults: UserDefaults,
+         defaultsDomain: String = Bundle.main.bundleIdentifier ?? "com.igalness.albumaster") {
         self.store = store
         self.defaults = defaults
+        self.defaultsDomain = defaultsDomain
         lightroom.url = (defaults.data(forKey: Self.bookmarkKey)).flatMap { resolve($0) { [defaults] in defaults.set($0, forKey: Self.bookmarkKey) } }
         folders = folderBookmarks().compactMap { data in
             resolve(data, refresh: nil).map { url in SourceState(id: Self.folderId(url), kind: .folder, url: url) }
@@ -252,6 +264,36 @@ final class Library {
         defaults.set(kept, forKey: Self.folderBookmarksKey)
         folders.removeAll { $0.id == id }
         scanGeneration += 1
+    }
+
+    // MARK: reset
+
+    /// Settings › Reset (M6-04): stops every scan, then forgets every source,
+    /// all scan data and every stored setting, saved permissions included.
+    /// Nothing in any library or folder is touched, and the macOS Photos
+    /// permission stays. Afterwards the grid is the empty first run.
+    func reset() async {
+        let running = Array(scanTasks.values) + [headerTask].compactMap { $0 }
+        for task in running { task.cancel() }
+        for task in running { await task.value }
+        scanTasks = [:]
+        headerTask = nil
+        do {
+            try AppReset.run(store: store, defaults: defaults, domain: defaultsDomain)
+        } catch {
+            FileHandle.standardError.write(Data("Album Aster: reset failed: \(error)\n".utf8))
+        }
+        lightroom = SourceState(id: "lightroom", kind: .lightroom)
+        applePhotos = SourceState(id: "applePhotos", kind: .applePhotos)
+        sample = SourceState(id: "sample", kind: .sample)
+        folders = []
+        headerPass = HeaderPass()
+        notices = []
+        photosDatabaseMessage = nil
+        photosAccess = PhotoKitLibrary.access
+        refresh()
+        scanGeneration += 1
+        headerGeneration += 1
     }
 
     // MARK: the sample library

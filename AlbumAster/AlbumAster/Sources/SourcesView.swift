@@ -6,7 +6,7 @@ struct SourcesView: View {
     let library: Library
     /// Opens one source's statistics, or all sources' with `nil`.
     var openStatistics: (Int64?, String) -> Void = { _, _ in }
-    var openAppearance: () -> Void = {}
+    var openSettings: () -> Void = {}
 
     /// Scroll when the tiles do not fit; off for rendered screenshots, which cannot scroll.
     var scrolls = true
@@ -43,10 +43,10 @@ struct SourcesView: View {
             HStack(spacing: 10) {
                 GlyphView(glyph: .lock, size: 14, lineWidth: 2, color: Theme.inkSecondary)
                 Text("Nothing leaves this Mac").labelText(12, weight: .regular, tracking: 0.12).foregroundStyle(Theme.inkSecondary)
-                Button(action: openAppearance) {
+                Button(action: openSettings) {
                     HStack(spacing: 8) {
                         Circle().fill(accent.accent).frame(width: 12, height: 12)
-                        Text("Appearance").labelText(12, tracking: 0.12)
+                        Text("Settings").labelText(12, tracking: 0.12)
                     }
                     .padding(.horizontal, 14)
                     .frame(minHeight: Theme.minHitTarget)
@@ -54,7 +54,7 @@ struct SourcesView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("appearance")
+                .accessibilityIdentifier("settings")
                 .padding(.leading, 12)
             }
         }
@@ -475,6 +475,8 @@ struct TileButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // The label is drawn in capitals; VoiceOver and UI tests get it as written.
+        .accessibilityLabel(title)
     }
 
     private var foreground: Color {

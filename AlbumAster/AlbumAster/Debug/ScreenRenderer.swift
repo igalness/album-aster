@@ -90,25 +90,24 @@ enum ScreenRenderer {
         return [before, Screen(name: "reset-after", size: size, view: AnyView(SourcesView(library: library, scrolls: false)))]
     }
 
-    /// App Review screenshots (M6-07): the sources grid and four statistics of
-    /// the sample library only, at 1440 × 900 points (2880 × 1800 pixels), in
+    /// App Review screenshots (M6-07, M7-02): five statistics of the sample
+    /// library only, in the order Brands, Focal lengths, Cameras, Years, Countries, at 1440 × 900 points (2880 × 1800 pixels), in
     /// the default Cyan accent. Nothing of the user's own appears: a throwaway
     /// store with only the sample, and throwaway settings.
     static func storeScreens() async -> [Screen] {
         let size = CGSize(width: 1440, height: 900)
         let cyan = AccentColors(rgb: AccentChoice.default.rgb)
         let library = throwawayLibrary("store", sample: true)
-        var screens = [Screen(name: "store/1-sources", size: size,
-                              view: AnyView(SourcesView(library: library, scrolls: false)), accent: cyan)]
+        var screens: [Screen] = []
         guard let id = library.sample.record?.id else { return screens }
         let defaults = UserDefaults(suiteName: "render-store-charts")!
         defaults.removePersistentDomain(forName: "render-store-charts")
-        for (index, statisticId) in ["brands", "cameras", "focalLengths", "countries"].enumerated() {
+        for (index, statisticId) in ["brands", "focalLengths", "cameras", "years", "countries"].enumerated() {
             guard let statistic = Statistic.standard.first(where: { $0.id == statisticId }) else { continue }
             let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, isSample: true,
                                         selected: statistic, defaults: defaults)
             await model.load()
-            screens.append(Screen(name: "store/\(index + 2)-\(statisticId)", size: size,
+            screens.append(Screen(name: "store/\(index + 1)-\(statisticId)", size: size,
                                   view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
         }
         return screens

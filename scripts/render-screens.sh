@@ -3,8 +3,9 @@
 #
 #   scripts/render-screens.sh [output folder]     (default: ../pm/m2-screens)
 #
-# Also renders the App Review screenshots into <output folder>/store/: the
-# sources grid and four statistics of the built-in sample library only, at
+# Also renders the App Review screenshots into <output folder>/store/: five
+# statistics of the built-in sample library only (Brands, Focal lengths,
+# Cameras, Years, Countries), at
 # 2880 x 1800 pixels in the default Cyan accent, with no personal data.
 #
 # Builds the Debug app and launches it with -renderScreens. The sandboxed app

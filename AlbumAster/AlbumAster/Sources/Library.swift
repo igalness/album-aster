@@ -51,7 +51,7 @@ final class Library {
             case .lightroom: "Lightroom"
             case .folder: url?.lastPathComponent ?? record?.name ?? "Folder"
             case .applePhotos: "Apple Photos"
-            case .sample: "Sample library"
+            case .sample: "Sample"
             }
         }
 
@@ -140,6 +140,10 @@ final class Library {
 
     /// Sources with an import in the store.
     var scannedSources: [SourceState] { all.filter { $0.record != nil } }
+
+    /// Scanned sources of the user's own: everything but the sample library.
+    /// These are what All sources counts.
+    var realSources: [SourceState] { scannedSources.filter { $0.kind != .sample } }
 
     var isScanning: Bool { all.contains(where: \.isScanning) }
 

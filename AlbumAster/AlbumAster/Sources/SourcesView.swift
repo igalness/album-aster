@@ -79,7 +79,7 @@ struct SourcesView: View {
 
     private var grid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 16)], spacing: 16) {
-            if library.scannedSources.count >= 2 {
+            if library.realSources.count >= 2 {
                 AllSourcesTile(library: library) { openStatistics(nil, "All sources") }
                     .accessibilityElement(children: .contain).accessibilityIdentifier("tile.all")
             }
@@ -346,7 +346,7 @@ private struct SampleTile: View {
         default:
             if let record = state.record {
                 Tile(number: numberText, glyph: .mirrorless, name: state.name,
-                     status: "\(state.photoCount.formatted()) invented photos", filled: true,
+                     status: "Sample data, not your photos · \(state.photoCount.formatted()) invented photos", filled: true,
                      remove: { library.removeSample() },
                      removeHelp: "Removes the sample library from Album Aster.") {
                     TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
@@ -362,7 +362,7 @@ private struct AllSourcesTile: View {
     let open: () -> Void
 
     var body: some View {
-        let scanned = library.scannedSources
+        let scanned = library.realSources
         let photos = scanned.reduce(0) { $0 + $1.photoCount }
         Tile(number: "00", glyph: .allSources, name: "All sources",
              status: "\(photos.formatted()) photos in \(scanned.count) sources · a photo in two sources counts once in each",

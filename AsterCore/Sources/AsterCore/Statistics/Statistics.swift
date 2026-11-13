@@ -74,6 +74,15 @@ public struct Statistics: Sendable {
 
     /// For each lens, the clean brand of the cameras that took most of its
     /// photos, so a lens is drawn in its camera brand's colour.
+    /// Clean brands, largest first, over every real source: the order brand
+    /// colours are handed out in. The sample library takes part only when
+    /// it is the only source, so it never shifts the colours of real brands.
+    public func brandOrder() throws -> [String] {
+        let real = try FilterSet.allSources(in: store)
+        let filters = real.sourceIds?.isEmpty == false ? real : FilterSet()
+        return try groupedCounts(.brand, filters: filters).filter { !$0.isUnknown }.map(\.key)
+    }
+
     public func lensBrands(filters: FilterSet = FilterSet()) throws -> [String: String] {
         var conditions = ["aster_lens(m.lens) IS NOT NULL"]
         var arguments: [any DatabaseValueConvertible] = []

@@ -72,6 +72,15 @@ public struct FilterSet: Sendable, Hashable {
     }
 }
 
+extension FilterSet {
+    /// "All sources": every source in the store except the sample library,
+    /// which is invented data and never mixes with the user's own.
+    public static func allSources(in store: MediaStore, mediaKinds: Set<MediaKind> = [.photo]) throws -> FilterSet {
+        let ids = try store.sources().filter { $0.kind != SampleSource.kind }.map(\.id)
+        return FilterSet(sourceIds: Set(ids), mediaKinds: mediaKinds)
+    }
+}
+
 /// Registered dimensions and measures, looked up by id.
 public struct DimensionRegistry: Sendable {
     public private(set) var dimensions: [Dimension] = []

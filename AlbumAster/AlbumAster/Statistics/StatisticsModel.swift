@@ -10,6 +10,8 @@ final class StatisticsModel {
     /// One source, or `nil` for all sources.
     let sourceId: Int64?
     let sourceName: String
+    /// The invented sample library: every screen says so (M6-02).
+    let isSample: Bool
     private(set) var photoCount = 0
 
     var selected: Statistic
@@ -65,11 +67,12 @@ final class StatisticsModel {
     private let defaults: UserDefaults
 
     /// `photoCount` is the count the sources screen already knows, shown until the load confirms it.
-    init(store: MediaStore, sourceId: Int64?, sourceName: String, photoCount: Int = 0,
+    init(store: MediaStore, sourceId: Int64?, sourceName: String, isSample: Bool = false, photoCount: Int = 0,
          selected: Statistic = Statistic.standard[0], defaults: UserDefaults = .standard) {
         self.store = store
         self.sourceId = sourceId
         self.sourceName = sourceName
+        self.isSample = isSample
         self.photoCount = photoCount
         self.selected = selected
         self.defaults = defaults
@@ -85,18 +88,23 @@ final class StatisticsModel {
         await task.value
     }
 
-    private var filters: FilterSet { FilterSet(sourceIds: sourceId.map { [$0] }) }
+    /// One source, or all sources except the sample library.
+    nonisolated private static func filters(store: MediaStore, sourceId: Int64?) -> FilterSet {
+        if let sourceId { return FilterSet(sourceIds: [sourceId]) }
+        return (try? FilterSet.allSources(in: store)) ?? FilterSet(sourceIds: [])
+    }
 
     /// Loads every statistic, the one showing first. Safe to await before rendering.
     func load() async {
-        let store = store, filters = filters
+        let store = store, sourceId = sourceId
+        let filters = await Task.detached { Self.filters(store: store, sourceId: sourceId) }.value
         let first = selected
         // The statistic on screen and the brand ranking, so the chart draws at once.
         let (firstGroups, allBrands) = await Task.detached(priority: .userInitiated) { () -> ([GroupCount], [String]) in
             let statistics = Statistics(store: store)
-            // Brand colours come from the ranking of all sources together, so a
+            // Brand colours come from the ranking of all real sources together, so a
             // brand has one colour whichever source is open.
-            let allBrands = ((try? statistics.groupedCounts(.brand, filters: FilterSet())) ?? []).filter { !$0.isUnknown }.map(\.key)
+            let allBrands = (try? statistics.brandOrder()) ?? []
             let groups = (try? statistics.groupedCounts(first.dimension(lens: nil), measure: first.measure, filters: filters)) ?? []
             return (groups, allBrands)
         }.value
@@ -131,9 +139,9 @@ final class StatisticsModel {
     /// Reloads the focal lengths statistic for the picked lens.
     func loadFocalLengths() async {
         guard let statistic = Statistic.standard.first(where: { $0.id == "focalLengths" }) else { return }
-        var filters = filters
+        let store = store, sourceId = sourceId
+        var filters = await Task.detached { Self.filters(store: store, sourceId: sourceId) }.value
         filters.lens = lens
-        let store = store
         let lens = lens
         let (groups, crop) = await Task.detached(priority: .userInitiated) { () -> ([GroupCount], Double?) in
             let statistics = Statistics(store: store)

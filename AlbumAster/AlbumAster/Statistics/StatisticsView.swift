@@ -53,8 +53,15 @@ struct StatisticsView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("back")
             Spacer()
-            Text(model.sourceName).displayText(20).tracking(0.8)
-                .accessibilityIdentifier("statistics.source")
+            VStack(spacing: 4) {
+                Text(model.sourceName).displayText(20).tracking(0.8)
+                    .accessibilityIdentifier("statistics.source")
+                if model.isSample {
+                    Text("Sample data, not your photos").labelText(11, tracking: 0.12)
+                        .foregroundStyle(accent.accent)
+                        .accessibilityIdentifier("statistics.sampleNote")
+                }
+            }
             Spacer()
             Text("\(model.photoCount.formatted()) photos").labelText(12, weight: .regular, tracking: 0.12)
                 .foregroundStyle(Theme.inkSecondary)

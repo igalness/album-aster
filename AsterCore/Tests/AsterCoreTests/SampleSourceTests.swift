@@ -90,3 +90,45 @@ import Testing
         #expect(SampleSource.kind == "sample")
     }
 }
+
+/// M6-02: the sample stays apart from the user's own sources.
+@Suite struct SampleKeptApartTests {
+    private func store(withSample: Bool) throws -> (MediaStore, lightroom: Int64) {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let store = try MediaStore.inMemory()
+        let lightroom = try store.importSource(LightroomSource(library: Fixture.library, workingDirectory: temp.url)).sourceId
+        if withSample { try store.importSource(SampleSource()) }
+        return (store, lightroom)
+    }
+
+    @Test func allSourcesIgnoresTheSample() throws {
+        let (with, _) = try store(withSample: true)
+        let (without, _) = try store(withSample: false)
+        for statistic in Statistic.standard {
+            let dimension = statistic.dimension(lens: nil)
+            let a = try Statistics(store: with).groupedCounts(dimension, filters: FilterSet.allSources(in: with))
+            let b = try Statistics(store: without).groupedCounts(dimension, filters: FilterSet.allSources(in: without))
+            #expect(a == b, "\(statistic.id)")
+        }
+    }
+
+    @Test func allSourcesHasNoSourceWhenOnlyTheSampleIsThere() throws {
+        let store = try MediaStore.inMemory()
+        try store.importSource(SampleSource())
+        #expect(try FilterSet.allSources(in: store).sourceIds == [])
+        #expect(try Statistics(store: store).groupedCounts(.brand, filters: FilterSet.allSources(in: store)).isEmpty)
+    }
+
+    @Test func sampleBrandsDoNotTakePartInBrandColoursWhenRealSourcesExist() throws {
+        let (with, _) = try store(withSample: true)
+        let (without, _) = try store(withSample: false)
+        #expect(try Statistics(store: with).brandOrder() == Statistics(store: without).brandOrder())
+    }
+
+    @Test func sampleAloneHasItsOwnBrandOrder() throws {
+        let store = try MediaStore.inMemory()
+        try store.importSource(SampleSource())
+        #expect(try Statistics(store: store).brandOrder() == ["Apple", "Fujifilm", "Sony", "Canon"])
+    }
+}

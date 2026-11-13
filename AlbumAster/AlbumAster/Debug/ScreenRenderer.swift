@@ -76,7 +76,7 @@ enum ScreenRenderer {
         var screens = [Screen(name: "sample-sources", size: size, view: AnyView(SourcesView(library: library, scrolls: false)))]
         guard let id = library.sample.record?.id else { return screens }
         for statistic in Statistic.standard {
-            let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, selected: statistic)
+            let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, isSample: true, selected: statistic)
             await model.load()
             let name = String(format: "sample-%02d-%@-%@", statistic.number, statistic.id, model.chartStyle(for: statistic).rawValue)
             screens.append(Screen(name: name, size: size, view: AnyView(StatisticsView(model: model, scrolls: false))))
@@ -117,7 +117,7 @@ enum ScreenRenderer {
         }
 
         // Every statistic in the style it opens with, for every scanned source and for all sources.
-        var sources: [(slug: String, id: Int64?, name: String)] = library.scannedSources.compactMap { state in
+        var sources: [(slug: String, id: Int64?, name: String)] = library.realSources.compactMap { state in
             guard let record = state.record else { return nil }
             let slug = state.kind == .folder ? "folder-" + state.name.lowercased().replacingOccurrences(of: " ", with: "-") : state.id.lowercased()
             return (slug, record.id, state.name)

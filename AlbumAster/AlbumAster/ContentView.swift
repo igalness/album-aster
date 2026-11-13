@@ -80,8 +80,9 @@ struct ContentView: View {
             cacheGeneration = library.scanGeneration
         }
         if let cached = cache[id] { return cached }
-        let sources = library.scannedSources.filter { id == nil || $0.record?.id == id }
+        let sources = (id == nil ? library.realSources : library.scannedSources.filter { $0.record?.id == id })
         let model = StatisticsModel(store: library.store, sourceId: id, sourceName: name,
+                                    isSample: id != nil && id == library.sample.record?.id,
                                     photoCount: sources.reduce(0) { $0 + $1.photoCount })
         cache[id] = model
         return model
@@ -90,7 +91,7 @@ struct ContentView: View {
     private func warmCache() async {
         guard !library.isScanning else { return }
         var sources: [(Int64?, String)] = library.scannedSources.compactMap { state in state.record.map { ($0.id, state.name) } }
-        if sources.count > 1 { sources.insert((nil, "All sources"), at: 0) }
+        if library.realSources.count > 1 { sources.insert((nil, "All sources"), at: 0) }
         for (id, name) in sources {
             guard !Task.isCancelled else { return }
             await model(for: id, name: name).loadIfNeeded()

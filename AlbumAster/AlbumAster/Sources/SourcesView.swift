@@ -300,7 +300,7 @@ private struct ApplePhotosTile: View {
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
                          status: limited + Self.doneStatus(state, coverage), filled: true) {
                         VStack(alignment: .leading, spacing: 6) {
-                            if coverage.notLocal > 0 && !library.hasPhotosLibraryFile {
+                            if Library.readsPhotosLibraryDatabase && coverage.notLocal > 0 && !library.hasPhotosLibraryFile {
                                 Button("Add camera details from iCloud photos…") { library.choosePhotosLibraryFile() }
                                     .buttonStyle(.plain)
                                     .labelText(11, tracking: 0.08)

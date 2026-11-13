@@ -224,7 +224,7 @@ final class Library {
     /// Lightroom library or a folder. Keeps a read-only bookmark so later
     /// launches need no dialog, and scans it.
     func open(_ url: URL) {
-        if url.pathExtension.lowercased() == "photoslibrary" {
+        if url.pathExtension.lowercased() == "photoslibrary", Self.readsPhotosLibraryDatabase {
             openPhotosLibrary(url)
         } else if url.pathExtension.lowercased() == "lrlibrary" {
             openLightroom(url)
@@ -459,6 +459,12 @@ final class Library {
 
     // MARK: Apple Photos camera details from the library's database (M4-01)
 
+    /// The one switch for reading camera details from the Photos library's own
+    /// database (M4-01). On in 1.0.0 and explained in the review notes. Turning
+    /// it off hides "Add camera details from iCloud photos…", ignores a dropped
+    /// Photos library and never reads the database; nothing else changes.
+    static let readsPhotosLibraryDatabase = true
+
     static let photosLibraryBookmarkKey = "photosLibrary.bookmark"
     /// Whether the user has given Album Aster the Photos library file to read camera details from.
     var hasPhotosLibraryFile: Bool { defaults.data(forKey: Self.photosLibraryBookmarkKey) != nil }
@@ -487,7 +493,8 @@ final class Library {
     /// the Photos library's database. Runs before pass two, which then only
     /// has the rest to do.
     func fillFromPhotosDatabase(then continuation: (@MainActor () -> Void)? = nil) {
-        guard let data = defaults.data(forKey: Self.photosLibraryBookmarkKey),
+        guard Self.readsPhotosLibraryDatabase,
+              let data = defaults.data(forKey: Self.photosLibraryBookmarkKey),
               let url = resolve(data, refresh: { [defaults] in defaults.set($0, forKey: Self.photosLibraryBookmarkKey) }),
               let sourceId = applePhotos.record?.id else {
             continuation?()

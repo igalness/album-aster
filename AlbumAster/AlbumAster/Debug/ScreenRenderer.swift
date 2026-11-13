@@ -65,6 +65,8 @@ enum ScreenRenderer {
         var screens = [
             Screen(name: "design-reference", size: CGSize(width: 1280, height: 1560), view: AnyView(DesignReferenceSheet())),
             Screen(name: "sources", size: window, view: AnyView(SourcesView(library: library, scrolls: false))),
+            Screen(name: "sources-minimum-window", size: ContentView.minimumSize,
+                   view: AnyView(SourcesView(library: library, scrolls: false))),
         ]
         // M4-04: each error message, and the three empty chart states.
         for name in Library.simulatedCases {

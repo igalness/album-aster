@@ -17,6 +17,7 @@ struct AlbumAsterApp: App {
                 .environment(\.accentColors, appearance.colors)
                 .preferredColorScheme(.dark)
         }
+        .defaultSize(ContentView.defaultSize)
     }
 
     #if DEBUG

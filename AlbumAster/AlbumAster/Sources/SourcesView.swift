@@ -381,14 +381,15 @@ struct TileButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack {
-                Text(title).labelText(13, tracking: 0.08)
+            HStack(spacing: 6) {
+                // One line always: a narrow tile tightens the label instead of breaking a word.
+                Text(title).labelText(13, tracking: 0.08).lineLimit(1).minimumScaleFactor(0.8)
                 if arrow {
-                    Spacer()
+                    Spacer(minLength: 0)
                     Text("→").font(Typography.body(13, weight: .semibold)).accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: Theme.minHitTarget)
             .foregroundStyle(foreground)
             .background(background)

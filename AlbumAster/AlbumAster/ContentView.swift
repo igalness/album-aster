@@ -11,6 +11,12 @@ enum Screen: Hashable {
 
 /// The one window. Shows the current screen and takes dropped libraries.
 struct ContentView: View {
+    /// Five tiles side by side at their 220-point minimum (All sources, Lightroom,
+    /// Apple Photos, a folder, Add folder) with the screen's 36-point margins.
+    static let minimumSize = CGSize(width: 5 * 220 + 4 * 16 + 2 * 36 + 4, height: 720)
+    /// The window's first size, the design boards' 1280 × 820.
+    static let defaultSize = CGSize(width: 1280, height: 820)
+
     let library: Library
     @Environment(Appearance.self) private var appearance
     @State private var screen = Screen.sources
@@ -45,7 +51,7 @@ struct ContentView: View {
                 AppearanceView(appearance: appearance) { screen = .sources }
             }
         }
-        .frame(minWidth: 1120, minHeight: 720)
+        .frame(minWidth: ContentView.minimumSize.width, minHeight: ContentView.minimumSize.height)
         // Apple Photos pass two fills charts in as it goes.
         .onChange(of: library.isScanning || library.headerPass.status == .running) { _, running in
             statistics?.scanInProgress = running

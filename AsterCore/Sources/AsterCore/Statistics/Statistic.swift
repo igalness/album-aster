@@ -115,6 +115,54 @@ public struct SummaryRow: Sendable, Hashable, Identifiable {
     public var id: String { key }
 
     public static let otherKey = "\u{0}other"
+    /// Years: every year before the axis starts (M6-05).
+    public static let earlierKey = "\u{0}earlier"
+}
+
+// MARK: long tails
+
+/// Rules that keep a handful of odd values from stretching an axis. The
+/// folded values are counted in one bar, so the totals never change.
+public enum AxisTails {
+    /// The share of dated photos the years axis must hold (M6-05).
+    public static let yearsShare = 0.995
+
+    /// The first year of the years axis, or `nil` to keep every year.
+    ///
+    /// The rule: take the earliest year from which on the years hold at least
+    /// 99.5% of dated photos; then extend it back through every year that is
+    /// next to one with photos, so a continuous run of real years is never
+    /// cut. Only years separated from the rest by an empty year can fold.
+    public static func firstYear(_ counts: [(year: Int, count: Int)]) -> Int? {
+        let years = counts.filter { $0.count > 0 }.sorted { $0.year < $1.year }
+        let total = years.reduce(0) { $0 + $1.count }
+        guard total > 0 else { return nil }
+        let allowed = Double(total) * (1 - yearsShare)
+        var before = 0
+        var start = years[0].year
+        for entry in years {
+            if Double(before + entry.count) > allowed { start = entry.year; break }
+            before += entry.count
+        }
+        let present = Set(years.map(\.year))
+        while present.contains(start - 1) { start -= 1 }
+        return start > years[0].year ? start : nil
+    }
+
+    /// `groups` with the long tail of years folded into one group.
+    static func fold(_ groups: [GroupCount], statistic: Statistic) -> [GroupCount] {
+        let known = groups.filter { !$0.isUnknown }
+        let unknown = groups.filter(\.isUnknown)
+        if statistic.fillsYearGaps {
+            let counts = known.compactMap { group in Int(group.key).map { ($0, Int(group.value)) } }
+            guard let first = firstYear(counts) else { return groups }
+            let earlier = known.filter { Int($0.key).map { $0 < first } ?? false }
+            let kept = known.filter { !(Int($0.key).map { $0 < first } ?? false) }
+            let folded = GroupCount(key: SummaryRow.earlierKey, value: earlier.reduce(0) { $0 + $1.value }, isUnknown: false)
+            return [folded] + kept + unknown
+        }
+        return groups
+    }
 }
 
 /// A statistic's numbers, ready to draw.
@@ -128,12 +176,21 @@ public struct StatisticSummary: Sendable, Hashable {
     /// Items counted under the unknown key.
     public let unknown: Int
 
+    private static func label(_ key: String, _ statistic: Statistic) -> String {
+        switch key {
+        case SummaryRow.otherKey: "Smaller items"
+        case SummaryRow.earlierKey: "Earlier"
+        default: statistic.label(for: key)
+        }
+    }
+
     /// Slices in a pie, including "Other".
     public static let maxPieSlices = 8
     /// Rows in the list before the rest fold.
     public static let listLimit = 7
 
     public init(groups: [GroupCount], statistic: Statistic, chart: ChartStyle) {
+        let groups = AxisTails.fold(groups, statistic: statistic)
         let known = groups.filter { !$0.isUnknown }
         let total = known.reduce(0) { $0 + Int($1.value) }
         self.total = total
@@ -141,7 +198,7 @@ public struct StatisticSummary: Sendable, Hashable {
 
         func row(_ key: String, _ value: Int) -> SummaryRow {
             SummaryRow(
-                key: key, label: key == SummaryRow.otherKey ? "Smaller items" : statistic.label(for: key),
+                key: key, label: Self.label(key, statistic),
                 value: value, share: total > 0 ? Double(value) / Double(total) : 0
             )
         }

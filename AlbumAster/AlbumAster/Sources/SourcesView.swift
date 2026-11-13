@@ -97,6 +97,11 @@ struct SourcesView: View {
             }
             AddFolderTile { library.chooseFolder() }
                 .accessibilityIdentifier("tile.addFolder")
+            // On a first run, a way to look around before connecting anything.
+            if library.realSources.isEmpty && library.sample.record == nil && !library.sample.isScanning {
+                TrySampleTile { library.addSample() }
+                    .accessibilityIdentifier("tile.trySample")
+            }
         }
     }
 }
@@ -210,7 +215,7 @@ private struct SourceTile: View {
                     }
                 }
             } else if state.kind == .lightroom {
-                Tile(number: numberText, glyph: glyph, name: state.name, status: "Library not chosen yet") {
+                Tile(number: numberText, glyph: glyph, name: state.name, status: "Not connected · pick your Lightroom library") {
                     TileButton("Choose library", style: .accent) { library.chooseLightroomLibrary() }
                 }
             } else {
@@ -312,10 +317,18 @@ private struct ApplePhotosTile: View {
                     }
                 }
             } else {
+                let declined = library.photosAccess == .denied
                 Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                     status: library.photosAccess == .denied ? "No access · turn it on in System Settings › Privacy & Security › Photos"
-                                                             : "System photo library · asks for access first") {
-                    TileButton("Scan", style: .accent) { library.scanApplePhotos() }
+                     status: declined ? "Not connected · access is off. Turn it on in System Settings, then try again."
+                                      : "Not connected · your Mac asks before Album Aster reads it") {
+                    if declined {
+                        HStack(spacing: 8) {
+                            TileButton("Settings", style: .accent) { library.openPhotosSettings() }
+                            TileButton("Try again", style: .outline) { library.scanApplePhotos() }
+                        }
+                    } else {
+                        TileButton("Allow access", style: .accent) { library.scanApplePhotos() }
+                    }
                 }
             }
         }
@@ -369,6 +382,30 @@ private struct AllSourcesTile: View {
              filled: true) {
             TileButton("Open", style: .ground, arrow: true, action: open)
         }
+    }
+}
+
+/// On a first run: adds the invented sample library, to look around before connecting anything.
+private struct TrySampleTile: View {
+    let add: () -> Void
+
+    var body: some View {
+        Button(action: add) {
+            VStack(spacing: 14) {
+                GlyphView(glyph: .mirrorless, size: 60, lineWidth: 1.3)
+                Text("Try the sample library").displayText(28).multilineTextAlignment(.center)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Text("Invented photos to explore").font(Typography.body(13)).foregroundStyle(Theme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(20)
+            .square()
+            .overlay(Rectangle().stroke(Theme.dashedBorder, style: StrokeStyle(lineWidth: Theme.ruleWidth, dash: [6, 4])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.ink)
     }
 }
 

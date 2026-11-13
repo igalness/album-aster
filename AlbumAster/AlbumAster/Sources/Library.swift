@@ -377,8 +377,7 @@ final class Library {
             let access = await PhotoKitLibrary.requestAccess()
             await self?.setPhotosAccess(access)
             guard access == .full || access == .limited else {
-                await self?.post(.photosDenied)
-                await self?.finished("applePhotos", .failed("No access to Photos"), detail: "")
+                await self?.accessDeclined()
                 return
             }
             if access == .limited { await self?.post(.photosLimited) }
@@ -404,6 +403,17 @@ final class Library {
     }
 
     private func setPhotosAccess(_ access: PhotoKitLibrary.Access) { photosAccess = access }
+
+    /// Photos access was declined. Before a first scan that is a calm choice,
+    /// not an error: the tile says how to allow it later (M6-03). Only a
+    /// library that was scanned before and lost its access gets a notice.
+    private func accessDeclined() {
+        if applePhotos.record != nil { post(.photosDenied) }
+        finished(applePhotos.id, .idle, detail: " (Photos access not allowed)")
+    }
+
+    /// The Photos pane of System Settings, where access can be turned on.
+    func openPhotosSettings() { NSWorkspace.shared.open(Notice.photosSettingsURL) }
 
     // MARK: Apple Photos camera details from the library's database (M4-01)
 
@@ -602,7 +612,8 @@ final class Library {
         case "folder-read":
             post(.couldNotRead(folders.first?.name ?? "Wedding", sourceId: folders.first?.id ?? "folder", isFolder: true))
         case "photos-denied":
-            post(.photosDenied)
+            // Declined before a first scan: a calm tile, no notice (M6-03).
+            if applePhotos.record != nil { post(.photosDenied) }
             photosAccess = .denied
         case "photos-limited":
             post(.photosLimited)

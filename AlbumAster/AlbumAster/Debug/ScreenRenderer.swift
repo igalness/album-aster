@@ -70,6 +70,18 @@ enum ScreenRenderer {
         return library
     }
 
+    /// The first run on an empty Mac (M6-03): nothing connected; Photos access
+    /// declined; and after a cancelled open dialog, which changes nothing.
+    static func firstRunScreens(size: CGSize) -> [Screen] {
+        let empty = throwawayLibrary("first-run", sample: false)
+        let declined = throwawayLibrary("first-run-declined", sample: false)
+        declined.simulate("photos-denied")
+        return [
+            Screen(name: "first-run-empty", size: size, view: AnyView(SourcesView(library: empty, scrolls: false))),
+            Screen(name: "first-run-photos-declined", size: size, view: AnyView(SourcesView(library: declined, scrolls: false))),
+        ]
+    }
+
     /// The sources grid with the sample library, and its eight statistics (M6-01).
     static func sampleScreens(size: CGSize) async -> [Screen] {
         let library = throwawayLibrary("sample", sample: true)
@@ -95,6 +107,7 @@ enum ScreenRenderer {
                    view: AnyView(SourcesView(library: library, scrolls: false))),
         ]
         screens += await sampleScreens(size: window)
+        screens += firstRunScreens(size: window)
         // M4-04: each error message, and the three empty chart states.
         for name in Library.simulatedCases {
             let simulated = Library(store: library.store, defaults: .standard)

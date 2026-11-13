@@ -119,8 +119,8 @@ struct BarChartKind: ChartKind {
     let style = ChartStyle.bar
     func canDraw(_ statistic: Statistic) -> Bool { statistic.charts.contains(.bar) }
     func makeChart(_ input: ChartInput) -> AnyView {
-        if input.statistic.dimension.id == Dimension.focalLength.id, input.lensPicked {
-            return AnyView(LensFocalLengthsView(input: input))
+        if input.statistic.dimension.id == Dimension.focalLength.id {
+            return AnyView(FocalLengthsView(input: input))
         }
         return AnyView(BarChartView(input: input))
     }
@@ -173,33 +173,12 @@ private struct BarChartView: View {
             .chartXScale(domain: 0...axis.upper)
             .chartXAxis { valueAxis }
         } else {
-            Chart {
-                ForEach(input.rows) { row in
-                    BarMark(x: .value(input.statistic.headline, row.key), y: .value("Photos", row.value), width: .ratio(0.72))
-                        .foregroundStyle(input.color(row))
-                        .opacity(input.isLit(row.key) ? 1 : 0.3)
-                }
-                // All lenses: the classic primes on the 35mm-equivalent scale. A label
-                // that would touch its neighbour moves up a row.
-                ForEach(primeLabels, id: \.key) { prime in
-                    RuleMark(x: .value(input.statistic.headline, prime.key))
-                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 5]))
-                        .foregroundStyle(Theme.panelInkSecondary)
-                        .annotation(position: .top, spacing: 2 + CGFloat(prime.row) * Self.primeRowHeight) {
-                            Text(prime.key).font(Typography.display(16)).foregroundStyle(Theme.panelInkSecondary)
-                                .fixedSize()
-                        }
-                }
+            Chart(input.rows) { row in
+                BarMark(x: .value(input.statistic.headline, row.key), y: .value("Photos", row.value), width: .ratio(0.72))
+                    .foregroundStyle(input.color(row))
+                    .opacity(input.isLit(row.key) ? 1 : 0.3)
             }
             .chartXScale(domain: keys)
-            .chartXAxisLabel(position: .bottom, alignment: .center) {
-                if isFocalLengths {
-                    Text("35mm equivalent, mm").labelText(11, weight: .regular, tracking: 0.16).foregroundStyle(Theme.panelInkSecondary)
-                }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { plotWidth = $0 }
-            // Room above the plot for prime labels moved up a row.
-            .padding(.top, CGFloat(primeLabels.map(\.row).max() ?? 0) * Self.primeRowHeight)
             .chartXAxis {
                 AxisMarks(values: thinnedKeys) { value in
                     AxisValueLabel {
@@ -226,41 +205,15 @@ private struct BarChartView: View {
         }
     }
 
-    private var isFocalLengths: Bool { input.statistic.dimension.id == Dimension.focalLength.id }
-
-    /// The chart's width, for spacing the prime labels; a fair guess until measured.
-    @State private var plotWidth: CGFloat = 640
-    static let primeRowHeight: CGFloat = 20
-
-    /// The classic primes that have a bar, each with the label row that keeps
-    /// it clear of the label before it.
-    private var primeLabels: [(key: String, row: Int)] {
-        guard isFocalLengths, !keys.isEmpty else { return [] }
-        let index = Dictionary(keys.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
-        let slot = max(plotWidth - 48, 100) / CGFloat(keys.count)
-        var rowEnds: [CGFloat] = []
-        return CleanUp.classicPrimes.map { CleanUp.focalLengthKey($0) }.compactMap { key in
-            guard let position = index[key] else { return nil }
-            let centre = (CGFloat(position) + 0.5) * slot
-            let half = CGFloat(key.count) * 5 + 4
-            let row = rowEnds.firstIndex { $0 <= centre - half } ?? rowEnds.count
-            if row == rowEnds.count { rowEnds.append(0) }
-            rowEnds[row] = centre + half
-            return (key, row)
-        }
-    }
-
     /// With many bars, label only every n-th one so labels never collide.
     private var thinnedKeys: [String] {
         let step = max(1, Int((Double(keys.count) / 14).rounded(.up)))
         return keys.enumerated().filter { $0.offset.isMultiple(of: step) }.map(\.element)
     }
 
-    /// "24 mm" reads as "24" under a focal-length bar; the axis title gives the unit.
+    /// "Under 18 mm" reads as "<18" under a focal-range bar; the axis title gives the unit.
     private func shortLabel(_ label: String) -> String {
         switch input.statistic.dimension.id {
-        case Dimension.focalLength.id, Dimension.focalLength35.id:
-            return label.replacingOccurrences(of: " mm", with: "")
         case Dimension.focalRange.id:
             return label.replacingOccurrences(of: "Under ", with: "<").replacingOccurrences(of: " mm and over", with: "+")
                 .replacingOccurrences(of: " mm", with: "")
@@ -270,53 +223,108 @@ private struct BarChartView: View {
     }
 }
 
-// MARK: one lens's focal lengths
 
-/// Focal lengths of one lens on a true millimetre scale, as in StatsBar.dc.html:
-/// bars placed by focal length as shot, the classic primes converted to this
-/// lens's scale, and the 35mm equivalent under each tick when it differs.
-private struct LensFocalLengthsView: View {
+// MARK: focal lengths
+
+/// Focal lengths on a logarithmic millimetre axis (M7-01), so equal ratios take
+/// equal widths. With all lenses: 35mm equivalents, the classic primes at their
+/// true lengths, and the folded Shorter and Longer bars at the ends. With one
+/// lens, as in StatsBar.dc.html: focal length as shot over that lens's range,
+/// the primes converted to its scale, and the 35mm equivalent under each tick.
+private struct FocalLengthsView: View {
     let input: ChartInput
+    private let axis: FocalAxis
+    /// Each bar with where it sits, in millimetres.
+    private let points: [(row: SummaryRow, mm: Double)]
 
-    private var crop: Double { input.lensCropFactor ?? 1 }
-    private var points: [(row: SummaryRow, mm: Double)] { input.rows.compactMap { row in Double(row.key).map { (row, $0) } } }
-    private var range: ClosedRange<Double> {
-        let values = points.map(\.mm)
-        guard let low = values.min(), let high = values.max() else { return 0...1 }
-        let pad = max(1, (high - low) * 0.04)
-        return (low - pad)...(high + pad)
+    init(input: ChartInput) {
+        self.input = input
+        let keys = Set(input.rows.map(\.key))
+        let axis = FocalAxis(lengths: input.rows.compactMap { Double($0.key) },
+                             shorter: keys.contains(SummaryRow.shorterKey), longer: keys.contains(SummaryRow.longerKey))
+        self.axis = axis
+        points = input.rows.compactMap { row in
+            switch row.key {
+            case SummaryRow.shorterKey: axis.shorterAt.map { (row, $0) }
+            case SummaryRow.longerKey: axis.longerAt.map { (row, $0) }
+            default: Double(row.key).map { (row, $0) }
+            }
+        }
     }
-    private var markers: [(equivalent: Double, asShot: Double)] {
-        CleanUp.primeMarkers(cropFactor: crop).filter { range.contains($0.asShot) }
-    }
+
+    /// The y axis labels' width, taken off the view's width to estimate the plot's.
+    private static let valueAxisWidth: CGFloat = 48
+    private static let primeRowHeight: CGFloat = 20
+
+    private var crop: Double { input.lensPicked ? input.lensCropFactor ?? 1 : 1 }
     private var peak: Int { points.map(\.row.value).max() ?? 0 }
-    private var barWidth: CGFloat { points.count > 60 ? 4 : 10 }
+    private var tails: [Double] { [axis.shorterAt, axis.longerAt].compactMap { $0 } }
+
+    /// The classic primes within the axis, as (35mm equivalent, as shot).
+    private var markers: [(equivalent: Double, asShot: Double)] {
+        CleanUp.primeMarkers(cropFactor: crop).filter { $0.asShot >= axis.first * 0.999 && $0.asShot <= axis.last * 1.001 }
+    }
 
     var body: some View {
-        Chart {
-            ForEach(markers, id: \.equivalent) { marker in
-                RuleMark(x: .value("Focal length", marker.asShot))
+        GeometryReader { geometry in
+            let width = max(Double(geometry.size.width - Self.valueAxisWidth), 100)
+            chart(plotWidth: width)
+        }
+        .accessibilityLabel(input.lensPicked ? "Bar chart of photos by focal length for one lens"
+                                             : "Bar chart of photos by focal length, 35mm equivalent")
+    }
+
+    /// Bars a little narrower than the usual gap between neighbours, never under 3 points.
+    private func barWidth(plotWidth: Double) -> CGFloat {
+        let xs = points.map { axis.position($0.mm) * plotWidth }.sorted()
+        let gaps = zip(xs, xs.dropFirst()).map { $1 - $0 }.sorted()
+        guard !gaps.isEmpty else { return 10 }
+        return CGFloat(min(10, max(3, gaps[gaps.count / 2] * 0.6)))
+    }
+
+    /// Each prime with the label row that keeps it clear of the label before it.
+    private func primeRows(plotWidth: Double) -> [(equivalent: Double, asShot: Double, row: Int)] {
+        var rowEnds: [Double] = []
+        return markers.map { marker in
+            let centre = axis.position(marker.asShot) * plotWidth
+            let half = Double(Self.format(marker.equivalent).count) * 5 + 4
+            let row = rowEnds.firstIndex { $0 <= centre - half } ?? rowEnds.count
+            if row == rowEnds.count { rowEnds.append(0) }
+            rowEnds[row] = centre + half
+            return (marker.equivalent, marker.asShot, row)
+        }
+    }
+
+    private func chart(plotWidth: Double) -> some View {
+        let primes = primeRows(plotWidth: plotWidth)
+        let barWidth = barWidth(plotWidth: plotWidth)
+        let ticks = axis.ticks(plotWidth: plotWidth, ends: input.lensPicked ? [axis.first, axis.last] : [])
+        return Chart {
+            ForEach(primes, id: \.equivalent) { prime in
+                RuleMark(x: .value("Focal length", prime.asShot))
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 5]))
                     .foregroundStyle(Theme.panelInkSecondary)
-                    .annotation(position: .top, spacing: 4) {
-                        Text(Self.format(marker.equivalent)).font(Typography.display(18)).foregroundStyle(Theme.panelInkSecondary)
+                    .annotation(position: .top, spacing: 2 + CGFloat(prime.row) * Self.primeRowHeight) {
+                        Text(Self.format(prime.equivalent)).font(Typography.display(16)).foregroundStyle(Theme.panelInkSecondary)
+                            .fixedSize()
                     }
             }
-            ForEach(points, id: \.row.key) { point in
+            // Tallest first, so where lengths crowd a short bar is drawn over a tall one, never hidden by it.
+            ForEach(points.sorted { $0.row.value > $1.row.value }, id: \.row.key) { point in
                 BarMark(x: .value("Focal length", point.mm), y: .value("Photos", max(point.row.value, 0)), width: .fixed(barWidth))
                     .foregroundStyle(input.color(point.row))
                     .opacity(input.isLit(point.row.key) ? 1 : 0.3)
                     .annotation(position: .top, spacing: 4) {
-                        if point.row.value * 2 >= peak {
+                        if input.lensPicked, point.row.value * 2 >= peak {
                             Text(point.row.value.formatted()).font(Typography.display(24)).foregroundStyle(Theme.panelInk)
                         }
                     }
             }
         }
-        .chartXScale(domain: range)
+        // One lens: room at the ends for the counts written over the tallest bars.
+        .chartXScale(domain: axis.lower...axis.upper, range: .plotDimension(padding: input.lensPicked ? 32 : barWidth / 2 + 2), type: .log)
         .chartXAxis {
-            AxisMarks(values: tickValues) { value in
-                AxisTick().foregroundStyle(Theme.panelInkSecondary)
+            AxisMarks(values: ticks) { value in
                 AxisValueLabel(anchor: .top) {
                     if let mm = value.as(Double.self) {
                         VStack(spacing: 1) {
@@ -327,6 +335,15 @@ private struct LensFocalLengthsView: View {
                         }
                         .fixedSize()
                     }
+                }
+            }
+            // The folded bars are named on a line of their own, clear of the tidy ticks.
+            AxisMarks(values: tails) { value in
+                AxisValueLabel(anchor: .top) {
+                    let mm = value.as(Double.self) ?? 0
+                    Text(mm < axis.first ? "Shorter" : "Longer").font(Typography.body(12)).foregroundStyle(Theme.panelInkSecondary)
+                        .fixedSize()
+                        .padding(.top, 16)
                 }
             }
         }
@@ -340,7 +357,8 @@ private struct LensFocalLengthsView: View {
             }
         }
         .chartXAxisLabel(position: .bottom, alignment: .center) {
-            Text("Focal length as shot, mm").labelText(11, weight: .regular, tracking: 0.16).foregroundStyle(Theme.panelInkSecondary)
+            Text(input.lensPicked ? "Focal length as shot, mm" : "35mm equivalent, mm")
+                .labelText(11, weight: .regular, tracking: 0.16).foregroundStyle(Theme.panelInkSecondary)
         }
         .chartLegend(.hidden)
         .chartOverlay { proxy in
@@ -348,39 +366,21 @@ private struct LensFocalLengthsView: View {
                 Rectangle().fill(.clear).contentShape(Rectangle())
                     .onContinuousHover { phase in
                         guard case .active(let location) = phase, let plot = proxy.plotFrame.map({ geometry[$0] }),
-                              plot.contains(location), let mm: Double = proxy.value(atX: location.x - plot.minX) else {
+                              plot.contains(location), let mm: Double = proxy.value(atX: location.x - plot.minX), mm > 0 else {
                             input.hoveredKey.wrappedValue = nil
                             return
                         }
-                        let nearest = points.min { abs($0.mm - mm) < abs($1.mm - mm) }
+                        let nearest = points.min { abs(log($0.mm / mm)) < abs(log($1.mm / mm)) }
                         input.hoveredKey.wrappedValue = nearest?.row.key
                     }
             }
         }
-        .accessibilityLabel("Bar chart of photos by focal length for one lens")
+        // Room above the plot for prime labels moved up a row.
+        .padding(.top, CGFloat(primes.map(\.row).max() ?? 0) * Self.primeRowHeight)
     }
 
-    /// The lens's shortest and longest focal lengths, the primes in range, and the busiest lengths.
-    private var tickValues: [Double] {
-        let values = points.map(\.mm)
-        guard let low = values.min(), let high = values.max() else { return [] }
-        var ticks = [low, high] + markers.map(\.asShot)
-        ticks += points.sorted { $0.row.value > $1.row.value }.prefix(3).map(\.mm)
-        // Drop ticks that would sit on top of each other.
-        let minGap = (high - low) / 14
-        var kept: [Double] = []
-        for tick in Set(ticks).sorted() {
-            if let last = kept.last, tick - last < minGap {
-                // The longest focal length always keeps its tick.
-                if tick == high && kept.count > 1 { kept[kept.count - 1] = tick }
-                continue
-            }
-            kept.append(tick)
-        }
-        return kept
-    }
-
+    /// "5.1" under 10 mm, whole millimetres above.
     static func format(_ mm: Double) -> String {
-        mm < 10 ? String(format: "%.1f", mm) : String(Int(mm.rounded()))
+        mm < 10 && mm != mm.rounded() ? String(format: "%.1f", mm) : String(Int(mm.rounded()))
     }
 }

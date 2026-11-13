@@ -127,6 +127,8 @@ public struct SummaryRow: Sendable, Hashable, Identifiable {
     public static let earlierKey = "\u{0}earlier"
     /// Focal lengths with all lenses: every length past the axis cap (M6-06).
     public static let longerKey = "\u{0}longer"
+    /// Focal lengths with all lenses: every length before the axis floor (M7-01).
+    public static let shorterKey = "\u{0}shorter"
 }
 
 // MARK: long tails
@@ -138,9 +140,9 @@ public enum AxisTails {
     public static let yearsShare = 0.995
     /// The share of photos the focal lengths axis must hold (M6-06).
     public static let focalShare = 0.99
-    /// Tidy places to end the focal lengths axis, in millimetres.
+    /// Tidy places to start or end the focal lengths axis, in millimetres.
     public static let tidyFocalLengths: [Double] = [
-        14, 16, 18, 20, 24, 28, 35, 50, 70, 85, 105, 135, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200, 2000,
+        8, 10, 12, 14, 16, 18, 20, 24, 28, 35, 50, 70, 85, 105, 135, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200, 2000,
     ]
 
 
@@ -182,6 +184,23 @@ public enum AxisTails {
         return longest > cap ? cap : nil
     }
 
+    /// The first focal length of the axis, in millimetres, or `nil` to keep every one:
+    /// the 1st percentile of photos, rounded down to a tidy value (M7-01). On a
+    /// logarithmic axis a few stray 2 mm values would otherwise take a third of the width.
+    public static func focalFloor(_ counts: [(millimetres: Double, count: Int)]) -> Double? {
+        let lengths = counts.filter { $0.count > 0 }.sorted { $0.millimetres < $1.millimetres }
+        let total = lengths.reduce(0) { $0 + $1.count }
+        guard total > 0, let shortest = lengths.first?.millimetres else { return nil }
+        var running = 0
+        var percentile = shortest
+        for entry in lengths {
+            running += entry.count
+            if Double(running) >= Double(total) * (1 - focalShare) { percentile = entry.millimetres; break }
+        }
+        guard let floor = tidyFocalLengths.last(where: { $0 <= percentile }) else { return nil }
+        return shortest < floor ? floor : nil
+    }
+
     /// `groups` with the long tail of years or focal lengths folded into one group.
     static func fold(_ groups: [GroupCount], statistic: Statistic) -> [GroupCount] {
         let known = groups.filter { !$0.isUnknown }
@@ -196,11 +215,15 @@ public enum AxisTails {
         }
         if statistic.dimension.id == Dimension.focalLength35.id {
             let counts = known.compactMap { group in Double(group.key).map { ($0, Int(group.value)) } }
-            guard let cap = focalCap(counts) else { return groups }
-            let longer = known.filter { Double($0.key).map { $0 > cap } ?? false }
-            let kept = known.filter { !(Double($0.key).map { $0 > cap } ?? false) }
-            let folded = GroupCount(key: SummaryRow.longerKey, value: longer.reduce(0) { $0 + $1.value }, isUnknown: false)
-            return kept + [folded] + unknown
+            let floor = focalFloor(counts), cap = focalCap(counts)
+            guard floor != nil || cap != nil else { return groups }
+            let below = { (group: GroupCount) in floor.map { f in Double(group.key).map { $0 < f } ?? false } ?? false }
+            let above = { (group: GroupCount) in cap.map { c in Double(group.key).map { $0 > c } ?? false } ?? false }
+            let kept = known.filter { !below($0) && !above($0) }
+            func folded(_ key: String, _ groups: [GroupCount]) -> [GroupCount] {
+                groups.isEmpty ? [] : [GroupCount(key: key, value: groups.reduce(0) { $0 + $1.value }, isUnknown: false)]
+            }
+            return folded(SummaryRow.shorterKey, known.filter(below)) + kept + folded(SummaryRow.longerKey, known.filter(above)) + unknown
         }
         return groups
     }
@@ -222,6 +245,7 @@ public struct StatisticSummary: Sendable, Hashable {
         case SummaryRow.otherKey: "Smaller items"
         case SummaryRow.earlierKey: "Earlier"
         case SummaryRow.longerKey: "Longer"
+        case SummaryRow.shorterKey: "Shorter"
         default: statistic.label(for: key)
         }
     }
@@ -254,8 +278,8 @@ public struct StatisticSummary: Sendable, Hashable {
         }
 
         let topN = statistic.dimension.topN
-        // A folded tail ("Earlier", "Longer") always has its own row, after the largest and before the rest.
-        let pinned = Set([SummaryRow.earlierKey, SummaryRow.longerKey])
+        // A folded tail ("Earlier", "Shorter", "Longer") always has its own row, after the largest and before the rest.
+        let pinned = Set([SummaryRow.earlierKey, SummaryRow.shorterKey, SummaryRow.longerKey])
         let ranked = largestFirst.filter { !pinned.contains($0.key) }
         let tail = largestFirst.filter { pinned.contains($0.key) }
         let keep = min(Self.listLimit, topN ?? Self.listLimit) - tail.count

@@ -64,6 +64,27 @@ import Testing
         #expect(AxisTails.focalCap([(24, 50), (50, 50)]) == nil)
     }
 
+    @Test func focalFloorIsTheTidyFirstPercentile() {
+        // Lightroom's shape (M7-01): a few stray 2 and 3 mm values, real ultra wides from 11 mm.
+        let counts: [(Double, Int)] = [(2, 1), (3, 24), (11, 13), (12, 887), (13, 677), (14, 2_770), (24, 5_000), (50, 1_000)]
+        #expect(AxisTails.focalFloor(counts) == 12)
+        // The percentile itself is untidy: 13 rounds down to 12, and nothing is shorter.
+        #expect(AxisTails.focalFloor([(13, 100), (24, 900)]) == nil)
+        #expect(AxisTails.focalFloor([(13, 100), (24, 900), (4, 1)]) == 12)
+    }
+
+    @Test func shortFocalLengthsFoldIntoShorter() {
+        let pairs = [("3", 2), ("12", 300), ("24", 400), ("50", 298)]
+        let summary = StatisticSummary(groups: groups(pairs), statistic: focalLengths.withDimension(.focalLength35), chart: .bar)
+        #expect(summary.chartRows.map(\.key) == [SummaryRow.shorterKey, "12", "24", "50"])
+        #expect(summary.chartRows.first?.label == "Shorter")
+        #expect(summary.chartRows.first?.value == 2)
+        #expect(summary.total == 1_000)
+        // Shorter has its own list row, like Longer.
+        #expect(summary.listRows.contains { $0.key == SummaryRow.shorterKey })
+        #expect(summary.listRows.map(\.value).reduce(0, +) == summary.total)
+    }
+
     @Test func longFocalLengthsFoldIntoLonger() {
         let pairs = [("24", 400), ("50", 400), ("135", 190), ("300", 4), ("450", 3), ("600", 3)]
         let summary = StatisticSummary(groups: groups(pairs, unknown: 9, unknownKey: "unknown"), statistic: focalLengths.withDimension(.focalLength35), chart: .bar)
@@ -88,5 +109,9 @@ import Testing
         let summary = StatisticSummary(groups: groups, statistic: statistic, chart: .bar)
         #expect(summary.chartRows.last?.key == SummaryRow.longerKey)
         #expect(summary.chartRows.map(\.value).reduce(0, +) == summary.total)
+        // M7-01: the superzoom's long end is rare, so the axis ends at 250 mm, not 600.
+        let counts = groups.filter { !$0.isUnknown }.compactMap { group in Double(group.key).map { ($0, Int(group.value)) } }
+        #expect(AxisTails.focalCap(counts) == 250)
+        #expect(AxisTails.focalFloor(counts) == nil)
     }
 }

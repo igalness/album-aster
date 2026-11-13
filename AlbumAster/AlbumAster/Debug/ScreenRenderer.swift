@@ -125,6 +125,14 @@ enum ScreenRenderer {
             let name = String(format: "sample-%02d-%@-%@", statistic.number, statistic.id, model.chartStyle(for: statistic).rawValue)
             screens.append(Screen(name: name, size: size, view: AnyView(StatisticsView(model: model, scrolls: false))))
         }
+        // One lens on the log axis (M7-01): a cropped-sensor zoom, with the 35mm equivalent under each tick.
+        if let statistic = Statistic.standard.first(where: { $0.id == "focalLengths" }) {
+            let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, isSample: true, selected: statistic)
+            await model.load()
+            model.lens = "XF18-55mmF2.8-4 R LM OIS"
+            await model.loadFocalLengths()
+            screens.append(Screen(name: "sample-focalLengths-xf18-55", size: size, view: AnyView(StatisticsView(model: model, scrolls: false))))
+        }
         return screens
     }
 

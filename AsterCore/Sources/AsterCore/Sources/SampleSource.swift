@@ -53,7 +53,7 @@ public struct SampleSource: LibrarySource {
 
     static let travelZoom = Kit(
         make: "Canon", model: "Canon PowerShot SX740 HS",
-        lenses: [(nil, 2000, 1, 4.0, [(4.3, 24, 40), (8.0, 45, 15), (15.0, 84, 15), (40.0, 224, 15), (100.0, 558, 10), (172.0, 960, 5)])],
+        lenses: [(nil, 2000, 1, 4.0, [(4.3, 24, 40), (8.0, 45, 15), (15.0, 84, 15), (40.0, 224, 22), (100.0, 558, 5), (172.0, 960, 3)])],
         fileFormat: "JPG", width: 5184, height: 3888
     )
 

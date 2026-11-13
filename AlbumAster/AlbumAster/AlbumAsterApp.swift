@@ -82,6 +82,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let index = arguments.firstIndex(of: "-simulate"), index + 1 < arguments.count {
             library.simulate(arguments[index + 1])
         }
+        // Time loading the statistics of every source, then quit.
+        if arguments.contains("-timeStatistics") {
+            Task { @MainActor [library] in
+                for (id, name) in [(nil, "All sources")] + library.scannedSources.map({ ($0.record?.id, $0.name) }) {
+                    let model = StatisticsModel(store: library.store, sourceId: id, sourceName: name)
+                    let start = ContinuousClock.now
+                    let watch = Task { @MainActor in
+                        while model.summary(for: model.selected) == nil { try? await Task.sleep(for: .milliseconds(5)) }
+                        return ContinuousClock.now - start
+                    }
+                    await model.load()
+                    let all = ContinuousClock.now - start
+                    FileHandle.standardError.write(Data("Album Aster: statistics \(name): first \(await watch.value), all \(all)\n".utf8))
+                }
+                exit(0)
+            }
+            return
+        }
         // Rescan the remembered library at launch, to check the bookmark needs no dialog.
         if arguments.contains("-rescanLightroom") { library.scanLightroom() }
         guard ScreenRenderer.isRequested else { return }

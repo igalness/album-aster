@@ -35,7 +35,7 @@ struct StatisticsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.ground)
         .foregroundStyle(Theme.ink)
-        .task { if !model.isLoaded { await model.load() } }
+        .task { await model.loadIfNeeded() }
         .onChange(of: model.selected) { model.hoveredKey = nil }
     }
 

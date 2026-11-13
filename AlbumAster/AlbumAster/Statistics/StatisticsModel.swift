@@ -64,26 +64,48 @@ final class StatisticsModel {
 
     private let defaults: UserDefaults
 
-    init(store: MediaStore, sourceId: Int64?, sourceName: String, selected: Statistic = Statistic.standard[0], defaults: UserDefaults = .standard) {
+    /// `photoCount` is the count the sources screen already knows, shown until the load confirms it.
+    init(store: MediaStore, sourceId: Int64?, sourceName: String, photoCount: Int = 0,
+         selected: Statistic = Statistic.standard[0], defaults: UserDefaults = .standard) {
         self.store = store
         self.sourceId = sourceId
         self.sourceName = sourceName
+        self.photoCount = photoCount
         self.selected = selected
         self.defaults = defaults
     }
 
+    private var loading: Task<Void, Never>?
+
+    /// Loads once; later calls wait for the same load. Used to warm the cache.
+    func loadIfNeeded() async {
+        if let loading { return await loading.value }
+        let task = Task { await load() }
+        loading = task
+        await task.value
+    }
+
     private var filters: FilterSet { FilterSet(sourceIds: sourceId.map { [$0] }) }
 
-    /// Loads every statistic. Safe to await before rendering.
+    /// Loads every statistic, the one showing first. Safe to await before rendering.
     func load() async {
         let store = store, filters = filters
-        let result = await Task.detached(priority: .userInitiated) { () -> ([String: [GroupCount]], [String: String], Int, [String]) in
+        let first = selected
+        // The statistic on screen and the brand ranking, so the chart draws at once.
+        let (firstGroups, allBrands) = await Task.detached(priority: .userInitiated) { () -> ([GroupCount], [String]) in
             let statistics = Statistics(store: store)
             // Brand colours come from the ranking of all sources together, so a
             // brand has one colour whichever source is open.
             let allBrands = ((try? statistics.groupedCounts(.brand, filters: FilterSet())) ?? []).filter { !$0.isUnknown }.map(\.key)
-            var groups: [String: [GroupCount]] = [:]
-            for statistic in Statistic.standard {
+            let groups = (try? statistics.groupedCounts(first.dimension, measure: first.measure, filters: filters)) ?? []
+            return (groups, allBrands)
+        }.value
+        brandOrder = allBrands
+        if groups.isEmpty { groups[first.id] = firstGroups }
+        let result = await Task.detached(priority: .userInitiated) { () -> ([String: [GroupCount]], [String: String], Int, [String]) in
+            let statistics = Statistics(store: store)
+            var groups: [String: [GroupCount]] = [first.id: firstGroups]
+            for statistic in Statistic.standard where statistic.id != first.id {
                 groups[statistic.id] = (try? statistics.groupedCounts(statistic.dimension, measure: statistic.measure, filters: filters)) ?? []
             }
             let brands = (try? statistics.lensBrands(filters: filters)) ?? [:]

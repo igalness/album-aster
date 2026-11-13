@@ -14,9 +14,12 @@ struct ContentView: View {
     let library: Library
     @Environment(Appearance.self) private var appearance
     @State private var screen = Screen.sources
+    /// The open source's statistics.
     @State private var statistics: StatisticsModel?
-    /// The scan the open statistics were counted from.
-    @State private var statisticsGeneration = -1
+    /// Statistics per source (`nil` is all sources), kept until a scan changes the numbers.
+    @State private var cache: [Int64?: StatisticsModel] = [:]
+    /// The scan the cached statistics were counted from.
+    @State private var cacheGeneration = -1
 
     var body: some View {
         Group {
@@ -25,13 +28,11 @@ struct ContentView: View {
                 SourcesView(
                     library: library,
                     openStatistics: { id, name in
-                        // Keep the open statistic and lens unless a scan has changed the numbers.
-                        if statistics?.sourceId != id || statisticsGeneration != library.scanGeneration {
-                            statistics = StatisticsModel(store: library.store, sourceId: id, sourceName: name,
-                                                         selected: statistics?.selected ?? Statistic.standard[0])
-                            statisticsGeneration = library.scanGeneration
-                        }
-                        statistics?.scanInProgress = library.isScanning || library.headerPass.status == .running
+                        let model = model(for: id, name: name)
+                        // The statistic that was showing stays selected from source to source.
+                        if let selected = statistics?.selected { model.selected = selected }
+                        model.scanInProgress = library.isScanning || library.headerPass.status == .running
+                        statistics = model
                         screen = .statistics(sourceId: id)
                     },
                     openAppearance: { screen = .appearance }
@@ -50,8 +51,12 @@ struct ContentView: View {
             statistics?.scanInProgress = running
         }
         .onChange(of: library.headerGeneration) {
+            // Apple Photos details changed: reload what is open, forget the rest.
+            cache = statistics.map { [$0.sourceId: $0] } ?? [:]
             if let statistics { Task { await statistics.load() } }
         }
+        // Count every source's statistics in the background, so opening one is instant.
+        .task(id: library.scanGeneration) { await warmCache() }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             guard let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -59,6 +64,30 @@ struct ContentView: View {
                 Task { @MainActor in library.open(url) }
             }
             return true
+        }
+    }
+
+    /// The cached statistics of a source, or new ones with the photo count the tile already shows.
+    private func model(for id: Int64?, name: String) -> StatisticsModel {
+        if cacheGeneration != library.scanGeneration {
+            cache = [:]
+            cacheGeneration = library.scanGeneration
+        }
+        if let cached = cache[id] { return cached }
+        let sources = library.scannedSources.filter { id == nil || $0.record?.id == id }
+        let model = StatisticsModel(store: library.store, sourceId: id, sourceName: name,
+                                    photoCount: sources.reduce(0) { $0 + $1.photoCount })
+        cache[id] = model
+        return model
+    }
+
+    private func warmCache() async {
+        guard !library.isScanning else { return }
+        var sources: [(Int64?, String)] = library.scannedSources.compactMap { state in state.record.map { ($0.id, state.name) } }
+        if sources.count > 1 { sources.insert((nil, "All sources"), at: 0) }
+        for (id, name) in sources {
+            guard !Task.isCancelled else { return }
+            await model(for: id, name: name).loadIfNeeded()
         }
     }
 }

@@ -62,7 +62,9 @@ final class AlbumAsterUITests: XCTestCase {
             opened += 1
             for statistic in Self.statistics {
                 app.buttons["statistic.\(statistic)"].click()
-                XCTAssertTrue(app.buttons["statistic.\(statistic)"].isSelected, "\(statistic) not selected on \(tileId)")
+                // The strip updates a moment after the click: wait for it rather than read it at once.
+                let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: app.buttons["statistic.\(statistic)"])
+                wait(for: [selected], timeout: 5)
                 XCTAssertTrue(app.staticTexts["statistics.headline"].waitForExistence(timeout: 10), "\(statistic) on \(tileId) shows no headline")
                 assertHeaderAtTop("\(statistic) on \(tileId)")
             }

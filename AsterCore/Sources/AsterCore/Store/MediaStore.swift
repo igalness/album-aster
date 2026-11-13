@@ -159,10 +159,12 @@ public final class MediaStore: Sendable {
         _ source: S,
         progress: ((ImportProgress) throws -> Void)? = nil
     ) throws -> ImportResult<S.ScanSummary> {
-        try writer.write { db in
+        try ScanPhases.measure("import transaction, total") { try writer.write { db in
             let sourceId = try Self.upsertSource(db, kind: S.kind, name: source.displayName, location: source.location)
-            try db.execute(sql: "DELETE FROM media_item WHERE source_id = ?", arguments: [sourceId])
-            try db.execute(sql: "DELETE FROM album WHERE source_id = ?", arguments: [sourceId])
+            try ScanPhases.measure("delete previous items") {
+                try db.execute(sql: "DELETE FROM media_item WHERE source_id = ?", arguments: [sourceId])
+                try db.execute(sql: "DELETE FROM album WHERE source_id = ?", arguments: [sourceId])
+            }
 
             let inserter = try ItemInserter(db: db, sourceId: sourceId)
             var batch: [MediaItem] = []
@@ -175,13 +177,13 @@ public final class MediaStore: Sendable {
             }) { item in
                 batch.append(item)
                 if batch.count == Self.batchSize {
-                    try inserter.insert(batch)
+                    try ScanPhases.measure("insert items") { try inserter.insert(batch) }
                     count += batch.count
                     batch.removeAll(keepingCapacity: true)
                     try progress?(ImportProgress(itemsRead: count, expectedTotal: total))
                 }
             }
-            try inserter.insert(batch)
+            try ScanPhases.measure("insert items") { try inserter.insert(batch) }
             count += batch.count
             if count % Self.batchSize != 0 || count == 0 {
                 try progress?(ImportProgress(itemsRead: count, expectedTotal: total))
@@ -192,7 +194,7 @@ public final class MediaStore: Sendable {
                 arguments: [ISO8601DateFormatter().string(from: Date()), sourceId]
             )
             return ImportResult(sourceId: sourceId, itemCount: count, summary: summary)
-        }
+        } }
     }
 
     private static func upsertSource(_ db: Database, kind: String, name: String, location: String) throws -> Int64 {

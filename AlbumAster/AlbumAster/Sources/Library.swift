@@ -1,7 +1,10 @@
 import AppKit
 import AsterCore
 import Foundation
+import OSLog
 import UniformTypeIdentifiers
+
+private let scanLog = Logger(subsystem: "com.igalness.albumaster", category: "scan")
 
 /// The app's sources and its local store. Owns scanning: each source scans
 /// off the main thread, several at once, and replaces its own items in one
@@ -291,10 +294,15 @@ final class Library {
             }
             let outcome: Phase
             var detail = ""
+            let phases = ScanPhases.Recorder()
+            let start = ContinuousClock.now
+            defer { Self.logPhases(phases, total: ContinuousClock.now - start, name: state.name) }
             do {
                 switch kind {
                 case .lightroom:
-                    try store.importSource(LightroomSource(library: url, workingDirectory: workingDirectory), progress: report)
+                    try ScanPhases.$recorder.withValue(phases) {
+                        try store.importSource(LightroomSource(library: url, workingDirectory: workingDirectory), progress: report)
+                    }
                 case .applePhotos:
                     return
                 case .folder:
@@ -509,12 +517,22 @@ final class Library {
         }
     }
 
+    /// How long each phase of a scan took, for the log (Console, category "scan").
+    nonisolated static func logPhases(_ phases: ScanPhases.Recorder, total: Duration, name: String) {
+        phases.add("scan, total", total)
+        let report = phases.report
+        scanLog.notice("Scan phases of \(name, privacy: .public):\n\(report, privacy: .public)")
+        FileHandle.standardError.write(Data("Album Aster: scan phases of \(name)\n\(report)\n".utf8))
+    }
+
     private func finished(_ id: String, _ outcome: Phase, detail: String) {
         markRunning(id, false)
         scanTasks[id] = nil
         scanGeneration += 1
         update(id) { $0.phase = outcome }
+        let refreshStart = ContinuousClock.now
         refresh()
+        FileHandle.standardError.write(Data("Album Aster: tile counts refreshed in \(ContinuousClock.now - refreshStart)\n".utf8))
         let state = state(id)
         FileHandle.standardError.write(Data(
             "Album Aster: scan ended: \(state?.name ?? id): \(outcome), \(state?.photoCount ?? 0) photos, \(state?.videoCount ?? 0) videos\(detail)\n".utf8

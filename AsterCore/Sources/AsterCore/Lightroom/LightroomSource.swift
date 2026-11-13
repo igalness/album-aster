@@ -22,7 +22,7 @@ public struct LightroomSource: LibrarySource {
 
     public func scan(expectedTotal: (Int) throws -> Void, _ emit: (MediaItem) throws -> Void) throws -> LightroomReadSummary {
         try LightroomLibrary.read(library, workingDirectory: workingDirectory, expectedTotal: expectedTotal) { document in
-            try emit(Self.mediaItem(from: document))
+            try emit(ScanPhases.measure("map to media items") { Self.mediaItem(from: document) })
         }
     }
 
@@ -125,8 +125,6 @@ public struct LightroomSource: LibrarySource {
 
     /// A name-to-number map as compact JSON with sorted keys.
     private static func jsonObject(_ map: [String: MessagePackValue]) -> String? {
-        let numbers = map.compactMapValues { $0.doubleValue.map { $0 == $0.rounded() ? Int($0) as Any : $0 as Any } }
-        guard let data = try? JSONSerialization.data(withJSONObject: numbers, options: [.sortedKeys]) else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        NumberMapJSON.string(map.compactMapValues(\.doubleValue))
     }
 }

@@ -98,11 +98,11 @@ public enum LightroomLibrary {
         expectedTotal: (Int) throws -> Void = { _ in },
         _ body: (LightroomDocument) throws -> Void
     ) throws -> LightroomReadSummary {
-        let location = try locate(library)
+        let location = try ScanPhases.measure("find catalog") { try locate(library) }
         let copyFolder = workingDirectory.appending(path: "lightroom-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: copyFolder) }
 
-        let copy = try copyCatalog(location.catalog, into: copyFolder)
+        let copy = try ScanPhases.measure("copy catalog") { try copyCatalog(location.catalog, into: copyFolder) }
         // Memory-mapped reads of the copy save about 10% of a full scan.
         var config = Configuration()
         config.prepareDatabase { db in try db.execute(sql: "PRAGMA mmap_size = 4294967296") }
@@ -110,7 +110,7 @@ public enum LightroomLibrary {
         defer { try? queue.close() }
 
         return try queue.read { db in
-            let version = try schemaVersion(db)
+            let version = try ScanPhases.measure("check schema") { try schemaVersion(db) }
             guard supportedSchemaVersions.contains(version) else {
                 throw LightroomError.unsupportedSchemaVersion(version)
             }
@@ -119,7 +119,8 @@ public enum LightroomLibrary {
                 otherAccountFolders: location.otherAccountFolders,
                 schemaVersion: version
             )
-            try expectedTotal(try countSkipped(db, into: &summary))
+            let total = try ScanPhases.measure("count documents") { try countSkipped(db, into: &summary) }
+            try expectedTotal(total)
             try readDocuments(db, into: &summary, body)
             return summary
         }
@@ -182,14 +183,15 @@ public enum LightroomLibrary {
             SELECT d.localDocId, d.fullDocId, d.subtype, r.content
             FROM docs d JOIN revs r ON r.sequence = d.winningRevSequence
             WHERE d.type = 'asset' AND d.subtype IN ('image', 'video') AND d.deleted = 0
-            ORDER BY d.localDocId
             """)
         while let row = try rows.next() {
             let fullDocId: String = row[1]
             guard let subtype = LightroomAssetSubtype(rawValue: row[2]) else { continue }
             let content: MessagePackValue
             do {
-                content = try row.withUnsafeData(atIndex: 3) { try MessagePackDecoder.decode($0 ?? Data()) }
+                content = try ScanPhases.measure("decode MessagePack") {
+                    try row.withUnsafeData(atIndex: 3) { try MessagePackDecoder.decode($0 ?? Data()) }
+                }
             } catch let error as MessagePackError {
                 summary.decodeFailures.append(.init(fullDocId: fullDocId, error: error))
                 continue

@@ -75,16 +75,16 @@ enum ScreenRenderer {
         if let empty = try? MediaStore.inMemory() {
             let none = StatisticsModel(store: empty, sourceId: nil, sourceName: "All sources", selected: Statistic.standard[1])
             await none.load()
-            screens.append(Screen(name: "empty-no-source", size: window, view: AnyView(StatisticsView(model: none))))
+            screens.append(Screen(name: "empty-no-source", size: window, view: AnyView(StatisticsView(model: none, scrolls: false))))
             let scanning = StatisticsModel(store: library.store, sourceId: -1, sourceName: "Apple Photos", selected: Statistic.standard[3])
             await scanning.load()
             scanning.scanInProgress = true
-            screens.append(Screen(name: "empty-still-scanning", size: window, view: AnyView(StatisticsView(model: scanning))))
+            screens.append(Screen(name: "empty-still-scanning", size: window, view: AnyView(StatisticsView(model: scanning, scrolls: false))))
         }
         if let folder = library.folders.first(where: { $0.record != nil }), let id = folder.record?.id {
             let noPhones = StatisticsModel(store: library.store, sourceId: id, sourceName: folder.name, selected: Statistic.standard[2])
             await noPhones.load()
-            screens.append(Screen(name: "empty-no-field", size: window, view: AnyView(StatisticsView(model: noPhones))))
+            screens.append(Screen(name: "empty-no-field", size: window, view: AnyView(StatisticsView(model: noPhones, scrolls: false))))
         }
 
         // Every statistic in the style it opens with, for every scanned source and for all sources.
@@ -99,7 +99,7 @@ enum ScreenRenderer {
                 let shown = StatisticsModel(store: library.store, sourceId: source.id, sourceName: source.name, selected: statistic)
                 await shown.load()
                 let name = String(format: "%@-%02d-%@-%@", source.slug, statistic.number, statistic.id, shown.chartStyle(for: statistic).rawValue)
-                screens.append(Screen(name: name, size: window, view: AnyView(StatisticsView(model: shown))))
+                screens.append(Screen(name: name, size: window, view: AnyView(StatisticsView(model: shown, scrolls: false))))
             }
         }
 
@@ -119,19 +119,19 @@ enum ScreenRenderer {
             let shown = await model(index, defaults: switched)
             shown.setChartStyle(other, for: statistic)
             screens.append(Screen(name: String(format: "lightroom-%02d-%@-%@", statistic.number, statistic.id, other.rawValue),
-                                  size: window, view: AnyView(StatisticsView(model: shown))))
+                                  size: window, view: AnyView(StatisticsView(model: shown, scrolls: false))))
         }
 
         // Linked hover: the pointer over the D500 bar lights its list row and shows its numbers.
         let hovered = await model(1)
         hovered.hoveredKey = "Nikon · D500"
-        screens.append(Screen(name: "lightroom-hover-cameras-d500", size: window, view: AnyView(StatisticsView(model: hovered))))
+        screens.append(Screen(name: "lightroom-hover-cameras-d500", size: window, view: AnyView(StatisticsView(model: hovered, scrolls: false))))
 
         // Focal lengths with the Tamron 24-70 picked (M2-05).
         let tamron = await model(5)
         tamron.lens = "TAMRON SP 24-70mm F/2.8 Di VC USD G2 A032N"
         await tamron.loadFocalLengths()
-        screens.append(Screen(name: "lightroom-focalLengths-tamron-24-70", size: window, view: AnyView(StatisticsView(model: tamron))))
+        screens.append(Screen(name: "lightroom-focalLengths-tamron-24-70", size: window, view: AnyView(StatisticsView(model: tamron, scrolls: false))))
 
         // Appearance (M2-06), then other screens in another accent to show it applies everywhere.
         let stored = Appearance(defaults: UserDefaults(suiteName: "render-appearance")!)

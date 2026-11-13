@@ -5,6 +5,9 @@ import SwiftUI
 struct StatisticsView: View {
     @Bindable var model: StatisticsModel
     var back: () -> Void = {}
+    /// Scroll the list and chart under a pinned header; off for rendered
+    /// screenshots, which cannot scroll.
+    var scrolls = true
 
     @Environment(\.accentColors) private var accent
 
@@ -13,7 +16,16 @@ struct StatisticsView: View {
             topBar
             StatisticStrip(selected: $model.selected)
             if let summary = model.summary(for: model.selected) {
-                content(summary)
+                if scrolls {
+                    // A new scroll view per statistic, so each one opens at the top.
+                    ScrollView(.vertical) {
+                        content(summary).padding(.bottom, 4)
+                    }
+                    .scrollIndicators(.automatic)
+                    .id(model.selected.id)
+                } else {
+                    content(summary)
+                }
             } else {
                 Text("Counting…").labelText().foregroundStyle(Theme.inkSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -57,6 +69,21 @@ struct StatisticsView: View {
             StatisticList(model: model, statistic: statistic, summary: summary, colors: colors)
                 .frame(width: 430)
             ChartPanel(model: model, statistic: statistic, style: style, summary: summary, colors: colors)
+                // In the scroll view the panel fills the visible height, not the content's.
+                .modifier(VisibleHeight(enabled: scrolls))
+        }
+    }
+}
+
+/// Makes a view as tall as the scroll view it sits in.
+private struct VisibleHeight: ViewModifier {
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.containerRelativeFrame(.vertical, alignment: .top)
+        } else {
+            content
         }
     }
 }

@@ -21,6 +21,8 @@ final class Library {
         case lightroom
         case folder
         case applePhotos
+        /// The built-in invented library (M6-01).
+        case sample
     }
 
     /// Apple Photos pass two: camera, lens and focal length from file headers.
@@ -49,6 +51,7 @@ final class Library {
             case .lightroom: "Lightroom"
             case .folder: url?.lastPathComponent ?? record?.name ?? "Folder"
             case .applePhotos: "Apple Photos"
+            case .sample: "Sample library"
             }
         }
 
@@ -59,6 +62,8 @@ final class Library {
     private(set) var lightroom = SourceState(id: "lightroom", kind: .lightroom)
     private(set) var folders: [SourceState] = []
     private(set) var applePhotos = SourceState(id: "applePhotos", kind: .applePhotos)
+    /// The invented sample library: made from code, removable, never rescanned.
+    private(set) var sample = SourceState(id: "sample", kind: .sample)
     private(set) var headerPass = HeaderPass()
     private(set) var photosAccess = PhotoKitLibrary.access
     private var headerTask: Task<Void, Never>?
@@ -129,7 +134,7 @@ final class Library {
         resumeHeaderPassIfNeeded()
     }
 
-    var all: [SourceState] { [lightroom, applePhotos] + folders }
+    var all: [SourceState] { [lightroom, applePhotos] + folders + [sample] }
 
     func state(_ id: String) -> SourceState? { all.first { $0.id == id } }
 
@@ -150,6 +155,7 @@ final class Library {
         }
         fill(&lightroom, records.first { $0.kind == LightroomSource.kind })
         fill(&applePhotos, records.first { $0.kind == ApplePhotosSource.kind })
+        fill(&sample, records.first { $0.kind == SampleSource.kind })
         if let id = applePhotos.record?.id, let coverage = try? ApplePhotosHeaderPass.coverage(store: store, sourceId: id) {
             headerPass.coverage = coverage
         }
@@ -162,6 +168,7 @@ final class Library {
     private func update(_ id: String, _ change: (inout SourceState) -> Void) {
         if id == lightroom.id { change(&lightroom) }
         if id == applePhotos.id { change(&applePhotos) }
+        if id == sample.id { change(&sample) }
         if let index = folders.firstIndex(where: { $0.id == id }) { change(&folders[index]) }
     }
 
@@ -243,6 +250,33 @@ final class Library {
         scanGeneration += 1
     }
 
+    // MARK: the sample library
+
+    /// Adds the invented sample library. It needs no file, permission or dialog.
+    func addSample() {
+        guard sample.record == nil, !sample.isScanning else { return }
+        sample.phase = .scanning(nil)
+        let store = store
+        scanTasks[sample.id] = Task.detached(priority: .userInitiated) { [weak self] in
+            let outcome: Phase
+            do {
+                try store.importSource(SampleSource())
+                outcome = .idle
+            } catch {
+                outcome = .failed("The sample library could not be made")
+            }
+            await self?.finished("sample", outcome, detail: "")
+        }
+    }
+
+    /// Removes the sample library from the store. There is nothing on disk to touch.
+    func removeSample() {
+        guard let record = sample.record, !sample.isScanning else { return }
+        try? store.removeSource(record.id)
+        sample = SourceState(id: sample.id, kind: .sample)
+        scanGeneration += 1
+    }
+
     private func folderBookmarks() -> [Data] { defaults.array(forKey: Self.folderBookmarksKey) as? [Data] ?? [] }
 
     static func folderId(_ url: URL) -> String { FolderSource(folder: url).location }
@@ -270,7 +304,8 @@ final class Library {
     /// Scans (or rescans) a source. Lightroom is read in full; a folder reads
     /// only files that are new or changed since its last scan.
     func scan(_ id: String) {
-        guard let state = state(id), !state.isScanning else { return }
+        // The sample is made from code: there is nothing to rescan.
+        guard let state = state(id), !state.isScanning, state.kind != .sample else { return }
         if state.kind == .applePhotos {
             scanApplePhotos()
             return
@@ -303,7 +338,7 @@ final class Library {
                     try ScanPhases.$recorder.withValue(phases) {
                         try store.importSource(LightroomSource(library: url, workingDirectory: workingDirectory), progress: report)
                     }
-                case .applePhotos:
+                case .applePhotos, .sample:
                     return
                 case .folder:
                     let previous = try FolderSource.previousItems(in: store, folder: url)

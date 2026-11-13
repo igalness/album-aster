@@ -58,6 +58,32 @@ enum ScreenRenderer {
         }
     }
 
+    /// A library on a throwaway in-memory store and defaults, so rendering never
+    /// changes what the app itself has scanned or remembered.
+    static func throwawayLibrary(_ name: String, sample: Bool) -> Library {
+        let store = try! MediaStore.inMemory()
+        if sample { _ = try? store.importSource(SampleSource()) }
+        let defaults = UserDefaults(suiteName: "render-\(name)")!
+        defaults.removePersistentDomain(forName: "render-\(name)")
+        let library = Library(store: store, defaults: defaults)
+        library.refresh()
+        return library
+    }
+
+    /// The sources grid with the sample library, and its eight statistics (M6-01).
+    static func sampleScreens(size: CGSize) async -> [Screen] {
+        let library = throwawayLibrary("sample", sample: true)
+        var screens = [Screen(name: "sample-sources", size: size, view: AnyView(SourcesView(library: library, scrolls: false)))]
+        guard let id = library.sample.record?.id else { return screens }
+        for statistic in Statistic.standard {
+            let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, selected: statistic)
+            await model.load()
+            let name = String(format: "sample-%02d-%@-%@", statistic.number, statistic.id, model.chartStyle(for: statistic).rawValue)
+            screens.append(Screen(name: name, size: size, view: AnyView(StatisticsView(model: model, scrolls: false))))
+        }
+        return screens
+    }
+
     /// The screens sent for review, from the store the app itself uses. Each
     /// is the app's own view at the window's design size (1280 × 820).
     static func reviewScreens(library: Library) async -> [Screen] {
@@ -68,6 +94,7 @@ enum ScreenRenderer {
             Screen(name: "sources-minimum-window", size: ContentView.minimumSize,
                    view: AnyView(SourcesView(library: library, scrolls: false))),
         ]
+        screens += await sampleScreens(size: window)
         // M4-04: each error message, and the three empty chart states.
         for name in Library.simulatedCases {
             let simulated = Library(store: library.store, defaults: .standard)

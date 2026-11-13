@@ -77,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // Add the sample library at launch.
+        if arguments.contains("-addSample") { library.addSample() }
         // Scan Apple Photos at launch (pass one, then pass two).
         if arguments.contains("-scanApplePhotos") { library.scanApplePhotos() }
         // Show an error state without causing it, e.g. -simulate photos-denied.

@@ -91,6 +91,10 @@ struct SourcesView: View {
                 SourceTile(library: library, state: folder, number: index + 3, openStatistics: openStatistics)
                     .accessibilityElement(children: .contain).accessibilityIdentifier("tile.folder.\(index + 1)")
             }
+            if library.sample.record != nil || library.sample.isScanning {
+                SampleTile(library: library, number: library.folders.count + 3, openStatistics: openStatistics)
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("tile.sample")
+            }
             AddFolderTile { library.chooseFolder() }
                 .accessibilityIdentifier("tile.addFolder")
         }
@@ -108,6 +112,7 @@ private struct Tile<Actions: View>: View {
     var progress: Double?? = nil
     var filled = false
     var remove: (() -> Void)? = nil
+    var removeHelp = "Removes this folder's photos from Album Aster. Nothing on disk changes."
     @ViewBuilder var actions: Actions
 
     @Environment(\.accentColors) private var accent
@@ -125,7 +130,7 @@ private struct Tile<Actions: View>: View {
                             .foregroundStyle(filled ? Theme.panelInkSecondary : Theme.inkSecondary)
                             .frame(minHeight: 28)
                             .contentShape(Rectangle())
-                            .help("Removes this folder's photos from Album Aster. Nothing on disk changes.")
+                            .help(removeHelp)
                     }
                 }
                 Spacer()
@@ -318,6 +323,36 @@ private struct ApplePhotosTile: View {
 
     static func doneStatus(_ state: Library.SourceState, _ coverage: ApplePhotosHeaderPass.Coverage) -> String {
         "\(state.photoCount.formatted()) photos · \(coverage.withDetails.formatted()) with camera details"
+    }
+}
+
+/// The invented sample library: Open and Remove, never Rescan (it is made from code).
+private struct SampleTile: View {
+    let library: Library
+    let number: Int
+    let openStatistics: (Int64?, String) -> Void
+
+    var body: some View {
+        let state = library.sample
+        let numberText = String(format: "%02d", number)
+        switch state.phase {
+        case .scanning:
+            Tile(number: numberText, glyph: .mirrorless, name: state.name, status: "Making the sample library…",
+                 progress: .some(nil)) { EmptyView() }
+        case .failed(let message) where state.record == nil:
+            Tile(number: numberText, glyph: .mirrorless, name: state.name, status: message) {
+                TileButton("Try again", style: .accent) { library.addSample() }
+            }
+        default:
+            if let record = state.record {
+                Tile(number: numberText, glyph: .mirrorless, name: state.name,
+                     status: "\(state.photoCount.formatted()) invented photos", filled: true,
+                     remove: { library.removeSample() },
+                     removeHelp: "Removes the sample library from Album Aster.") {
+                    TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
+                }
+            }
+        }
     }
 }
 

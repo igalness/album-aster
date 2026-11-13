@@ -50,14 +50,6 @@ import Testing
 
     // MARK: stub second source
 
-    @Test func sampleSourceSuppliesTenItems() throws {
-        var items: [MediaItem] = []
-        let count = try SampleSource().scan { items.append($0) }
-        #expect(count == 10)
-        #expect(items.count == 10)
-        #expect(Set(items.map(\.sourceItemId)).count == 10)
-    }
-
     @Test func sampleSourceAppearsInEveryDimension() throws {
         let (store, lightroom, sample) = try storeWithFixtureAndSample()
         let statistics = Statistics(store: store)
@@ -68,7 +60,7 @@ import Testing
             let fixture = try statistics.groupedCounts(dimension, filters: FilterSet(sourceIds: [lightroom])).map(\.value).reduce(0, +)
             // A dimension with an inclusion rule (phone cameras) covers only some items.
             if dimension.inclusion == nil {
-                #expect(one == 10, "\(dimension.id)")
+                #expect(Int(one) == SampleSourceTests.photos, "\(dimension.id)")
             }
             #expect(all == fixture + one, "\(dimension.id)")
         }
@@ -77,7 +69,7 @@ import Testing
     @Test func sampleSourceItemsLandInExistingGroups() throws {
         let (store, _, sample) = try storeWithFixtureAndSample()
         let groups = counts(try Statistics(store: store).groupedCounts(.rawMake, filters: FilterSet(sourceIds: [sample])))
-        #expect(groups.values.reduce(0, +) == 10)
-        #expect(groups.keys.allSatisfy { !$0.isEmpty })
+        #expect(groups.values.reduce(0, +) == SampleSourceTests.photos)
+        #expect(groups.keys.filter { $0 != Dimension.rawMake.unknownKey }.allSatisfy { !$0.isEmpty })
     }
 }

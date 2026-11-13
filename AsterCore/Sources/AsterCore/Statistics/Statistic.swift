@@ -57,6 +57,14 @@ public struct Statistic: Sendable, Hashable, Identifiable {
         if dimension.id == Dimension.focalLength.id, lens == nil { return .focalLength35 }
         return dimension
     }
+    /// The same statistic grouped by another dimension, for summarising what
+    /// `dimension(lens:)` returned.
+    public func withDimension(_ dimension: Dimension) -> Statistic {
+        Statistic(id: id, number: number, title: title, headline: headline, dimension: dimension, measure: measure,
+                  charts: charts, barDirection: barDirection, unknownLabel: unknownLabel, itemNoun: itemNoun,
+                  fillsYearGaps: fillsYearGaps)
+    }
+
     public var canSwitch: Bool { charts.count > 1 }
 
     /// The label shown for a group key.
@@ -117,6 +125,8 @@ public struct SummaryRow: Sendable, Hashable, Identifiable {
     public static let otherKey = "\u{0}other"
     /// Years: every year before the axis starts (M6-05).
     public static let earlierKey = "\u{0}earlier"
+    /// Focal lengths with all lenses: every length past the axis cap (M6-06).
+    public static let longerKey = "\u{0}longer"
 }
 
 // MARK: long tails
@@ -126,6 +136,13 @@ public struct SummaryRow: Sendable, Hashable, Identifiable {
 public enum AxisTails {
     /// The share of dated photos the years axis must hold (M6-05).
     public static let yearsShare = 0.995
+    /// The share of photos the focal lengths axis must hold (M6-06).
+    public static let focalShare = 0.99
+    /// Tidy places to end the focal lengths axis, in millimetres.
+    public static let tidyFocalLengths: [Double] = [
+        14, 16, 18, 20, 24, 28, 35, 50, 70, 85, 105, 135, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200, 2000,
+    ]
+
 
     /// The first year of the years axis, or `nil` to keep every year.
     ///
@@ -149,7 +166,23 @@ public enum AxisTails {
         return start > years[0].year ? start : nil
     }
 
-    /// `groups` with the long tail of years folded into one group.
+    /// The last focal length of the axis, in millimetres, or `nil` to keep every one:
+    /// the 99th percentile of photos, rounded up to a tidy value.
+    public static func focalCap(_ counts: [(millimetres: Double, count: Int)]) -> Double? {
+        let lengths = counts.filter { $0.count > 0 }.sorted { $0.millimetres < $1.millimetres }
+        let total = lengths.reduce(0) { $0 + $1.count }
+        guard total > 0, let longest = lengths.last?.millimetres else { return nil }
+        var running = 0
+        var percentile = longest
+        for entry in lengths {
+            running += entry.count
+            if Double(running) >= Double(total) * focalShare { percentile = entry.millimetres; break }
+        }
+        let cap = tidyFocalLengths.first { $0 >= percentile } ?? percentile
+        return longest > cap ? cap : nil
+    }
+
+    /// `groups` with the long tail of years or focal lengths folded into one group.
     static func fold(_ groups: [GroupCount], statistic: Statistic) -> [GroupCount] {
         let known = groups.filter { !$0.isUnknown }
         let unknown = groups.filter(\.isUnknown)
@@ -160,6 +193,14 @@ public enum AxisTails {
             let kept = known.filter { !(Int($0.key).map { $0 < first } ?? false) }
             let folded = GroupCount(key: SummaryRow.earlierKey, value: earlier.reduce(0) { $0 + $1.value }, isUnknown: false)
             return [folded] + kept + unknown
+        }
+        if statistic.dimension.id == Dimension.focalLength35.id {
+            let counts = known.compactMap { group in Double(group.key).map { ($0, Int(group.value)) } }
+            guard let cap = focalCap(counts) else { return groups }
+            let longer = known.filter { Double($0.key).map { $0 > cap } ?? false }
+            let kept = known.filter { !(Double($0.key).map { $0 > cap } ?? false) }
+            let folded = GroupCount(key: SummaryRow.longerKey, value: longer.reduce(0) { $0 + $1.value }, isUnknown: false)
+            return kept + [folded] + unknown
         }
         return groups
     }
@@ -180,6 +221,7 @@ public struct StatisticSummary: Sendable, Hashable {
         switch key {
         case SummaryRow.otherKey: "Smaller items"
         case SummaryRow.earlierKey: "Earlier"
+        case SummaryRow.longerKey: "Longer"
         default: statistic.label(for: key)
         }
     }
@@ -212,7 +254,13 @@ public struct StatisticSummary: Sendable, Hashable {
         }
 
         let topN = statistic.dimension.topN
-        listRows = folded(largestFirst, keep: min(Self.listLimit, topN ?? Self.listLimit))
+        // A folded tail ("Earlier", "Longer") always has its own row, after the largest and before the rest.
+        let pinned = Set([SummaryRow.earlierKey, SummaryRow.longerKey])
+        let ranked = largestFirst.filter { !pinned.contains($0.key) }
+        let tail = largestFirst.filter { pinned.contains($0.key) }
+        let keep = min(Self.listLimit, topN ?? Self.listLimit) - tail.count
+        let top = folded(ranked, keep: keep)
+        listRows = top.filter { !$0.isOther } + tail.map { row($0.key, Int($0.value)) } + top.filter(\.isOther)
 
         switch chart {
         case .pie:

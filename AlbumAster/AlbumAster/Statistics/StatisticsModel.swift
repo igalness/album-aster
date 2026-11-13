@@ -176,7 +176,10 @@ final class StatisticsModel {
     func summary(for statistic: Statistic) -> StatisticSummary? {
         _ = revision
         guard let groups = groups[statistic.id] else { return nil }
-        return StatisticSummary(groups: groups, statistic: statistic, chart: chartStyle(for: statistic))
+        // Summarised by the dimension actually counted: with all lenses, focal
+        // lengths are 35mm equivalents and their long tail folds (M6-06).
+        return StatisticSummary(groups: groups, statistic: statistic.withDimension(statistic.dimension(lens: lens)),
+                                chart: chartStyle(for: statistic))
     }
 
     var isLoaded: Bool { !groups.isEmpty }

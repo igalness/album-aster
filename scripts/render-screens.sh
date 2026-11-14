@@ -8,10 +8,13 @@
 # Cameras, Years, Countries), at
 # 2880 x 1800 pixels in the default Cyan accent, with no personal data.
 #
-# Also renders <output folder>/minimum-window/: Focal lengths for every scanned
-# source, all sources and the sample, and Settings, at the smallest window the
-# app allows (1240 x 720 points), to catch labels clipped at the chart's edge
-# and sections pushed below the fold.
+# Also renders <output folder>/minimum-window/ at the smallest window the app
+# allows (1240 x 720 points): Focal lengths for every scanned source, all
+# sources and the sample; Settings; the sources grid in every tile state (not
+# connected, declined, scanning, scanned, needs iCloud details, sample, folder
+# with a long name), from invented sources; and the iCloud details button on
+# the statistics screens. Catches clipped labels, tiles that overflow and
+# sections pushed below the fold.
 #
 # Builds the Debug app and launches it with -renderScreens. The sandboxed app
 # may only write inside its container, so it prints each PNG as one line

@@ -9,6 +9,14 @@ public struct SourceRecord: Sendable, Hashable {
     public let location: String
     /// ISO 8601, UTC.
     public let importedAt: String?
+
+    public init(id: Int64, kind: String, name: String, location: String, importedAt: String?) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.location = location
+        self.importedAt = importedAt
+    }
 }
 
 /// The local media store: one SQLite database holding every imported item.

@@ -740,10 +740,46 @@ final class Library {
             photosAccess = .limited
         case "interrupted":
             post(.interrupted("Lightroom", sourceId: lightroom.id))
+        // Tile states for the minimum-window screens (M9-03); invented numbers, no real library.
+        case "lightroom-scanning":
+            lightroom.phase = .scanning(ImportProgress(itemsRead: 12_480, expectedTotal: 47_270))
+        case "lightroom-scanned":
+            lightroom.record = Self.fakeRecord(-1, kind: LightroomSource.kind, name: "Lightroom")
+            lightroom.photoCount = 47_270
+        case "photos-reading":
+            fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 6_120, pending: 9_870, notLocal: 2_422))
+            headerPass.status = .running
+        case "photos-needs-icloud":
+            fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 3_105, notLocal: 15_307))
+        case "photos-scanned":
+            fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 3_105, notLocal: 12, fromLibrary: 15_295))
+            hasPhotosLibraryFile = true
+        case "folder-long-name":
+            var folder = SourceState(id: "/Volumes/Archive/long", kind: .folder,
+                                     url: URL(filePath: "/Volumes/Archive/Anna and Ben\u{2019}s wedding, Lake Como, June 2019", directoryHint: .isDirectory))
+            folder.record = Self.fakeRecord(-3, kind: FolderSource.kind, name: folder.name)
+            folder.photoCount = 2_318
+            folder.videoCount = 41
+            folders.append(folder)
+        case "folder-scanning":
+            var folder = SourceState(id: "/Volumes/Archive/scanning", kind: .folder,
+                                     url: URL(filePath: "/Volumes/Archive/Iceland 2024", directoryHint: .isDirectory))
+            folder.phase = .scanning(ImportProgress(itemsRead: 640, expectedTotal: nil))
+            folders.append(folder)
         default: break
         }
     }
 
+    private static func fakeRecord(_ id: Int64, kind: String, name: String) -> SourceRecord {
+        SourceRecord(id: id, kind: kind, name: name, location: name, importedAt: Date.now.ISO8601Format())
+    }
+
+    private func fakeApplePhotos(_ coverage: ApplePhotosHeaderPass.Coverage) {
+        applePhotos.record = Self.fakeRecord(-2, kind: ApplePhotosSource.kind, name: "Apple Photos")
+        applePhotos.photoCount = coverage.photos
+        headerPass.coverage = coverage
+        photosAccess = .full
+    }
     #endif
 }
 

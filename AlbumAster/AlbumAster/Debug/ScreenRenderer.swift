@@ -30,7 +30,9 @@ enum ScreenRenderer {
             let content = screen.view
                 .environment(\.accentColors, screen.accent ?? accent)
                 .environment(\.colorScheme, .dark)
-                .frame(width: screen.size.width, height: screen.size.height)
+                // Top-aligned: a screen taller than the window shows its top, as the window does before scrolling.
+                .frame(width: screen.size.width, height: screen.size.height, alignment: .top)
+                .clipped()
             let renderer = ImageRenderer(content: content)
             renderer.scale = 2
             guard let image = renderer.cgImage else { throw RenderError.noImage(screen.name) }
@@ -169,6 +171,31 @@ enum ScreenRenderer {
             await model.load()
             screens.append(Screen(name: "minimum-window/focalLengths-sample", size: size,
                                   view: AnyView(StatisticsView(model: model, scrolls: false))))
+        }
+        // Every tile state (M9-03), with invented sources so no personal data shows.
+        let tileSets: [(name: String, sample: Bool, cases: [String])] = [
+            ("tiles-not-connected", false, []),
+            ("tiles-declined", false, ["photos-denied"]),
+            ("tiles-scanning", true, ["lightroom-scanning", "photos-reading", "folder-scanning"]),
+            ("tiles-needs-icloud-details", true, ["lightroom-scanned", "photos-needs-icloud", "folder-long-name"]),
+            ("tiles-scanned", true, ["lightroom-scanned", "photos-scanned", "folder-long-name"]),
+        ]
+        for set in tileSets {
+            let tiles = throwawayLibrary("minimum-\(set.name)", sample: set.sample)
+            for name in set.cases { tiles.simulate(name) }
+            screens.append(Screen(name: "minimum-window/\(set.name)", size: size,
+                                  view: AnyView(SourcesView(library: tiles, scrolls: false))))
+        }
+        // M9-02 on the statistics screens: the button beside "in iCloud and not read yet".
+        if library.applePhotos.record != nil, let brands = Statistic.standard.first(where: { $0.id == "cameras" }) {
+            var targets: [(slug: String, id: Int64?, name: String)] = [("apple-photos", library.applePhotos.record?.id, "Apple Photos")]
+            if library.realSources.count >= 2 { targets.append(("all-sources", nil, "All sources")) }
+            for target in targets {
+                let model = StatisticsModel(store: library.store, sourceId: target.id, sourceName: target.name, selected: brands, defaults: defaults)
+                await model.load()
+                screens.append(Screen(name: "minimum-window/statistics-\(target.slug)-icloud-details", size: size,
+                                      view: AnyView(StatisticsView(model: model, addICloudDetails: {}, scrolls: false))))
+            }
         }
         let appearance = Appearance(defaults: UserDefaults(suiteName: "render-minimum-appearance")!)
         appearance.accentChoice = .default

@@ -78,7 +78,7 @@ struct SourcesView: View {
     }
 
     private var grid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 16)], spacing: 16) {
+        TileGrid {
             if library.realSources.count >= 2 {
                 AllSourcesTile(library: library) { openStatistics(nil, "All sources") }
                     .accessibilityElement(children: .contain).accessibilityIdentifier("tile.all")
@@ -108,7 +108,54 @@ struct SourcesView: View {
 
 // MARK: tiles
 
-/// A square tile: number and big icon on top, name, status and actions below.
+/// Tiles in rows (M9-03): as many 220-point columns as fit, and each row as
+/// tall as its tallest tile, never shorter than square. Every tile in a row is
+/// given the row's full height, so their buttons share one line at the bottom.
+struct TileGrid: Layout {
+    var minimumWidth: CGFloat = 220
+    var spacing: CGFloat = 16
+
+    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) {
+        let count = max(1, Int((width + spacing) / (minimumWidth + spacing)))
+        return (count, (width - spacing * CGFloat(count - 1)) / CGFloat(count))
+    }
+
+    private func rowHeights(_ subviews: Subviews, columnWidth: CGFloat, count: Int) -> [CGFloat] {
+        stride(from: 0, to: subviews.count, by: count).map { start in
+            subviews[start..<min(start + count, subviews.count)].reduce(columnWidth) { tallest, tile in
+                max(tallest, tile.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height)
+            }
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? (minimumWidth * 5 + spacing * 4)
+        let (count, columnWidth) = columns(width)
+        let heights = rowHeights(subviews, columnWidth: columnWidth, count: count)
+        return CGSize(width: width, height: heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (count, columnWidth) = columns(bounds.width)
+        let heights = rowHeights(subviews, columnWidth: columnWidth, count: count)
+        var y = bounds.minY
+        for (row, height) in heights.enumerated() {
+            for column in 0..<count {
+                let index = row * count + column
+                guard index < subviews.count else { break }
+                let x = bounds.minX + CGFloat(column) * (columnWidth + spacing)
+                subviews[index].place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                                      proposal: ProposedViewSize(width: columnWidth, height: height))
+            }
+            y += height + spacing
+        }
+    }
+}
+
+/// A tile in three zones (M9-03): number and icon pinned to the top, buttons
+/// pinned to the bottom, and between them the name on one line and the status
+/// on two, cut short with an ellipsis (the full status is in the tooltip). The
+/// status always keeps room for two lines, so names line up across a row too.
 private struct Tile<Actions: View>: View {
     let number: String
     let glyph: Glyph
@@ -143,20 +190,22 @@ private struct Tile<Actions: View>: View {
             }
             Spacer(minLength: 8)
             VStack(alignment: .leading, spacing: 8) {
-                Text(name).displayText(34).lineLimit(1).minimumScaleFactor(0.6)
+                Text(name).displayText(34).lineLimit(1).minimumScaleFactor(0.6).truncationMode(.middle)
+                    .help(name)
                 if let progress {
                     ProgressBar(fraction: progress)
                 }
                 Text(status).font(Typography.body(13))
                     .foregroundStyle(filled ? Theme.panelInkSecondary : Theme.inkSecondary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                actions.padding(.top, 2)
+                    .lineLimit(2, reservesSpace: true)
+                    .truncationMode(.tail)
+                    .help(status)
             }
+            actions.padding(.top, 10)
         }
         .foregroundStyle(ink)
         .padding(20)
-        .square()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(filled ? Theme.panel : Color.clear)
         .overlay { if !filled { Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth) } }
     }
@@ -419,7 +468,7 @@ private struct TrySampleTile: View {
                     .multilineTextAlignment(.center)
             }
             .padding(20)
-            .square()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(Rectangle().stroke(Theme.dashedBorder, style: StrokeStyle(lineWidth: Theme.ruleWidth, dash: [6, 4])))
             .contentShape(Rectangle())
         }
@@ -440,19 +489,12 @@ private struct AddFolderTile: View {
                 Text("or drop one anywhere").font(Typography.body(13)).foregroundStyle(Theme.inkSecondary)
             }
             .padding(20)
-            .square()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(Rectangle().stroke(Theme.dashedBorder, style: StrokeStyle(lineWidth: Theme.ruleWidth, dash: [6, 4])))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(Theme.ink)
-    }
-}
-
-extension View {
-    /// Fills a square as wide as the space offered.
-    func square() -> some View {
-        Color.clear.aspectRatio(1, contentMode: .fit).overlay { self.frame(maxWidth: .infinity, maxHeight: .infinity) }
     }
 }
 

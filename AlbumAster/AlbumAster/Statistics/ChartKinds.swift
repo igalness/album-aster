@@ -258,7 +258,6 @@ private struct FocalLengthsView: View {
 
     private var crop: Double { input.lensPicked ? input.lensCropFactor ?? 1 : 1 }
     private var peak: Int { points.map(\.row.value).max() ?? 0 }
-    private var tails: [Double] { [axis.shorterAt, axis.longerAt].compactMap { $0 } }
 
     /// The classic primes within the axis, as (35mm equivalent, as shot).
     private var markers: [(equivalent: Double, asShot: Double)] {
@@ -337,14 +336,13 @@ private struct FocalLengthsView: View {
                     }
                 }
             }
-            // The folded bars are named on a line of their own, clear of the tidy ticks.
-            AxisMarks(values: tails) { value in
-                AxisValueLabel(anchor: .top) {
-                    let mm = value.as(Double.self) ?? 0
-                    Text(mm < axis.first ? "Shorter" : "Longer").font(Typography.body(12)).foregroundStyle(Theme.panelInkSecondary)
-                        .fixedSize()
-                        .padding(.top, 16)
-                }
+            // The folded bars are named on a line of their own, clear of the tidy ticks,
+            // and grow inwards from their bar so neither runs off the panel (M8-01).
+            AxisMarks(values: axis.shorterAt.map { [$0] } ?? []) { _ in
+                AxisValueLabel(anchor: .topLeading) { Self.tailLabel("Shorter") }
+            }
+            AxisMarks(values: axis.longerAt.map { [$0] } ?? []) { _ in
+                AxisValueLabel(anchor: .topTrailing) { Self.tailLabel("Longer") }
             }
         }
         .chartYScale(domain: 0...ValueAxis(maximum: peak).upper)
@@ -377,6 +375,15 @@ private struct FocalLengthsView: View {
         }
         // Room above the plot for prime labels moved up a row.
         .padding(.top, CGFloat(primes.map(\.row).max() ?? 0) * Self.primeRowHeight)
+        // Clip the sides as the window does, so a rendered screenshot shows any axis label
+        // running off the chart; prime labels above the plot stay visible.
+        .mask { Rectangle().padding(.vertical, -400) }
+    }
+
+    private static func tailLabel(_ text: String) -> some View {
+        Text(text).font(Typography.body(12)).foregroundStyle(Theme.panelInkSecondary)
+            .fixedSize()
+            .padding(.top, 16)
     }
 
     /// "5.1" under 10 mm, whole millimetres above.

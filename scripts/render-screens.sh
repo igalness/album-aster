@@ -8,6 +8,11 @@
 # Cameras, Years, Countries), at
 # 2880 x 1800 pixels in the default Cyan accent, with no personal data.
 #
+# Also renders <output folder>/minimum-window/: Focal lengths for every scanned
+# source, all sources and the sample, and Settings, at the smallest window the
+# app allows (1240 x 720 points), to catch labels clipped at the chart's edge
+# and sections pushed below the fold.
+#
 # Builds the Debug app and launches it with -renderScreens. The sandboxed app
 # may only write inside its container, so it prints each PNG as one line
 # "ASTER-PNG <name> <base64>" and this script writes the files. Statistics

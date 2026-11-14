@@ -135,6 +135,48 @@ enum ScreenRenderer {
         return screens
     }
 
+    /// The smallest window the app allows (M8-01, M8-02): Focal lengths for
+    /// every scanned source, all sources and the sample, and Settings, so a label
+    /// clipped at the panel's edge or a section below the fold shows up here.
+    static func minimumWindowScreens(library: Library) async -> [Screen] {
+        let size = ContentView.minimumSize
+        guard let focal = Statistic.standard.first(where: { $0.id == "focalLengths" }) else { return [] }
+        var sources: [(slug: String, id: Int64?, name: String, sample: Bool)] = library.realSources.compactMap { state in
+            guard let record = state.record else { return nil }
+            let slug = state.kind == .folder ? "folder-" + state.name.lowercased().replacingOccurrences(of: " ", with: "-") : state.id.lowercased()
+            return (slug, record.id, state.name, false)
+        }
+        if sources.count >= 2 { sources.append(("all-sources", nil, "All sources", false)) }
+        let sampleLibrary = throwawayLibrary("minimum-sample", sample: true)
+        var store = library.store
+        if sources.isEmpty, let id = sampleLibrary.sample.record?.id {
+            store = sampleLibrary.store
+            sources.append(("sample", id, sampleLibrary.sample.name, true))
+        }
+        var screens: [Screen] = []
+        let defaults = UserDefaults(suiteName: "render-minimum")!
+        defaults.removePersistentDomain(forName: "render-minimum")
+        for source in sources {
+            let model = StatisticsModel(store: store, sourceId: source.id, sourceName: source.name, isSample: source.sample,
+                                        selected: focal, defaults: defaults)
+            await model.load()
+            screens.append(Screen(name: "minimum-window/focalLengths-\(source.slug)", size: size,
+                                  view: AnyView(StatisticsView(model: model, scrolls: false))))
+        }
+        if !sources.contains(where: \.sample), let id = sampleLibrary.sample.record?.id {
+            let model = StatisticsModel(store: sampleLibrary.store, sourceId: id, sourceName: sampleLibrary.sample.name, isSample: true,
+                                        selected: focal, defaults: defaults)
+            await model.load()
+            screens.append(Screen(name: "minimum-window/focalLengths-sample", size: size,
+                                  view: AnyView(StatisticsView(model: model, scrolls: false))))
+        }
+        let appearance = Appearance(defaults: UserDefaults(suiteName: "render-minimum-appearance")!)
+        appearance.accentChoice = .default
+        screens.append(Screen(name: "minimum-window/settings", size: size,
+                              view: AnyView(SettingsView(appearance: appearance, scrolls: false)), accent: appearance.colors))
+        return screens
+    }
+
     /// The screens sent for review, from the store the app itself uses. Each
     /// is the app's own view at the window's design size (1280 × 820).
     static func reviewScreens(library: Library) async -> [Screen] {
@@ -146,6 +188,7 @@ enum ScreenRenderer {
                    view: AnyView(SourcesView(library: library, scrolls: false))),
         ]
         screens += await storeScreens()
+        screens += await minimumWindowScreens(library: library)
         screens += await sampleScreens(size: window)
         screens += firstRunScreens(size: window)
         screens += await resetScreens(size: window)

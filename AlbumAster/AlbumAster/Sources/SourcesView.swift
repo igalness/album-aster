@@ -465,7 +465,7 @@ private struct AllSourcesTile: View {
         let scanned = library.realSources
         let photos = scanned.reduce(0) { $0 + $1.photoCount }
         Tile(number: "00", glyph: .allSources, name: "All sources",
-             status: "\(photos.formatted()) photos in \(scanned.count) sources · a photo in two sources counts once in each",
+             status: "\(photos.formatted()) photos in \(scanned.count) sources · duplicates count in each",
              filled: true) {
             TileButton("Open", style: .ground, arrow: true, action: open)
         }

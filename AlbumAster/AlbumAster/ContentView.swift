@@ -22,10 +22,8 @@ struct ContentView: View {
     @State private var screen = Screen.sources
     /// The open source's statistics.
     @State private var statistics: StatisticsModel?
-    /// Statistics per source (`nil` is all sources), kept until a scan changes the numbers.
-    @State private var cache: [Int64?: StatisticsModel] = [:]
-    /// The scan the cached statistics were counted from.
-    @State private var cacheGeneration = -1
+    /// Statistics per source (`nil` is all sources), kept until a scan changes the numbers (M5-02, M10-01).
+    @State private var cache = StatisticsCache<StatisticsModel>()
 
     var body: some View {
         Group {
@@ -33,20 +31,16 @@ struct ContentView: View {
             case .sources:
                 SourcesView(
                     library: library,
-                    openStatistics: { id, name in
-                        let model = model(for: id, name: name)
-                        // The statistic that was showing stays selected from source to source.
-                        if let selected = statistics?.selected { model.selected = selected }
-                        model.scanInProgress = library.isScanning || library.headerPass.status == .running
-                        statistics = model
-                        screen = .statistics(sourceId: id)
-                    },
+                    openStatistics: openStatistics,
                     openSettings: { screen = .settings }
                 )
             case .statistics:
                 if let statistics {
                     StatisticsView(model: statistics, back: { screen = .sources },
-                                   addICloudDetails: library.canAddICloudDetails ? { library.choosePhotosLibraryFile() } : nil)
+                                   addICloudDetails: library.canAddICloudDetails ? { library.choosePhotosLibraryFile() } : nil,
+                                   activities: library.activities(for: statistics.sourceId),
+                                   stop: { library.stop($0) })
+                        .animation(.easeInOut(duration: 0.25), value: library.activities(for: statistics.sourceId).first?.id)
                 }
             case .settings:
                 SettingsView(appearance: appearance, back: { screen = .sources }, reset: resetEverything)
@@ -57,13 +51,27 @@ struct ContentView: View {
         .onChange(of: library.isScanning || library.headerPass.status == .running) { _, running in
             statistics?.scanInProgress = running
         }
-        .onChange(of: library.headerGeneration) {
-            // Apple Photos details changed: reload what is open, forget the rest.
-            cache = statistics.map { [$0.sourceId: $0] } ?? [:]
-            if let statistics { Task { await statistics.load() } }
+        // M10-01: results that grow as a scan runs (a first scan, Apple Photos
+        // pass two) re-count the open statistic on a throttle. A rescan
+        // replaces the old results in one go, so there is nothing to re-count.
+        .onChange(of: library.liveGeneration) {
+            if openIsLive { statistics?.dataChanged() }
         }
+        .onChange(of: openIsLive) { _, live in statistics?.isPartial = live }
+        // A scan ended: the open statistics count everything once more, in place;
+        // everything else in the cache was counted before and is dropped.
+        .onChange(of: library.scanGeneration) { _, generation in scanEnded(generation) }
         // Count every source's statistics in the background, so opening one is instant.
         .task(id: library.scanGeneration) { await warmCache() }
+        #if DEBUG
+        // Open a source's statistics at launch, e.g. -openStatistics lightroom (for timing a rescan with them open).
+        .task {
+            let arguments = CommandLine.arguments
+            guard let index = arguments.firstIndex(of: "-openStatistics"), index + 1 < arguments.count,
+                  let state = library.state(arguments[index + 1]), let record = state.record else { return }
+            openStatistics(record.id, state.name)
+        }
+        #endif
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             guard let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -74,28 +82,55 @@ struct ContentView: View {
         }
     }
 
+    private func openStatistics(_ id: Int64?, _ name: String) {
+        let model = model(for: id, name: name)
+        // The statistic that was showing stays selected from source to source.
+        if let selected = statistics?.selected { model.selected = selected }
+        model.scanInProgress = library.isScanning || library.headerPass.status == .running
+        model.isPartial = library.activities(for: id).contains(where: \.isLive)
+        statistics = model
+        screen = .statistics(sourceId: id)
+    }
+
+    /// The open statistics' results are still growing.
+    private var openIsLive: Bool {
+        guard let statistics else { return false }
+        return library.activities(for: statistics.sourceId).contains(where: \.isLive)
+    }
+
+    private func scanEnded(_ generation: Int) {
+        // `nil` is All sources; no open screen is `.none`.
+        let open: Int64?? = if let statistics { Optional.some(statistics.sourceId) } else { Optional.none }
+        cache.scanEnded(generation: generation, keeping: open)
+        guard let statistics else { return }
+        if let id = statistics.sourceId, !library.scannedSources.contains(where: { $0.record?.id == id }) {
+            // Its first scan was cancelled or failed: there is nothing left to show.
+            self.statistics = nil
+            cache.removeAll()
+            if case .statistics = screen { screen = .sources }
+            return
+        }
+        Task { await statistics.scanEnded() }
+    }
+
     /// Settings › Reset: forget everything, then show the empty first run.
     private func resetEverything() async {
         await library.reset()
         appearance.reload()
         statistics = nil
-        cache = [:]
-        cacheGeneration = -1
+        cache.removeAll()
         screen = .sources
     }
 
     /// The cached statistics of a source, or new ones with the photo count the tile already shows.
     private func model(for id: Int64?, name: String) -> StatisticsModel {
-        if cacheGeneration != library.scanGeneration {
-            cache = [:]
-            cacheGeneration = library.scanGeneration
-        }
-        if let cached = cache[id] { return cached }
+        let live = library.activities(for: id).contains(where: \.isLive)
+        if let cached = cache.cached(id, generation: library.scanGeneration, live: live) { return cached }
         let sources = (id == nil ? library.realSources : library.scannedSources.filter { $0.record?.id == id })
         let model = StatisticsModel(store: library.store, sourceId: id, sourceName: name,
                                     isSample: id != nil && id == library.sample.record?.id,
                                     photoCount: sources.reduce(0) { $0 + $1.photoCount })
-        cache[id] = model
+        cache.store(model, for: id, generation: library.scanGeneration)
         return model
     }
 

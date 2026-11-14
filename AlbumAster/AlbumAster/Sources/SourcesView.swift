@@ -244,9 +244,9 @@ private struct SourceTile: View {
     var body: some View {
         switch state.phase {
         case .scanning(let progress):
-            Tile(number: numberText, glyph: glyph, name: state.name, status: Self.scanningStatus(progress, kind: state.kind),
+            Tile(number: numberText, glyph: glyph, name: state.name, status: ScanActivity.scanningStatus(progress, kind: state.kind),
                  progress: .some(progress?.fraction)) {
-                TileButton("Cancel", style: .outline) { library.cancelScan(state.id) }
+                ScanningButtons(cancel: { library.cancelScan(state.id) }, open: openWhileScanning)
             }
         case .failed(let message) where state.record == nil:
             Tile(number: numberText, glyph: glyph, name: state.name, status: message) {
@@ -276,11 +276,9 @@ private struct SourceTile: View {
         }
     }
 
-    static func scanningStatus(_ progress: ImportProgress?, kind: Library.Kind) -> String {
-        guard let progress else { return kind == .lightroom ? "Copying the catalog…" : "Looking for photos…" }
-        let read = progress.itemsRead.formatted()
-        if let total = progress.expectedTotal { return "Reading · \(read) of \(total.formatted()) items" }
-        return "Reading · \(read) items"
+    /// A first scan can be opened once it has committed its first items (M10-01).
+    private var openWhileScanning: (() -> Void)? {
+        state.record.map { record in { openStatistics(record.id, state.name) } }
     }
 
     static func scannedStatus(_ state: Library.SourceState) -> String {
@@ -315,9 +313,10 @@ private struct ApplePhotosTile: View {
         switch state.phase {
         case .scanning(let progress):
             Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                 status: progress == nil ? "Asking for access, then reading the library…" : "Reading dates and places…",
+                 status: limited + ScanActivity.applePhotosStatus(progress),
                  progress: .some(progress?.fraction)) {
-                TileButton("Cancel", style: .outline) { library.cancelScan(state.id) }
+                ScanningButtons(cancel: { library.cancelScan(state.id) },
+                                open: state.record.map { record in { openStatistics(record.id, state.name) } })
             }
         case .failed(let message) where state.record == nil:
             Tile(number: "02", glyph: .applePhotos, name: "Apple Photos", status: message) {
@@ -325,12 +324,16 @@ private struct ApplePhotosTile: View {
             }
         default:
             if let record = state.record {
-                let tried = coverage.read + coverage.notLocal + coverage.failed
-                let fraction = coverage.photos > 0 ? Double(tried) / Double(coverage.photos) : 1
+                let fraction = ScanActivity.camerasFraction(coverage)
                 switch pass.status {
+                case _ where library.readingICloudDetails:
+                    Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
+                         status: ScanActivity.iCloudDetailsStatus, progress: .some(nil)) {
+                        ScanningButtons(cancel: { library.cancelICloudDetails() }, open: { openStatistics(record.id, state.name) })
+                    }
                 case .running:
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                         status: limited + "Years and countries ready · reading cameras", progress: .some(fraction)) {
+                         status: limited + ScanActivity.camerasStatus, progress: .some(fraction)) {
                         HStack(spacing: 8) {
                             TileButton("Pause", style: .outline) { library.pauseHeaderPass() }
                             TileButton("Open", style: .paper) { openStatistics(record.id, state.name) }
@@ -395,6 +398,19 @@ private struct ApplePhotosTile: View {
     }
 }
 
+/// Cancel while a scan runs, and Open beside it once there is something to show.
+private struct ScanningButtons: View {
+    let cancel: () -> Void
+    var open: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TileButton("Cancel", style: .outline, action: cancel)
+            if let open { TileButton("Open", style: .paper, action: open) }
+        }
+    }
+}
+
 /// Links the Photos library file, whose database holds camera details for
 /// photos stored in iCloud (M9-02). Nothing is downloaded.
 struct AddICloudDetailsButton: View {
@@ -417,9 +433,12 @@ private struct SampleTile: View {
         let state = library.sample
         let numberText = String(format: "%02d", number)
         switch state.phase {
-        case .scanning:
-            Tile(number: numberText, glyph: .mirrorless, name: state.name, status: "Making the sample library…",
-                 progress: .some(nil)) { EmptyView() }
+        case .scanning(let progress):
+            Tile(number: numberText, glyph: .mirrorless, name: state.name, status: ScanActivity.sampleStatus,
+                 progress: .some(progress?.fraction)) {
+                ScanningButtons(cancel: { library.cancelScan(state.id) },
+                                open: state.record.map { record in { openStatistics(record.id, state.name) } })
+            }
         case .failed(let message) where state.record == nil:
             Tile(number: numberText, glyph: .mirrorless, name: state.name, status: message) {
                 TileButton("Try again", style: .accent) { library.addSample() }

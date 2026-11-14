@@ -197,10 +197,62 @@ enum ScreenRenderer {
                                       view: AnyView(StatisticsView(model: model, addICloudDetails: {}, scrolls: false))))
             }
         }
+        screens += await liveScanScreens(library: library, defaults: defaults)
         let appearance = Appearance(defaults: UserDefaults(suiteName: "render-minimum-appearance")!)
         appearance.accentChoice = .default
         screens.append(Screen(name: "minimum-window/settings", size: size,
                               view: AnyView(SettingsView(appearance: appearance, scrolls: false)), accent: appearance.colors))
+        return screens
+    }
+
+    /// M10-01 at the smallest window: statistics while a scan feeds them, and
+    /// the tiles of a first scan that can be opened while it runs.
+    static func liveScanScreens(library: Library, defaults: UserDefaults) async -> [Screen] {
+        let size = ContentView.minimumSize
+        var screens: [Screen] = []
+        // A first scan, part way: the sample's first 900 items in a throwaway store.
+        if let store = try? MediaStore.inMemory(),
+           let result = try? store.importSource(PartialSource(SampleSource(), limit: 900)),
+           let cameras = Statistic.standard.first(where: { $0.id == "cameras" }) {
+            let model = StatisticsModel(store: store, sourceId: result.sourceId, sourceName: "Sample", isSample: true,
+                                        selected: cameras, defaults: defaults)
+            await model.load()
+            model.isPartial = true
+            let total = (try? SampleSource().scan { _ in }) ?? 2_000
+            let activity = ScanActivity(id: "sample", name: "Sample", status: ScanActivity.sampleStatus,
+                                        fraction: 900 / Double(total), stop: .cancelScan("sample"), isLive: true)
+            screens.append(Screen(name: "minimum-window/statistics-first-scan-live", size: size,
+                                  view: AnyView(StatisticsView(model: model, activities: [activity], scrolls: false))))
+        }
+        // A Lightroom rescan with All sources open: the earlier results, with progress, until it ends.
+        if library.realSources.count >= 2, let lightroom = library.lightroom.record.map({ _ in library.lightroom }),
+           let years = Statistic.standard.first(where: { $0.id == "years" }) {
+            let model = StatisticsModel(store: library.store, sourceId: nil, sourceName: "All sources", selected: years, defaults: defaults)
+            await model.load()
+            let progress = ImportProgress(itemsRead: 21_000, expectedTotal: lightroom.photoCount + lightroom.videoCount)
+            let activity = ScanActivity(id: lightroom.id, name: lightroom.name,
+                                        status: ScanActivity.scanningStatus(progress, kind: .lightroom),
+                                        fraction: progress.fraction, stop: .cancelScan(lightroom.id), isLive: false)
+            screens.append(Screen(name: "minimum-window/statistics-all-sources-rescan", size: size,
+                                  view: AnyView(StatisticsView(model: model, activities: [activity], scrolls: false))))
+        }
+        // Apple Photos pass two: cameras fill in, with Pause.
+        if let id = library.applePhotos.record?.id, let cameras = Statistic.standard.first(where: { $0.id == "cameras" }) {
+            let model = StatisticsModel(store: library.store, sourceId: id, sourceName: "Apple Photos", selected: cameras, defaults: defaults)
+            await model.load()
+            model.isPartial = true
+            var coverage = library.headerPass.coverage
+            coverage.pending = coverage.photos / 3
+            coverage.read = max(0, coverage.read - coverage.pending)
+            let activity = ScanActivity(id: "applePhotos", name: "Apple Photos", status: ScanActivity.camerasStatus,
+                                        fraction: ScanActivity.camerasFraction(coverage), stop: .pauseCameras, isLive: true)
+            screens.append(Screen(name: "minimum-window/statistics-apple-photos-reading-cameras", size: size,
+                                  view: AnyView(StatisticsView(model: model, activities: [activity], scrolls: false))))
+        }
+        let tiles = throwawayLibrary("minimum-tiles-first-scan", sample: true)
+        for name in ["lightroom-first-scan", "photos-icloud-reading", "folder-scanning"] { tiles.simulate(name) }
+        screens.append(Screen(name: "minimum-window/tiles-first-scan", size: size,
+                              view: AnyView(SourcesView(library: tiles, scrolls: false))))
         return screens
     }
 

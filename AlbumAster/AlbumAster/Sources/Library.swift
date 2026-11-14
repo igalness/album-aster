@@ -66,8 +66,15 @@ final class Library {
     private(set) var headerPass = HeaderPass()
     private(set) var photosAccess = PhotoKitLibrary.access
     private var headerTask: Task<Void, Never>?
-    /// Bumped every few header batches, so open statistics can refresh as charts fill in.
-    private(set) var headerGeneration = 0
+    /// Bumped whenever results that are still growing change: a first scan
+    /// committed more items, or pass two read more headers (M10-01). Open
+    /// statistics re-count on a throttle when it moves.
+    private(set) var liveGeneration = 0
+    /// Sources whose running scan is their first: it commits as it goes, so
+    /// its statistics fill in live. A rescan replaces the old results in one go.
+    private(set) var firstScans: Set<String> = []
+    /// How often a first scan commits what it has read.
+    nonisolated static let liveCommitInterval = Duration.seconds(1)
     static let headerPausedKey = "applePhotos.headerPaused"
 
     /// Messages shown above the grid, newest first.
@@ -122,7 +129,11 @@ final class Library {
         // UI tests that change data (add the sample, reset) run on a throwaway
         // store and defaults, never on what the user has scanned.
         if LaunchEnvironment.isolated {
-            self.init(store: try! MediaStore.inMemory(), defaults: LaunchEnvironment.defaults, defaultsDomain: LaunchEnvironment.domain)
+            // A fresh file in the app's temporary folder rather than memory, so
+            // statistics can read while a first scan writes (M10-01).
+            let path = FileManager.default.temporaryDirectory.appending(path: "isolated-store.sqlite").path
+            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
+            self.init(store: try! MediaStore(path: path), defaults: LaunchEnvironment.defaults, defaultsDomain: LaunchEnvironment.domain)
             return
         }
         #endif
@@ -143,6 +154,8 @@ final class Library {
             resolve(data, refresh: nil).map { url in SourceState(id: Self.folderId(url), kind: .folder, url: url) }
         }
         hasPhotosLibraryFile = defaults.data(forKey: Self.photosLibraryBookmarkKey) != nil
+        // A first scan the app quit in the middle of left part of a source behind.
+        try? store.removeIncompleteImports()
         refresh()
         noticeInterruptedScans()
         resumeHeaderPassIfNeeded()
@@ -306,11 +319,12 @@ final class Library {
     /// Nothing in any library or folder is touched, and the macOS Photos
     /// permission stays. Afterwards the grid is the empty first run.
     func reset() async {
-        let running = Array(scanTasks.values) + [headerTask].compactMap { $0 }
+        let running = Array(scanTasks.values) + [headerTask, photosDatabaseTask].compactMap { $0 }
         for task in running { task.cancel() }
         for task in running { await task.value }
         scanTasks = [:]
         headerTask = nil
+        photosDatabaseTask = nil
         do {
             try AppReset.run(store: store, defaults: defaults, domain: defaultsDomain)
         } catch {
@@ -321,13 +335,15 @@ final class Library {
         sample = SourceState(id: "sample", kind: .sample)
         folders = []
         headerPass = HeaderPass()
+        firstScans = []
+        readingICloudDetails = false
         notices = []
         photosDatabaseMessage = nil
         hasPhotosLibraryFile = false
         photosAccess = PhotoKitLibrary.access
         refresh()
         scanGeneration += 1
-        headerGeneration += 1
+        liveGeneration += 1
     }
 
     // MARK: the sample library
@@ -336,11 +352,28 @@ final class Library {
     func addSample() {
         guard sample.record == nil, !sample.isScanning else { return }
         sample.phase = .scanning(nil)
+        firstScans.insert(sample.id)
         let store = store
+        #if DEBUG
+        // UI tests: a sample that takes about eight seconds, to watch a first scan fill in.
+        let slow = CommandLine.arguments.contains("-slowSample")
+        #else
+        let slow = false
+        #endif
         scanTasks[sample.id] = Task.detached(priority: .userInitiated) { [weak self] in
             let outcome: Phase
+            let report: @Sendable (ImportProgress) throws -> Void = { progress in
+                try Task.checkCancellation()
+                Task { @MainActor in self?.progressed("sample", progress) }
+            }
             do {
-                try store.importSource(SampleSource())
+                if slow {
+                    try store.importSource(SlowSource(SampleSource()), liveCommitInterval: Self.liveCommitInterval, progress: report)
+                } else {
+                    try store.importSource(SampleSource(), liveCommitInterval: Self.liveCommitInterval, progress: report)
+                }
+                outcome = .idle
+            } catch is CancellationError {
                 outcome = .idle
             } catch {
                 outcome = .failed("The sample library could not be made")
@@ -404,10 +437,12 @@ final class Library {
             return
         }
         update(id) { $0.phase = .scanning(nil) }
+        if state.record == nil { firstScans.insert(id) }
         markRunning(id, true)
         dismissNotices(for: id)
         let store = store
         let kind = state.kind
+        let live = Self.liveCommitInterval
         let workingDirectory = FileManager.default.temporaryDirectory
         scanTasks[id] = Task.detached(priority: .userInitiated) { [weak self] in
             let accessing = url.startAccessingSecurityScopedResource()
@@ -425,13 +460,13 @@ final class Library {
                 switch kind {
                 case .lightroom:
                     try ScanPhases.$recorder.withValue(phases) {
-                        try store.importSource(LightroomSource(library: url, workingDirectory: workingDirectory), progress: report)
+                        try store.importSource(LightroomSource(library: url, workingDirectory: workingDirectory), liveCommitInterval: live, progress: report)
                     }
                 case .applePhotos, .sample:
                     return
                 case .folder:
                     let previous = try FolderSource.previousItems(in: store, folder: url)
-                    let result = try store.importSource(FolderSource(folder: url, previous: previous), progress: report)
+                    let result = try store.importSource(FolderSource(folder: url, previous: previous), liveCommitInterval: live, progress: report)
                     let s = result.summary
                     detail = " (files read \(s.filesRead), unchanged \(s.filesReused), RAW+JPEG pairs \(s.rawJPEGPairs), videos \(s.videos), unreadable \(s.unreadable))"
                 }
@@ -455,6 +490,7 @@ final class Library {
     func scanApplePhotos() {
         guard !applePhotos.isScanning else { return }
         applePhotos.phase = .scanning(nil)
+        if applePhotos.record == nil { firstScans.insert(applePhotos.id) }
         markRunning(applePhotos.id, true)
         dismissNotices(for: applePhotos.id)
         let store = store
@@ -471,7 +507,8 @@ final class Library {
             do {
                 let assets = PhotoKitLibrary.fetchAssets()
                 let previous = try ApplePhotosSource.previousItems(in: store)
-                try store.importSource(ApplePhotosSource(assets: assets, previous: previous)) { progress in
+                try store.importSource(ApplePhotosSource(assets: assets, previous: previous),
+                                       liveCommitInterval: Self.liveCommitInterval) { progress in
                     try Task.checkCancellation()
                     Task { @MainActor in self?.progressed("applePhotos", progress) }
                 }
@@ -572,7 +609,8 @@ final class Library {
         }
         let store = store
         let workingDirectory = FileManager.default.temporaryDirectory
-        Task.detached(priority: .userInitiated) { [weak self] in
+        readingICloudDetails = true
+        photosDatabaseTask = Task.detached(priority: .userInitiated) { [weak self] in
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
             let start = ContinuousClock.now
@@ -580,8 +618,13 @@ final class Library {
             var log: String
             do {
                 let result = try PhotosDatabase.read(url, workingDirectory: workingDirectory)
+                // Cancelled while reading: nothing is written (M10-01).
+                try Task.checkCancellation()
                 let filled = try PhotosDatabase.fill(store: store, sourceId: sourceId, details: result.details)
                 log = "Photos database (schema \(result.schemaVersion ?? "?")): \(result.details.count) assets with details, \(filled) photos filled in \(ContinuousClock.now - start)"
+            } catch is CancellationError {
+                log = "Photos database: cancelled, nothing filled"
+                await self?.forgetPhotosLibraryFile()
             } catch PhotosDatabaseError.unknownSchema(let detail) {
                 message = "This Photos library has a format Album Aster does not know, so camera details come from files only."
                 log = "Photos database refused: \(detail)"
@@ -594,11 +637,25 @@ final class Library {
         }
     }
 
+    /// Reading camera details from the Photos library's database (after it is linked, or after a rescan).
+    private(set) var readingICloudDetails = false
+    private var photosDatabaseTask: Task<Void, Never>?
+
+    /// Stops reading iCloud details before anything is written, and forgets the
+    /// Photos library file, so "Add iCloud details" is offered again.
+    func cancelICloudDetails() { photosDatabaseTask?.cancel() }
+
+    private func forgetPhotosLibraryFile() {
+        defaults.removeObject(forKey: Self.photosLibraryBookmarkKey)
+        hasPhotosLibraryFile = false
+    }
+
     private func photosDatabaseFinished(_ message: String?, continuation: (@MainActor () -> Void)?) {
+        readingICloudDetails = false
+        photosDatabaseTask = nil
         photosDatabaseMessage = message
         if let message { post(.photosDatabase(message)) }
         refresh()
-        headerGeneration += 1
         scanGeneration += 1
         continuation?()
     }
@@ -617,15 +674,12 @@ final class Library {
         let store = store
         let start = ContinuousClock.now
         headerTask = Task.detached(priority: .utility) { [weak self] in
-            var batches = 0
             let result = try? ApplePhotosHeaderPass.run(
                 store: store, sourceId: sourceId,
                 shouldStop: { Task.isCancelled },
                 progress: { _ in
-                    batches += 1
-                    let refresh = batches % 5 == 0
                     let coverage = try? ApplePhotosHeaderPass.coverage(store: store, sourceId: sourceId)
-                    Task { @MainActor in self?.headerProgressed(coverage, refreshCharts: refresh) }
+                    Task { @MainActor in self?.headerProgressed(coverage) }
                 }
             )
             await self?.headerFinished(result, elapsed: ContinuousClock.now - start)
@@ -644,16 +698,16 @@ final class Library {
         startHeaderPass(userAsked: false)
     }
 
-    private func headerProgressed(_ coverage: ApplePhotosHeaderPass.Coverage?, refreshCharts: Bool) {
+    private func headerProgressed(_ coverage: ApplePhotosHeaderPass.Coverage?) {
         if let coverage { headerPass.coverage = coverage }
-        if refreshCharts { headerGeneration += 1 }
+        // Open statistics re-count on their own throttle, not on every batch.
+        liveGeneration += 1
     }
 
     private func headerFinished(_ result: ApplePhotosHeaderPass.Progress?, elapsed: Duration) {
         headerTask = nil
         if headerPass.status == .running { headerPass.status = .idle }
         refresh()
-        headerGeneration += 1
         scanGeneration += 1
         let c = headerPass.coverage
         FileHandle.standardError.write(Data(
@@ -667,6 +721,10 @@ final class Library {
 
     private func progressed(_ id: String, _ progress: ImportProgress) {
         update(id) { if $0.isScanning { $0.phase = .scanning(progress) } }
+        guard firstScans.contains(id), state(id)?.isScanning == true else { return }
+        // A first scan's first commit makes its source: the tile can open it now.
+        if state(id)?.record == nil { refresh() }
+        liveGeneration += 1
     }
 
     private func dismissNotices(for id: String) {
@@ -697,6 +755,7 @@ final class Library {
     private func finished(_ id: String, _ outcome: Phase, detail: String) {
         markRunning(id, false)
         scanTasks[id] = nil
+        firstScans.remove(id)
         scanGeneration += 1
         update(id) { $0.phase = outcome }
         let refreshStart = ContinuousClock.now
@@ -761,6 +820,15 @@ final class Library {
             folder.photoCount = 2_318
             folder.videoCount = 41
             folders.append(folder)
+        case "lightroom-first-scan":
+            // M10-01: a first scan past its first commit can be opened.
+            lightroom.phase = .scanning(ImportProgress(itemsRead: 12_000, expectedTotal: 47_270))
+            lightroom.record = Self.fakeRecord(-1, kind: LightroomSource.kind, name: "Lightroom")
+            firstScans.insert(lightroom.id)
+        case "photos-icloud-reading":
+            fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 3_105, notLocal: 15_307))
+            hasPhotosLibraryFile = true
+            readingICloudDetails = true
         case "folder-scanning":
             var folder = SourceState(id: "/Volumes/Archive/scanning", kind: .folder,
                                      url: URL(filePath: "/Volumes/Archive/Iceland 2024", directoryHint: .isDirectory))

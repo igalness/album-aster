@@ -160,49 +160,103 @@ public final class MediaStore: Sendable {
     /// Scans `source` and replaces everything previously imported from it, in
     /// one transaction: if the scan throws, the earlier import stays as it was.
     ///
+    /// With `liveCommitInterval`, a first import (nothing imported from the
+    /// source yet) commits about that often instead, so statistics can show
+    /// what is read so far (M10-01). Its source has no import date until it
+    /// ends, and if it throws, everything it wrote is removed again. A rescan
+    /// always stays one transaction, so the earlier results show until it ends.
+    ///
     /// `progress` hears the expected total (when the source knows it), then
-    /// every batch, then the end. Throwing from it cancels the import.
+    /// every batch (in a live import, every commit), then the end. Throwing
+    /// from it cancels the import.
     @discardableResult
     public func importSource<S: LibrarySource>(
         _ source: S,
+        liveCommitInterval: Duration? = nil,
         progress: ((ImportProgress) throws -> Void)? = nil
     ) throws -> ImportResult<S.ScanSummary> {
-        try ScanPhases.measure("import transaction, total") { try writer.write { db in
-            let sourceId = try Self.upsertSource(db, kind: S.kind, name: source.displayName, location: source.location)
-            try ScanPhases.measure("delete previous items") {
-                try db.execute(sql: "DELETE FROM media_item WHERE source_id = ?", arguments: [sourceId])
-                try db.execute(sql: "DELETE FROM album WHERE source_id = ?", arguments: [sourceId])
-            }
+        try ScanPhases.measure("import transaction, total") { try writer.writeWithoutTransaction { db in
+            try db.beginTransaction()
+            var live = false
+            var existed = true
+            var sourceId: Int64 = 0
+            do {
+                existed = try Int64.fetchOne(
+                    db, sql: "SELECT id FROM source WHERE kind = ? AND location = ?", arguments: [S.kind, source.location]
+                ) != nil
+                sourceId = try Self.upsertSource(db, kind: S.kind, name: source.displayName, location: source.location)
+                if liveCommitInterval != nil {
+                    live = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM media_item WHERE source_id = ?", arguments: [sourceId]) == 0
+                }
+                try ScanPhases.measure("delete previous items") {
+                    try db.execute(sql: "DELETE FROM media_item WHERE source_id = ?", arguments: [sourceId])
+                    try db.execute(sql: "DELETE FROM album WHERE source_id = ?", arguments: [sourceId])
+                }
 
-            let inserter = try ItemInserter(db: db, sourceId: sourceId)
-            var batch: [MediaItem] = []
-            batch.reserveCapacity(Self.batchSize)
-            var count = 0
-            var total: Int?
-            let summary = try source.scan(expectedTotal: { expected in
-                total = expected
-                try progress?(ImportProgress(itemsRead: 0, expectedTotal: expected))
-            }) { item in
-                batch.append(item)
-                if batch.count == Self.batchSize {
+                let inserter = try ItemInserter(db: db, sourceId: sourceId)
+                var batch: [MediaItem] = []
+                batch.reserveCapacity(Self.batchSize)
+                var count = 0
+                var total: Int?
+                let interval = liveCommitInterval ?? .zero
+                var lastCommit = ContinuousClock.now
+                let summary = try source.scan(expectedTotal: { expected in
+                    total = expected
+                    try progress?(ImportProgress(itemsRead: 0, expectedTotal: expected))
+                }) { item in
+                    batch.append(item)
+                    let due = live && ContinuousClock.now - lastCommit >= interval
+                    guard batch.count == Self.batchSize || due else { return }
                     try ScanPhases.measure("insert items") { try inserter.insert(batch) }
                     count += batch.count
                     batch.removeAll(keepingCapacity: true)
+                    if due {
+                        try db.commit()
+                        try db.beginTransaction()
+                        lastCommit = ContinuousClock.now
+                    }
                     try progress?(ImportProgress(itemsRead: count, expectedTotal: total))
                 }
-            }
-            try ScanPhases.measure("insert items") { try inserter.insert(batch) }
-            count += batch.count
-            if count % Self.batchSize != 0 || count == 0 {
-                try progress?(ImportProgress(itemsRead: count, expectedTotal: total))
-            }
+                try ScanPhases.measure("insert items") { try inserter.insert(batch) }
+                let tail = batch.count
+                count += tail
+                if tail > 0 || count == 0 {
+                    try progress?(ImportProgress(itemsRead: count, expectedTotal: total))
+                }
 
-            try db.execute(
-                sql: "UPDATE source SET imported_at = ? WHERE id = ?",
-                arguments: [ISO8601DateFormatter().string(from: Date()), sourceId]
-            )
-            return ImportResult(sourceId: sourceId, itemCount: count, summary: summary)
+                try db.execute(
+                    sql: "UPDATE source SET imported_at = ? WHERE id = ?",
+                    arguments: [ISO8601DateFormatter().string(from: Date()), sourceId]
+                )
+                try db.commit()
+                return ImportResult(sourceId: sourceId, itemCount: count, summary: summary)
+            } catch {
+                if db.isInsideTransaction { try? db.rollback() }
+                // A live first import has committed part of itself: take it out again.
+                if live {
+                    try? db.inTransaction {
+                        if existed {
+                            try db.execute(sql: "DELETE FROM media_item WHERE source_id = ?", arguments: [sourceId])
+                            try db.execute(sql: "DELETE FROM album WHERE source_id = ?", arguments: [sourceId])
+                        } else {
+                            try db.execute(sql: "DELETE FROM source WHERE id = ?", arguments: [sourceId])
+                        }
+                        return .commit
+                    }
+                }
+                throw error
+            }
         } }
+    }
+
+    /// Removes sources whose first import never ended (the app quit halfway
+    /// through a live import). Returns how many were removed.
+    @discardableResult
+    public func removeIncompleteImports() throws -> Int {
+        try writer.write { db in
+            try db.execute(sql: "DELETE FROM source WHERE imported_at IS NULL")
+            return db.changesCount
+        }
     }
 
     private static func upsertSource(_ db: Database, kind: String, name: String, location: String) throws -> Int64 {

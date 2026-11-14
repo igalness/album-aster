@@ -12,9 +12,11 @@
 # allows (1240 x 720 points): Focal lengths for every scanned source, all
 # sources and the sample; Settings; the sources grid in every tile state (not
 # connected, declined, scanning, scanned, needs iCloud details, sample, folder
-# with a long name), from invented sources; and the iCloud details button on
-# the statistics screens. Catches clipped labels, tiles that overflow and
-# sections pushed below the fold.
+# with a long name), from invented sources; the iCloud details button on
+# the statistics screens; and statistics while a scan feeds them (a first scan
+# filling in, a rescan, Apple Photos reading cameras) with the tiles of a first
+# scan. Catches clipped labels, tiles that overflow and sections pushed below
+# the fold.
 #
 # Builds the Debug app and launches it with -renderScreens. The sandboxed app
 # may only write inside its container, so it prints each PNG as one line

@@ -169,6 +169,58 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].click()
     }
 
+    /// M10-01: a first scan can be opened while it runs; the statistics show
+    /// its progress, fill in as it goes, read "so far", and settle when it ends.
+    /// `-slowSample` makes the sample take about eight seconds.
+    @MainActor func testFirstScanFillsInLive() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-slowSample"]
+        app.launch()
+        element("tile.trySample").click()
+        let open = element("tile.sample").button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 20), "the scanning sample never offered Open")
+        XCTAssertTrue(element("tile.sample").button("Cancel").exists, "Open came only after the scan ended")
+        open.click()
+        let status = app.staticTexts["statistics.scanStatus"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5), "no scan progress on the statistics screen")
+        XCTAssertTrue(app.buttons["statistics.stopScan"].exists)
+        let count = app.staticTexts["statistics.photoCount"]
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(Self.text(count).localizedCaseInsensitiveContains("so far"), Self.text(count))
+        let early = Self.number(Self.text(count))
+        let grew = expectation(for: NSPredicate { _, _ in Self.number(Self.text(count)) > early }, evaluatedWith: nil)
+        wait(for: [grew], timeout: 20)
+        XCTAssertTrue(status.waitForNonExistence(timeout: 30), "the progress stayed after the scan")
+        let settled = expectation(for: NSPredicate { _, _ in !Self.text(count).localizedCaseInsensitiveContains("so far") }, evaluatedWith: nil)
+        wait(for: [settled], timeout: 10)
+        XCTAssertGreaterThan(Self.number(Self.text(count)), early)
+        app.buttons["back"].click()
+    }
+
+    /// M10-01: Cancel on the statistics screen stops a first scan; what it
+    /// read is removed again, and the window goes back to the sources.
+    @MainActor func testCancelFirstScanFromStatistics() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-slowSample"]
+        app.launch()
+        element("tile.trySample").click()
+        let open = element("tile.sample").button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.click()
+        let stop = app.buttons["statistics.stopScan"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        stop.click()
+        XCTAssertTrue(element("tile.trySample").waitForExistence(timeout: 10), "not back on the first run")
+        XCTAssertFalse(element("tile.sample").exists)
+    }
+
+    private static func number(_ label: String) -> Int { Int(label.filter(\.isNumber)) ?? 0 }
+
+    /// A text's words, wherever macOS puts them (label or value).
+    @MainActor private static func text(_ element: XCUIElement) -> String {
+        element.label.isEmpty ? (element.value as? String ?? "") : element.label
+    }
+
     /// M6-04: add the sample, reset from Settings, land on the empty first run.
     @MainActor func testResetAfterSampleLandsOnEmptyFirstRun() {
         element("tile.trySample").click()

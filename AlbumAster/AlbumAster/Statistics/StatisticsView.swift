@@ -7,6 +7,9 @@ struct StatisticsView: View {
     var back: () -> Void = {}
     /// Links the Photos library file for iCloud camera details (M9-02); `nil` when there is nothing to add.
     var addICloudDetails: (() -> Void)? = nil
+    /// Scans running for this screen's sources (M10-01), and how to stop one.
+    var activities: [ScanActivity] = []
+    var stop: (ScanActivity) -> Void = { _ in }
     /// Scroll the list and chart under a pinned header; off for rendered
     /// screenshots, which cannot scroll.
     var scrolls = true
@@ -17,6 +20,10 @@ struct StatisticsView: View {
         VStack(alignment: .leading, spacing: 14) {
             topBar
             StatisticStrip(selected: $model.selected)
+            if let activity = activities.first {
+                ScanProgressRow(activity: activity, others: activities.count - 1,
+                                showsName: model.sourceId == nil) { stop(activity) }
+            }
             if let summary = model.summary(for: model.selected) {
                 if scrolls {
                     // A new scroll view per statistic, so each one opens at the top.
@@ -65,8 +72,11 @@ struct StatisticsView: View {
                 }
             }
             Spacer()
-            Text("\(model.photoCount.formatted()) photos").labelText(12, weight: .regular, tracking: 0.12)
+            Text(model.isPartial ? "\(model.photoCount.formatted()) photos so far" : "\(model.photoCount.formatted()) photos")
+                .labelText(12, weight: .regular, tracking: 0.12)
                 .foregroundStyle(Theme.inkSecondary)
+                .contentTransition(.numericText())
+                .accessibilityIdentifier("statistics.photoCount")
         }
     }
 
@@ -96,6 +106,62 @@ private struct VisibleHeight: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+// MARK: scan progress (M10-01)
+
+/// A thin accent bar under the strip while a scan feeds this screen, with
+/// the tile's status line and its Cancel (or Pause) button.
+struct ScanProgressRow: View {
+    let activity: ScanActivity
+    /// More scans running for All sources.
+    var others = 0
+    /// All sources names the source scanning.
+    var showsName = false
+    let stop: () -> Void
+
+    @Environment(\.accentColors) private var accent
+
+    private var line: String {
+        var parts = [activity.status]
+        if showsName { parts.insert(activity.name, at: 0) }
+        if others > 0 { parts.append(others == 1 ? "1 more source scanning" : "\(others) more sources scanning") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                Text(line).labelText(12, weight: .regular, tracking: 0.08)
+                    .foregroundStyle(Theme.inkSecondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .accessibilityIdentifier("statistics.scanStatus")
+                Spacer(minLength: 0)
+                Button(action: stop) {
+                    Text(activity.stopTitle).labelText(12, tracking: 0.1)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 30)
+                        .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth))
+                        .frame(minHeight: Theme.minHitTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("statistics.stopScan")
+            }
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Theme.rule)
+                    Rectangle().fill(accent.accent).frame(width: geometry.size.width * (activity.fraction ?? 0))
+                }
+            }
+            .frame(height: 3)
+            .animation(.linear(duration: 0.3), value: activity.fraction)
+            .accessibilityElement()
+            .accessibilityLabel("Scan progress")
+            .accessibilityValue(activity.fraction.map { "\(Int($0 * 100)) percent" } ?? "starting")
+        }
+        .transition(.opacity)
     }
 }
 

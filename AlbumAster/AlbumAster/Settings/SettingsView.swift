@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Settings: theme and accent first, as in `design/boards/Appearance.dc.html`,
-/// then Reset (M6-04). 1.0.0 has the Dark theme only.
+/// Settings: theme and accent on the left, as in `design/boards/Appearance.dc.html`;
+/// the preview on the right with Reset (M6-04) under it (M8-02). 1.0.0 has the Dark theme only.
 struct SettingsView: View {
     @Bindable var appearance: Appearance
     var back: () -> Void = {}
@@ -51,7 +51,12 @@ struct SettingsView: View {
                     }
                 }
                 .frame(width: 470)
-                AppearancePreview(themeName: "Dark", accentName: appearance.accentChoice.name)
+                // Reset sits under the preview, so all three sections show without
+                // scrolling even in the smallest window (M8-02).
+                VStack(alignment: .leading, spacing: 22) {
+                    AppearancePreview(themeName: "Dark", accentName: appearance.accentChoice.name)
+                    resetSection
+                }
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
@@ -86,10 +91,16 @@ struct SettingsView: View {
                     .font(Typography.body(13)).foregroundStyle(Theme.inkSecondary).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            section("03 Reset") {
+        }
+    }
+
+    private var resetSection: some View {
+        section("03 Reset") {
+            HStack(alignment: .center, spacing: 24) {
                 Text("Removes all sources, scan data, saved folder and library permissions and appearance choices. Nothing in your libraries or folders is touched.")
                     .font(Typography.body(13)).foregroundStyle(Theme.inkSecondary).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 TileButton(resetting ? "Resetting…" : "Reset Album Aster", style: .outline) { confirmingReset = true }
                     .frame(width: 240)
                     .disabled(resetting)

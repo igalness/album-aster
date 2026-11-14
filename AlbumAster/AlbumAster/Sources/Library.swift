@@ -354,12 +354,6 @@ final class Library {
         sample.phase = .scanning(nil)
         firstScans.insert(sample.id)
         let store = store
-        #if DEBUG
-        // UI tests: a sample that takes about eight seconds, to watch a first scan fill in.
-        let slow = CommandLine.arguments.contains("-slowSample")
-        #else
-        let slow = false
-        #endif
         scanTasks[sample.id] = Task.detached(priority: .userInitiated) { [weak self] in
             let outcome: Phase
             let report: @Sendable (ImportProgress) throws -> Void = { progress in
@@ -367,11 +361,16 @@ final class Library {
                 Task { @MainActor in self?.progressed("sample", progress) }
             }
             do {
-                if slow {
+                #if DEBUG
+                // UI tests: a sample that takes about eight seconds, to watch a first scan fill in.
+                if CommandLine.arguments.contains("-slowSample") {
                     try store.importSource(SlowSource(SampleSource()), liveCommitInterval: Self.liveCommitInterval, progress: report)
                 } else {
                     try store.importSource(SampleSource(), liveCommitInterval: Self.liveCommitInterval, progress: report)
                 }
+                #else
+                try store.importSource(SampleSource(), liveCommitInterval: Self.liveCommitInterval, progress: report)
+                #endif
                 outcome = .idle
             } catch is CancellationError {
                 outcome = .idle

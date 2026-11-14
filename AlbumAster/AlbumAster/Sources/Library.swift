@@ -2,7 +2,6 @@ import AppKit
 import AsterCore
 import Foundation
 import OSLog
-import UniformTypeIdentifiers
 
 private let scanLog = Logger(subsystem: "com.igalness.albumaster", category: "scan")
 
@@ -87,6 +86,8 @@ final class Library {
         switch notice.action {
         case .scanAgain(let id), .resume(let id): scan(id)
         case .openPhotosSettings: NSWorkspace.shared.open(Notice.photosSettingsURL)
+        case .chooseLightroom: chooseLightroomLibrary()
+        case .choosePhotosLibrary: choosePhotosLibraryFile()
         case nil: break
         }
     }
@@ -190,20 +191,44 @@ final class Library {
 
     // MARK: choosing
 
-    /// Shows the open dialog in `~/Pictures`; scans the library the user picks.
-    func chooseLightroomLibrary() {
+    /// The user's own Pictures folder. In the sandbox `URL.picturesDirectory`
+    /// is the container's, so the real home folder is looked up.
+    static var userPictures: URL {
+        let home = getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
+        return URL(filePath: home, directoryHint: .isDirectory).appending(path: "Pictures", directoryHint: .isDirectory)
+    }
+
+    /// An open dialog for one kind of library: items are enabled by name, not by
+    /// file type (M9-01), and libraries stay closed (not browsable).
+    private static func libraryPanel(title: String, message: String, matches: @escaping @Sendable (URL) -> Bool,
+                                     wrongPick: @escaping @Sendable (URL) -> String) -> (NSOpenPanel, LibraryPanelDelegate) {
         let panel = NSOpenPanel()
-        panel.title = "Choose your Lightroom library"
-        panel.message = "Pick \u{201C}Lightroom Library.lrlibrary\u{201D}. Album Aster only reads it."
+        panel.title = title
+        panel.message = message
         panel.prompt = "Choose"
         panel.canChooseFiles = true
+        // A library without its package flag shows as a plain folder; it must still be choosable.
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.treatsFilePackagesAsDirectories = false
-        panel.directoryURL = URL.picturesDirectory
-        if let type = UTType(filenameExtension: "lrlibrary") { panel.allowedContentTypes = [type] }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        open(url)
+        let delegate = LibraryPanelDelegate(matches: matches, wrongPick: wrongPick)
+        panel.delegate = delegate
+        return (panel, delegate)
+    }
+
+    /// Shows the open dialog in `~/Pictures`; scans the library the user picks.
+    func chooseLightroomLibrary() {
+        let (panel, delegate) = Self.libraryPanel(
+            title: "Choose your Lightroom library",
+            message: "Pick \u{201C}\(LibraryPick.lightroomLibraryName)\u{201D}. Album Aster only reads it.",
+            matches: LibraryPick.isLightroomLibrary,
+            wrongPick: { Notice.wrongPick(.notALightroomLibrary(name: $0.lastPathComponent)).message })
+        let preselected = Self.userPictures.appending(path: LibraryPick.lightroomLibraryName, directoryHint: .isDirectory)
+        panel.directoryURL = FileManager.default.fileExists(atPath: preselected.path) ? preselected : Self.userPictures
+        let answer = panel.runModal()
+        withExtendedLifetime(delegate) {}
+        guard answer == .OK, let url = panel.url else { return }
+        openLightroom(url)
     }
 
     /// Shows the open dialog for a folder of photos; adds and scans it.
@@ -224,9 +249,9 @@ final class Library {
     /// Lightroom library or a folder. Keeps a read-only bookmark so later
     /// launches need no dialog, and scans it.
     func open(_ url: URL) {
-        if url.pathExtension.lowercased() == "photoslibrary", Self.readsPhotosLibraryDatabase {
+        if LibraryPick.isPhotosLibrary(url), Self.readsPhotosLibraryDatabase {
             openPhotosLibrary(url)
-        } else if url.pathExtension.lowercased() == "lrlibrary" {
+        } else if LibraryPick.isLightroomLibrary(url) {
             openLightroom(url)
         } else if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             addFolder(url)
@@ -235,7 +260,14 @@ final class Library {
         }
     }
 
+    /// Checks the pick first: a wrong one gets a message and changes nothing,
+    /// so the library scanned before stays (M9-01).
     private func openLightroom(_ url: URL) {
+        if let problem = Self.check(url, LibraryPick.checkLightroom) {
+            post(.wrongPick(problem))
+            return
+        }
+        dismissWrongPick()
         if let data = Self.bookmark(url) { defaults.set(data, forKey: Self.bookmarkKey) }
         // A different library replaces the earlier one.
         if let old = lightroom.record, old.location != LightroomSource(library: url, workingDirectory: url).location {
@@ -322,6 +354,15 @@ final class Library {
         sample = SourceState(id: sample.id, kind: .sample)
         scanGeneration += 1
     }
+
+    /// Runs a check on a picked or dropped item with access to it.
+    private static func check(_ url: URL, _ check: (URL) -> LibraryPick.Problem?) -> LibraryPick.Problem? {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        return check(url)
+    }
+
+    private func dismissWrongPick() { notices.removeAll { $0.id == Notice.wrongPickId } }
 
     private func folderBookmarks() -> [Data] { defaults.array(forKey: Self.folderBookmarksKey) as? [Data] ?? [] }
 
@@ -470,22 +511,35 @@ final class Library {
     var hasPhotosLibraryFile: Bool { defaults.data(forKey: Self.photosLibraryBookmarkKey) != nil }
     private(set) var photosDatabaseMessage: String?
 
-    /// Shows the open dialog in ~/Pictures for "Photos Library.photoslibrary".
+    /// Shows the open dialog with "Photos Library.photoslibrary" in ~/Pictures
+    /// selected when it is there. The same name check as Lightroom: before
+    /// M9-01 any item could be picked here and was then added as a folder.
     func choosePhotosLibraryFile() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose your Photos library"
-        panel.message = "Pick \u{201C}Photos Library.photoslibrary\u{201D} to read camera details for photos stored in iCloud. Album Aster only reads it."
-        panel.prompt = "Choose"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.treatsFilePackagesAsDirectories = false
-        panel.directoryURL = URL.picturesDirectory
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        open(url)
+        let (panel, delegate) = Self.libraryPanel(
+            title: "Choose your Photos library",
+            message: "Pick \u{201C}\(LibraryPick.photosLibraryName)\u{201D} to read camera details for photos stored in iCloud. Album Aster only reads it.",
+            matches: LibraryPick.isPhotosLibrary,
+            wrongPick: { Notice.wrongPick(.notAPhotosLibrary(name: $0.lastPathComponent)).message })
+        let preselected = Self.userPictures.appending(path: LibraryPick.photosLibraryName, directoryHint: .isDirectory)
+        panel.directoryURL = FileManager.default.fileExists(atPath: preselected.path) ? preselected : Self.userPictures
+        let answer = panel.runModal()
+        withExtendedLifetime(delegate) {}
+        guard answer == .OK, let url = panel.url else { return }
+        openPhotosLibrary(url)
     }
 
     private func openPhotosLibrary(_ url: URL) {
-        if let data = Self.bookmark(url) { defaults.set(data, forKey: Self.photosLibraryBookmarkKey) }
+        guard Self.readsPhotosLibraryDatabase else { return }
+        if let problem = Self.check(url, LibraryPick.checkPhotos) {
+            post(.wrongPick(problem))
+            return
+        }
+        dismissWrongPick()
+        guard let data = Self.bookmark(url) else {
+            post(.wrongPick(.noPhotosDatabase(name: url.lastPathComponent)))
+            return
+        }
+        defaults.set(data, forKey: Self.photosLibraryBookmarkKey)
         fillFromPhotosDatabase()
     }
 
@@ -526,6 +580,7 @@ final class Library {
 
     private func photosDatabaseFinished(_ message: String?, continuation: (@MainActor () -> Void)?) {
         photosDatabaseMessage = message
+        if let message { post(.photosDatabase(message)) }
         refresh()
         headerGeneration += 1
         scanGeneration += 1
@@ -672,5 +727,30 @@ final class Library {
         default: break
         }
     }
+
     #endif
+}
+
+/// Enables items in an open dialog by name (M9-01), and turns away a wrong
+/// pick with a message inside the dialog, which stays open.
+final class LibraryPanelDelegate: NSObject, NSOpenSavePanelDelegate, Sendable {
+    private let matches: @Sendable (URL) -> Bool
+    private let wrongPick: @Sendable (URL) -> String
+
+    init(matches: @escaping @Sendable (URL) -> Bool, wrongPick: @escaping @Sendable (URL) -> String) {
+        self.matches = matches
+        self.wrongPick = wrongPick
+    }
+
+    /// The library by its name; ordinary folders too, so the user can move around.
+    func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
+        if matches(url) { return true }
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return values?.isDirectory == true && values?.isPackage != true
+    }
+
+    func panel(_ sender: Any, validate url: URL) throws {
+        guard !matches(url) else { return }
+        throw NSError(domain: "AlbumAster", code: 1, userInfo: [NSLocalizedDescriptionKey: wrongPick(url)])
+    }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import AsterCore
 import Foundation
 
 /// A message on the sources screen: what happened, in plain words, and what
@@ -8,6 +9,8 @@ struct Notice: Identifiable, Equatable {
         case scanAgain(sourceId: String)
         case resume(sourceId: String)
         case openPhotosSettings
+        case chooseLightroom
+        case choosePhotosLibrary
     }
 
     let id: String
@@ -20,6 +23,7 @@ struct Notice: Identifiable, Equatable {
         case .scanAgain: "Scan again"
         case .resume: "Resume scan"
         case .openPhotosSettings: "Open System Settings"
+        case .chooseLightroom, .choosePhotosLibrary: "Choose again"
         case nil: nil
         }
     }
@@ -67,6 +71,35 @@ struct Notice: Identifiable, Equatable {
             message: "The last scan of \(name) stopped before it finished, probably because Album Aster quit. The numbers from the scan before are unchanged.",
             action: .resume(sourceId: sourceId)
         )
+    }
+
+    static let wrongPickId = "wrong-pick"
+
+    /// A pick that is not the library asked for (M9-01). Nothing was changed.
+    static func wrongPick(_ problem: LibraryPick.Problem) -> Notice {
+        switch problem {
+        case .notALightroomLibrary(let name):
+            Notice(id: wrongPickId, title: "Not a Lightroom library",
+                   message: "\u{201C}\(name)\u{201D} is not a Lightroom library. Pick \u{201C}\(LibraryPick.lightroomLibraryName)\u{201D}, usually in your Pictures folder. Nothing was changed.",
+                   action: .chooseLightroom)
+        case .noLightroomCatalog(let name):
+            Notice(id: wrongPickId, title: "No catalog in this library",
+                   message: "\u{201C}\(name)\u{201D} has no Lightroom catalog inside, so there is nothing to read. Open it once in Lightroom, then choose it again. Nothing was changed.",
+                   action: .chooseLightroom)
+        case .notAPhotosLibrary(let name):
+            Notice(id: wrongPickId, title: "Not a Photos library",
+                   message: "\u{201C}\(name)\u{201D} is not a Photos library. Pick \u{201C}\(LibraryPick.photosLibraryName)\u{201D}, usually in your Pictures folder. Nothing was changed.",
+                   action: .choosePhotosLibrary)
+        case .noPhotosDatabase(let name):
+            Notice(id: wrongPickId, title: "This Photos library cannot be read",
+                   message: "\u{201C}\(name)\u{201D} has no Photos database Album Aster can read. Pick the library Photos opens with, usually \u{201C}\(LibraryPick.photosLibraryName)\u{201D} in your Pictures folder. Nothing was changed.",
+                   action: .choosePhotosLibrary)
+        }
+    }
+
+    /// The Photos library file was linked but its camera details could not be added.
+    static func photosDatabase(_ message: String) -> Notice {
+        Notice(id: "photos-database", title: "Camera details not added", message: message)
     }
 
     static let photosSettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")!

@@ -297,18 +297,21 @@ private struct ApplePhotosTile: View {
                         }
                     }
                 default:
-                    Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                         status: limited + Self.doneStatus(state, coverage), filled: true) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if Library.readsPhotosLibraryDatabase && coverage.notLocal > 0 && !library.hasPhotosLibraryFile {
-                                Button("Add camera details from iCloud photos…") { library.choosePhotosLibraryFile() }
-                                    .buttonStyle(.plain)
-                                    .labelText(11, tracking: 0.08)
-                                    .underline()
-                                    .foregroundStyle(Theme.panelInk)
-                                    .frame(minHeight: 28)
-                                    .help("Reads camera details from your Photos library's own database. Nothing is downloaded.")
+                    if library.needsICloudDetails {
+                        // M9-02: most photos lack camera details because they are in iCloud; adding them is the next step.
+                        Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
+                             status: limited + Self.iCloudStatus(coverage), filled: true) {
+                            VStack(spacing: 8) {
+                                AddICloudDetailsButton { library.choosePhotosLibraryFile() }
+                                HStack(spacing: 8) {
+                                    TileButton("Rescan", style: .outlineDark) { library.scanApplePhotos() }
+                                    TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
+                                }
                             }
+                        }
+                    } else {
+                        Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
+                             status: limited + Self.doneStatus(state, coverage), filled: true) {
                             HStack(spacing: 8) {
                                 TileButton("Rescan", style: .outlineDark) { library.scanApplePhotos() }
                                 TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
@@ -336,6 +339,22 @@ private struct ApplePhotosTile: View {
 
     static func doneStatus(_ state: Library.SourceState, _ coverage: ApplePhotosHeaderPass.Coverage) -> String {
         "\(state.photoCount.formatted()) photos · \(coverage.withDetails.formatted()) with camera details"
+    }
+
+    static func iCloudStatus(_ coverage: ApplePhotosHeaderPass.Coverage) -> String {
+        "Camera details for \(coverage.detailsPercent)% · the rest are in iCloud"
+    }
+}
+
+/// Links the Photos library file, whose database holds camera details for
+/// photos stored in iCloud (M9-02). Nothing is downloaded.
+struct AddICloudDetailsButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        TileButton("Add iCloud details", style: .accent, action: action)
+            .help("Reads camera details for photos stored in iCloud from your Photos library\u{2019}s own database. Nothing is downloaded.")
+            .accessibilityIdentifier("addICloudDetails")
     }
 }
 

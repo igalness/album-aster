@@ -5,6 +5,8 @@ import SwiftUI
 struct StatisticsView: View {
     @Bindable var model: StatisticsModel
     var back: () -> Void = {}
+    /// Links the Photos library file for iCloud camera details (M9-02); `nil` when there is nothing to add.
+    var addICloudDetails: (() -> Void)? = nil
     /// Scroll the list and chart under a pinned header; off for rendered
     /// screenshots, which cannot scroll.
     var scrolls = true
@@ -75,7 +77,7 @@ struct StatisticsView: View {
         let colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
         return HStack(alignment: .top, spacing: 32) {
-            StatisticList(model: model, statistic: statistic, summary: summary, colors: colors)
+            StatisticList(model: model, statistic: statistic, summary: summary, colors: colors, addICloudDetails: addICloudDetails)
                 .frame(width: 430)
             ChartPanel(model: model, statistic: statistic, style: style, summary: summary, colors: colors)
                 // In the scroll view the panel fills the visible height, not the content's.
@@ -137,6 +139,7 @@ private struct StatisticList: View {
     let statistic: Statistic
     let summary: StatisticSummary
     let colors: [String: Color]
+    var addICloudDetails: (() -> Void)?
 
     @Environment(\.accentColors) private var accent
 
@@ -151,8 +154,15 @@ private struct StatisticList: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let note = model.headerNote(for: statistic) {
-                Text(note).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .center, spacing: 14) {
+                    Text(note).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    // M9-02: beside "in iCloud and not read yet", the step that reads them.
+                    if let addICloudDetails, (model.headerCoverage?.notLocal ?? 0) > 0 {
+                        AddICloudDetailsButton(action: addICloudDetails).fixedSize()
+                    }
+                }
             }
             if statistic.id == "focalLengths" {
                 LensPicker(model: model)

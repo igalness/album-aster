@@ -142,6 +142,7 @@ final class Library {
         folders = folderBookmarks().compactMap { data in
             resolve(data, refresh: nil).map { url in SourceState(id: Self.folderId(url), kind: .folder, url: url) }
         }
+        hasPhotosLibraryFile = defaults.data(forKey: Self.photosLibraryBookmarkKey) != nil
         refresh()
         noticeInterruptedScans()
         resumeHeaderPassIfNeeded()
@@ -322,6 +323,7 @@ final class Library {
         headerPass = HeaderPass()
         notices = []
         photosDatabaseMessage = nil
+        hasPhotosLibraryFile = false
         photosAccess = PhotoKitLibrary.access
         refresh()
         scanGeneration += 1
@@ -507,8 +509,21 @@ final class Library {
     static let readsPhotosLibraryDatabase = true
 
     static let photosLibraryBookmarkKey = "photosLibrary.bookmark"
-    /// Whether the user has given Album Aster the Photos library file to read camera details from.
-    var hasPhotosLibraryFile: Bool { defaults.data(forKey: Self.photosLibraryBookmarkKey) != nil }
+    /// Whether the user has given Album Aster the Photos library file to read
+    /// camera details from. Stored, not read from the defaults, so the tile
+    /// and statistics update when it changes.
+    private(set) var hasPhotosLibraryFile = false
+
+    /// Apple Photos asks for the Photos library file as its main step (M9-02):
+    /// most photos lack camera details because their originals are in iCloud.
+    var needsICloudDetails: Bool {
+        Self.readsPhotosLibraryDatabase && !hasPhotosLibraryFile && applePhotos.record != nil && headerPass.coverage.needsICloudStep
+    }
+
+    /// The Photos library file would add camera details: some photos are in iCloud only.
+    var canAddICloudDetails: Bool {
+        Self.readsPhotosLibraryDatabase && !hasPhotosLibraryFile && applePhotos.record != nil && headerPass.coverage.notLocal > 0
+    }
     private(set) var photosDatabaseMessage: String?
 
     /// Shows the open dialog with "Photos Library.photoslibrary" in ~/Pictures
@@ -540,6 +555,7 @@ final class Library {
             return
         }
         defaults.set(data, forKey: Self.photosLibraryBookmarkKey)
+        hasPhotosLibraryFile = true
         fillFromPhotosDatabase()
     }
 

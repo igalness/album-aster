@@ -45,7 +45,8 @@ struct ContentView: View {
                 )
             case .statistics:
                 if let statistics {
-                    StatisticsView(model: statistics) { screen = .sources }
+                    StatisticsView(model: statistics, back: { screen = .sources },
+                                   addICloudDetails: library.canAddICloudDetails ? { library.choosePhotosLibraryFile() } : nil)
                 }
             case .settings:
                 SettingsView(appearance: appearance, back: { screen = .sources }, reset: resetEverything)

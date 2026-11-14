@@ -553,13 +553,13 @@ final class Library {
 
     /// Apple Photos asks for the Photos library file as its main step (M9-02):
     /// most photos lack camera details because their originals are in iCloud.
-    var needsICloudDetails: Bool {
-        Self.readsPhotosLibraryDatabase && !hasPhotosLibraryFile && applePhotos.record != nil && headerPass.coverage.needsICloudStep
-    }
+    var needsICloudDetails: Bool { canAddICloudDetails && headerPass.coverage.needsICloudStep }
 
-    /// The Photos library file would add camera details: some photos are in iCloud only.
+    /// Linking the Photos library file could still add camera details (M10-03):
+    /// some photos are in iCloud only, and no file is linked or being read.
     var canAddICloudDetails: Bool {
-        Self.readsPhotosLibraryDatabase && !hasPhotosLibraryFile && applePhotos.record != nil && headerPass.coverage.notLocal > 0
+        Self.readsPhotosLibraryDatabase && applePhotos.record != nil
+            && headerPass.coverage.offersICloudDetails(isLinked: hasPhotosLibraryFile, isReading: readingICloudDetails)
     }
     private(set) var photosDatabaseMessage: String?
 
@@ -600,6 +600,11 @@ final class Library {
     /// the Photos library's database. Runs before pass two, which then only
     /// has the rest to do.
     func fillFromPhotosDatabase(then continuation: (@MainActor () -> Void)? = nil) {
+        // A linked file that can no longer be found (moved or deleted) is forgotten,
+        // so "Add iCloud details" is offered again rather than nothing (M10-03).
+        if let data = defaults.data(forKey: Self.photosLibraryBookmarkKey), resolve(data, refresh: nil) == nil {
+            forgetPhotosLibraryFile()
+        }
         guard Self.readsPhotosLibraryDatabase,
               let data = defaults.data(forKey: Self.photosLibraryBookmarkKey),
               let url = resolve(data, refresh: { [defaults] in defaults.set($0, forKey: Self.photosLibraryBookmarkKey) }),

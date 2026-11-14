@@ -186,14 +186,26 @@ enum ScreenRenderer {
             screens.append(Screen(name: "minimum-window/\(set.name)", size: size,
                                   view: AnyView(SourcesView(library: tiles, scrolls: false))))
         }
-        // M9-02 on the statistics screens: the button beside "in iCloud and not read yet".
+        // The iCloud note on the statistics screens (M9-02, M10-03), as this Mac
+        // shows it (with the button only if linking the file could still add
+        // details), and as an account with no Photos library file linked shows it.
         if library.applePhotos.record != nil, let brands = Statistic.standard.first(where: { $0.id == "cameras" }) {
             var targets: [(slug: String, id: Int64?, name: String)] = [("apple-photos", library.applePhotos.record?.id, "Apple Photos")]
             if library.realSources.count >= 2 { targets.append(("all-sources", nil, "All sources")) }
+            let thisMac = library.canAddICloudDetails ? "icloud-not-linked" : "icloud-linked"
             for target in targets {
                 let model = StatisticsModel(store: library.store, sourceId: target.id, sourceName: target.name, selected: brands, defaults: defaults)
                 await model.load()
-                screens.append(Screen(name: "minimum-window/statistics-\(target.slug)-icloud-details", size: size,
+                screens.append(Screen(name: "minimum-window/statistics-\(target.slug)-\(thisMac)", size: size,
+                                      view: AnyView(StatisticsView(model: model, addICloudDetails: library.canAddICloudDetails ? {} : nil,
+                                                                   scrolls: false))))
+            }
+            // An account with nothing linked: the same numbers, offered the button.
+            let model = StatisticsModel(store: library.store, sourceId: library.applePhotos.record?.id, sourceName: "Apple Photos",
+                                        selected: brands, defaults: defaults)
+            await model.load()
+            if (model.headerCoverage?.notLocal ?? 0) > 0, !library.canAddICloudDetails {
+                screens.append(Screen(name: "minimum-window/statistics-apple-photos-icloud-not-linked", size: size,
                                       view: AnyView(StatisticsView(model: model, addICloudDetails: {}, scrolls: false))))
             }
         }

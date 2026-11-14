@@ -17,3 +17,13 @@ extension ApplePhotosHeaderPass.Coverage {
     /// Some photos are in iCloud only, and fewer than half have camera details.
     public var needsICloudStep: Bool { notLocal > 0 && detailsShare < Self.iCloudStepThreshold }
 }
+
+extension ApplePhotosHeaderPass.Coverage {
+    /// Linking the Photos library file could still add camera details (M10-03):
+    /// some photos are in iCloud only, no file is linked, and none is being read.
+    /// Once linked, photos still without details are ones the Photos database
+    /// lacks too, so offering it again would lead nowhere.
+    public func offersICloudDetails(isLinked: Bool, isReading: Bool) -> Bool {
+        notLocal > 0 && !isLinked && !isReading
+    }
+}

@@ -224,7 +224,9 @@ private struct StatisticList: View {
                     Text(note).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    // M9-02: beside "in iCloud and not read yet", the step that reads them.
+                    // M9-02: beside "in iCloud and not read yet", the step that reads them. Passed
+                    // only while linking the file could still add details (M10-03): once it is
+                    // linked, the note stays without the button.
                     if let addICloudDetails, (model.headerCoverage?.notLocal ?? 0) > 0 {
                         AddICloudDetailsButton(action: addICloudDetails).fixedSize()
                     }

@@ -51,7 +51,7 @@ extension CleanUp {
         ("Sony", #"ILCE-6"#, .rangefinder),
         ("Sony", #"ILCE|NEX"#, .mirrorless),
         ("Sony", #"SLT|DSLR"#, .dslr),
-        ("Sony", #"DSC-H|DSC-HX|DSC-RX10|DSC-F828"#, .superzoom),
+        ("Sony", #"DSC-H|DSC-RX10(?!0)|DSC-F828"#, .superzoom),
         ("Sony", #"DSC"#, .compact),
         ("Sony", #"Xperia|SO-|SOV|[A-Z]{1,2}\d{2,4}[a-z]?$"#, .phoneModern),
         ("Panasonic", #"DMC-FZ|DC-FZ"#, .superzoom),

@@ -86,6 +86,13 @@ private func counts(_ groups: [GroupCount]) -> [String: Int] {
         ("FUJIFILM", "X-T30", .mirrorless),
         ("SONY", "ILCE-6500", .rangefinder),
         ("Panasonic", "DMC-FZ35", .superzoom),
+        // M11-03: the RX100 line is a compact; only the RX10 line is a superzoom.
+        ("SONY", "DSC-RX100M3", .compact),
+        ("SONY", "DSC-RX100", .compact),
+        ("SONY", "DSC-RX100M7", .compact),
+        ("SONY", "DSC-RX10", .superzoom),
+        ("SONY", "DSC-RX10M4", .superzoom),
+        ("SONY", "DSC-HX90V", .superzoom),
         ("OLYMPUS IMAGING CORP.", "SP510UZ", .superzoom),
         ("OLYMPUS CORPORATION", "X300,D565Z,C450Z", .compact),
         ("Nokia", "N82", .phoneClassic),

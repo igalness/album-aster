@@ -73,6 +73,15 @@ final class Library {
     /// Sources whose running scan is their first: it commits as it goes, so
     /// its statistics fill in live. A rescan replaces the old results in one go.
     private(set) var firstScans: Set<String> = []
+    /// Apple Photos first scans waiting for their later passes (M11-01).
+    private var completion = FirstScanCompletion()
+    /// A source whose first scan just completed, so its statistics can open by
+    /// themselves (M11-01). `serial` makes each completion a new value.
+    struct CompletedFirstScan: Equatable {
+        let id: String
+        let serial: Int
+    }
+    private(set) var completedFirstScan: CompletedFirstScan?
     /// How often a first scan commits what it has read.
     nonisolated static let liveCommitInterval = Duration.seconds(1)
     static let headerPausedKey = "applePhotos.headerPaused"
@@ -336,6 +345,7 @@ final class Library {
         folders = []
         headerPass = HeaderPass()
         firstScans = []
+        completion.forget()
         readingICloudDetails = false
         notices = []
         photosDatabaseMessage = nil
@@ -519,7 +529,10 @@ final class Library {
                 await self?.post(.couldNotRead("Apple Photos", sourceId: "applePhotos", isFolder: false))
             }
             await self?.finished("applePhotos", outcome, detail: " (pass one \(ContinuousClock.now - start))")
-            await self?.fillFromPhotosDatabase { [weak self] in self?.startHeaderPass(userAsked: false) }
+            await self?.fillFromPhotosDatabase { [weak self] in
+                self?.startHeaderPass(userAsked: false)
+                self?.applePhotosMaybeSettled()
+            }
         }
     }
 
@@ -695,6 +708,7 @@ final class Library {
         defaults.set(true, forKey: Self.headerPausedKey)
         headerTask?.cancel()
         headerPass.status = .paused
+        applePhotosMaybeSettled()
     }
 
     private func resumeHeaderPassIfNeeded() {
@@ -713,6 +727,7 @@ final class Library {
         if headerPass.status == .running { headerPass.status = .idle }
         refresh()
         scanGeneration += 1
+        applePhotosMaybeSettled()
         let c = headerPass.coverage
         FileHandle.standardError.write(Data(
             "Album Aster: header pass \(headerPass.status == .paused ? "paused" : "ended") after \(elapsed): tried \(result?.done ?? 0), read \(c.read), in iCloud only \(c.notLocal), failed \(c.failed), not tried \(c.pending)\n".utf8
@@ -759,16 +774,38 @@ final class Library {
     private func finished(_ id: String, _ outcome: Phase, detail: String) {
         markRunning(id, false)
         scanTasks[id] = nil
-        firstScans.remove(id)
+        let wasFirst = firstScans.remove(id) != nil
         scanGeneration += 1
         update(id) { $0.phase = outcome }
         let refreshStart = ContinuousClock.now
         refresh()
+        let succeeded = if case .idle = outcome { state(id)?.record != nil } else { false }
+        completed(completion.scanEnded(id, wasFirst: wasFirst, sourceExists: succeeded, hasLaterPasses: id == applePhotos.id))
         FileHandle.standardError.write(Data("Album Aster: tile counts refreshed in \(ContinuousClock.now - refreshStart)\n".utf8))
         let state = state(id)
         FileHandle.standardError.write(Data(
             "Album Aster: scan ended: \(state?.name ?? id): \(outcome), \(state?.photoCount ?? 0) photos, \(state?.videoCount ?? 0) videos\(detail)\n".utf8
         ))
+    }
+
+    /// Apple Photos' later passes (iCloud details, pass two) stopped: if its tile
+    /// now shows its normal scanned state, a first scan waiting on them is complete.
+    private func applePhotosMaybeSettled() {
+        guard !applePhotos.isScanning, !readingICloudDetails, headerPass.status != .running else { return }
+        let normal = !(headerPass.status == .paused && headerPass.coverage.pending > 0)
+        completed(completion.settled(applePhotos.id, normal: normal))
+    }
+
+    private func completed(_ id: String?) {
+        guard let id else { return }
+        completedFirstScan = CompletedFirstScan(id: id, serial: (completedFirstScan?.serial ?? 0) + 1)
+    }
+
+    /// Anything besides `id` is reading: another source's scan, iCloud details
+    /// or Apple Photos pass two.
+    func otherScanRunning(than id: String) -> Bool {
+        all.contains { $0.id != id && $0.isScanning }
+            || (id != applePhotos.id && (readingICloudDetails || headerPass.status == .running))
     }
 
     /// The tile's short status after a failed scan; the notice above the grid says more.

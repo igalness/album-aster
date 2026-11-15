@@ -61,6 +61,10 @@ struct ContentView: View {
         // A scan ended: the open statistics count everything once more, in place;
         // everything else in the cache was counted before and is dropped.
         .onChange(of: library.scanGeneration) { _, generation in scanEnded(generation) }
+        // M11-01: a first scan completed; its statistics open unless something else needs the user.
+        .onChange(of: library.completedFirstScan) { _, completed in
+            if let completed { firstScanCompleted(completed.id) }
+        }
         // Count every source's statistics in the background, so opening one is instant.
         .task(id: library.scanGeneration) { await warmCache() }
         #if DEBUG
@@ -90,6 +94,19 @@ struct ContentView: View {
         model.isPartial = library.activities(for: id).contains(where: \.isLive)
         statistics = model
         screen = .statistics(sourceId: id)
+    }
+
+    private func firstScanCompleted(_ id: String) {
+        guard FirstScanCompletion.opensStatistics(onSourcesScreen: screen == .sources,
+                                                  dialogShowing: Self.dialogShowing,
+                                                  otherScanRunning: library.otherScanRunning(than: id)),
+              let state = library.state(id), let record = state.record else { return }
+        openStatistics(record.id, state.name)
+    }
+
+    /// An open or save dialog, an alert, or a sheet is up.
+    private static var dialogShowing: Bool {
+        NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil && $0.isVisible }
     }
 
     /// The open statistics' results are still growing.

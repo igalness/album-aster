@@ -154,13 +154,11 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     }
 
     /// M6-01, M6-02: the sample opens, is labelled, and every statistic shows.
+    /// M11-01: its first scan opens the statistics by itself.
     @MainActor func testSampleShowsEightLabelledStatistics() {
         element("tile.trySample").click()
-        let open = element("tile.sample").button("Open")
-        XCTAssertTrue(open.waitForExistence(timeout: 20))
-        XCTAssertTrue(element("tile.trySample").waitForNonExistence(timeout: 5), "Try the sample still offered")
-        open.click()
-        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open by themselves")
+        XCTAssertFalse(element("tile.trySample").exists, "Try the sample still offered")
         for statistic in ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "years", "countries"] {
             app.buttons["statistic.\(statistic)"].click()
             XCTAssertTrue(app.staticTexts["statistics.headline"].waitForExistence(timeout: 10), statistic)
@@ -221,10 +219,41 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         element.label.isEmpty ? (element.value as? String ?? "") : element.label
     }
 
+    /// M11-01: a first scan opens its statistics only from the sources grid.
+    /// Here Settings is showing when the slow sample ends, so nothing opens;
+    /// back on the grid the tile offers Open as usual. A later Open and Back
+    /// opens nothing either: only the first scan's end does.
+    @MainActor func testFirstScanOpensNothingWhileSettingsShow() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-slowSample"]
+        app.launch()
+        element("tile.trySample").click()
+        XCTAssertTrue(element("tile.sample").button("Cancel").waitForExistence(timeout: 10))
+        app.buttons["settings"].click()
+        XCTAssertTrue(app.staticTexts["settings.title"].waitForExistence(timeout: 5))
+        // The slow sample takes about eight seconds; wait well past its end.
+        Thread.sleep(forTimeInterval: 15)
+        XCTAssertTrue(app.staticTexts["settings.title"].exists, "statistics opened over Settings")
+        XCTAssertFalse(app.staticTexts["statistics.source"].exists)
+        app.buttons["back"].click()
+        let open = element("tile.sample").button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("tile.sample").button("Cancel").exists, "the sample was still scanning")
+        open.click()
+        XCTAssertTrue(app.staticTexts["statistics.source"].waitForExistence(timeout: 10))
+        app.buttons["back"].click()
+        XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertFalse(app.staticTexts["statistics.source"].exists, "statistics opened again")
+    }
+
     /// M6-04: add the sample, reset from Settings, land on the empty first run.
     @MainActor func testResetAfterSampleLandsOnEmptyFirstRun() {
         element("tile.trySample").click()
-        XCTAssertTrue(element("tile.sample").button("Open").waitForExistence(timeout: 20))
+        // M11-01: the sample's statistics open by themselves; go back to the grid.
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20))
+        app.buttons["back"].click()
+        XCTAssertTrue(element("tile.sample").button("Open").waitForExistence(timeout: 5))
         app.buttons["settings"].click()
         XCTAssertTrue(app.staticTexts["settings.title"].waitForExistence(timeout: 5))
         app.buttons["reset"].click()

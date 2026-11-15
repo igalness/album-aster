@@ -47,6 +47,11 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: ContentView.minimumSize.width, minHeight: ContentView.minimumSize.height)
+        // M11-02: after a first Apple Photos scan with many originals in iCloud, offer the Photos library file.
+        .sheet(item: Binding(get: { library.iCloudOffer }, set: { if $0 == nil { library.answerICloudOffer(.notNow) } }),
+               onDismiss: { library.iCloudOfferClosed() }) { offer in
+            ICloudOfferSheet(offer: offer, choose: { library.answerICloudOffer(.choose) }, notNow: { library.answerICloudOffer(.notNow) })
+        }
         // Apple Photos pass two fills charts in as it goes.
         .onChange(of: library.isScanning || library.headerPass.status == .running) { _, running in
             statistics?.scanInProgress = running
@@ -98,7 +103,7 @@ struct ContentView: View {
 
     private func firstScanCompleted(_ id: String) {
         guard FirstScanCompletion.opensStatistics(onSourcesScreen: screen == .sources,
-                                                  dialogShowing: Self.dialogShowing,
+                                                  dialogShowing: Self.dialogShowing || library.iCloudOffer != nil,
                                                   otherScanRunning: library.otherScanRunning(than: id)),
               let state = library.state(id), let record = state.record else { return }
         openStatistics(record.id, state.name)

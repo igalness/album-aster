@@ -98,6 +98,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // The M11-02 iCloud estimate on this Mac's photo library, as a first scan would run it. Prints, quits.
+        if arguments.contains("-measureICloudEstimate") {
+            Task.detached {
+                let access = await PhotoKitLibrary.requestAccess()
+                FileHandle.standardError.write(Data("Album Aster: Photos access \(access)\n".utf8))
+                guard access == .full else { exit(1) }
+                let ids = PhotoKitLibrary.fetchAssets().filter { $0.kind == .photo }.map(\.id)
+                let start = ContinuousClock.now
+                let estimate = ICloudEstimate.run(ids: ids)
+                let line = "Album Aster: iCloud estimate over \(ids.count) photos in \(ContinuousClock.now - start): local \(estimate.local), iCloud only \(estimate.notLocal), unreadable \(estimate.failed), share \(estimate.notLocalShare), sheet \(ICloudSheet.shows(estimate: estimate, readsDatabase: true, isLinked: false, declined: false))\n"
+                FileHandle.standardError.write(Data(line.utf8))
+                exit(0)
+            }
+            return
+        }
         // Add the sample library at launch.
         if arguments.contains("-addSample") { library.addSample() }
         // Scan Apple Photos at launch (pass one, then pass two).

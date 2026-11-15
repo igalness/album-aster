@@ -210,6 +210,7 @@ enum ScreenRenderer {
             }
         }
         screens += await liveScanScreens(library: library, defaults: defaults)
+        screens += iCloudOfferScreens(size: size)
         let appearance = Appearance(defaults: UserDefaults(suiteName: "render-minimum-appearance")!)
         appearance.accentChoice = .default
         screens.append(Screen(name: "minimum-window/settings", size: size,
@@ -266,6 +267,27 @@ enum ScreenRenderer {
         screens.append(Screen(name: "minimum-window/tiles-first-scan", size: size,
                               view: AnyView(SourcesView(library: tiles, scrolls: false))))
         return screens
+    }
+
+    /// M11-02: the sheet offering the Photos library file after a first Apple
+    /// Photos scan, over the grid as the window shows it (the system draws the
+    /// sheet's own frame, which a rendered view cannot), at this Mac's 92.5%
+    /// and at the 20% threshold. Invented sources only.
+    static func iCloudOfferScreens(size: CGSize) -> [Screen] {
+        let tiles = throwawayLibrary("minimum-icloud-offer", sample: false)
+        for name in ["lightroom-scanned", "photos-scanned"] { tiles.simulate(name) }
+        let estimates = [("this-mac", ICloudEstimate(local: 15, notLocal: 185)), ("threshold", ICloudEstimate(local: 160, notLocal: 40))]
+        return estimates.map { slug, estimate in
+            let view = ZStack(alignment: .top) {
+                SourcesView(library: tiles, scrolls: false)
+                Color.black.opacity(0.45)
+                ICloudOfferSheet(offer: Library.ICloudOffer(estimate: estimate), choose: {}, notNow: {})
+                    .overlay(Rectangle().stroke(Theme.rule, lineWidth: Theme.ruleWidth))
+                    .shadow(color: .black.opacity(0.5), radius: 24, y: 8)
+                    .fixedSize()
+            }
+            return Screen(name: "minimum-window/icloud-offer-\(slug)", size: size, view: AnyView(view))
+        }
     }
 
     /// The screens sent for review, from the store the app itself uses. Each

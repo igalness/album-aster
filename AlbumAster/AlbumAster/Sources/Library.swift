@@ -346,6 +346,8 @@ final class Library {
         headerPass = HeaderPass()
         firstScans = []
         completion.forget()
+        iCloudOffer = nil
+        iCloudOfferAnswer = nil
         readingICloudDetails = false
         notices = []
         photosDatabaseMessage = nil
@@ -500,6 +502,8 @@ final class Library {
         guard !applePhotos.isScanning else { return }
         applePhotos.phase = .scanning(nil)
         if applePhotos.record == nil { firstScans.insert(applePhotos.id) }
+        let estimates = ICloudSheet.worthEstimating(isFirstScan: applePhotos.record == nil, readsDatabase: Self.readsPhotosLibraryDatabase,
+                                                    isLinked: hasPhotosLibraryFile, declined: iCloudOfferDeclined)
         markRunning(applePhotos.id, true)
         dismissNotices(for: applePhotos.id)
         let store = store
@@ -513,13 +517,25 @@ final class Library {
             if access == .limited { await self?.post(.photosLimited) }
             let start = ContinuousClock.now
             let outcome: Phase
+            var estimate: ICloudEstimate?
             do {
                 let assets = PhotoKitLibrary.fetchAssets()
                 let previous = try ApplePhotosSource.previousItems(in: store)
-                try store.importSource(ApplePhotosSource(assets: assets, previous: previous),
-                                       liveCommitInterval: Self.liveCommitInterval) { progress in
+                let result = try store.importSource(ApplePhotosSource(assets: assets, previous: previous),
+                                                    liveCommitInterval: Self.liveCommitInterval) { progress in
                     try Task.checkCancellation()
                     Task { @MainActor in self?.progressed("applePhotos", progress) }
+                }
+                // M11-02: how many originals are in iCloud only, from a sample, in a few seconds at most.
+                if estimates {
+                    let estimateStart = ContinuousClock.now
+                    let ids = try store.items(inSource: result.sourceId).filter(ApplePhotosHeader.needsHeader).map(\.sourceItemId)
+                    let found = ICloudEstimate.run(ids: ids, shouldStop: { Task.isCancelled })
+                    try Task.checkCancellation()
+                    estimate = found
+                    FileHandle.standardError.write(Data(
+                        "Album Aster: iCloud estimate in \(ContinuousClock.now - estimateStart): \(found.notLocal) of \(found.known) sampled photos in iCloud only, \(found.failed) unreadable\n".utf8
+                    ))
                 }
                 outcome = .idle
             } catch is CancellationError {
@@ -529,10 +545,70 @@ final class Library {
                 await self?.post(.couldNotRead("Apple Photos", sourceId: "applePhotos", isFolder: false))
             }
             await self?.finished("applePhotos", outcome, detail: " (pass one \(ContinuousClock.now - start))")
-            await self?.fillFromPhotosDatabase { [weak self] in
+            await self?.passOneEnded(estimate: estimate)
+        }
+    }
+
+    /// After pass one: offer the Photos library file when the estimate says
+    /// so (M11-02), and once that is answered, read iCloud details from a
+    /// linked file, then run pass two.
+    private func passOneEnded(estimate: ICloudEstimate?) {
+        if applePhotos.record != nil,
+           ICloudSheet.shows(estimate: estimate, readsDatabase: Self.readsPhotosLibraryDatabase,
+                             isLinked: hasPhotosLibraryFile, declined: iCloudOfferDeclined),
+           let estimate {
+            iCloudOfferAnswer = nil
+            iCloudOffer = ICloudOffer(estimate: estimate)
+            return
+        }
+        continueAfterPassOne()
+    }
+
+    private func continueAfterPassOne() {
+        fillFromPhotosDatabase { [weak self] in
+            self?.startHeaderPass(userAsked: false)
+            self?.applePhotosMaybeSettled()
+        }
+    }
+
+    // MARK: the iCloud details sheet (M11-02)
+
+    struct ICloudOffer: Identifiable, Equatable {
+        let estimate: ICloudEstimate
+        var id: Int { 0 }
+    }
+
+    enum ICloudOfferAnswer { case choose, notNow }
+
+    /// The sheet that offers the Photos library file, while it is up.
+    private(set) var iCloudOffer: ICloudOffer?
+    private var iCloudOfferAnswer: ICloudOfferAnswer?
+
+    /// "Not now" was chosen for this Mac's system photo library. Reset forgets it;
+    /// the tile's "Add iCloud details" stays the way back.
+    static let iCloudOfferDeclinedKey = "applePhotos.iCloudOfferDeclined"
+    private var iCloudOfferDeclined: Bool { defaults.bool(forKey: Self.iCloudOfferDeclinedKey) }
+
+    /// A button in the sheet was pressed (or Escape, which is "Not now"); the sheet closes.
+    func answerICloudOffer(_ answer: ICloudOfferAnswer) {
+        if iCloudOfferAnswer == nil { iCloudOfferAnswer = answer }
+        iCloudOffer = nil
+    }
+
+    /// The sheet has gone: open the dialog, or carry on without the file.
+    /// The dialog waits for the sheet to close, since a window cannot show both.
+    func iCloudOfferClosed() {
+        let answer = iCloudOfferAnswer ?? .notNow
+        iCloudOfferAnswer = nil
+        switch answer {
+        case .choose:
+            choosePhotosLibraryFile { [weak self] in
                 self?.startHeaderPass(userAsked: false)
                 self?.applePhotosMaybeSettled()
             }
+        case .notNow:
+            defaults.set(true, forKey: Self.iCloudOfferDeclinedKey)
+            continueAfterPassOne()
         }
     }
 
@@ -578,7 +654,7 @@ final class Library {
     /// Shows the open dialog with "Photos Library.photoslibrary" in ~/Pictures
     /// selected when it is there. The same name check as Lightroom: before
     /// M9-01 any item could be picked here and was then added as a folder.
-    func choosePhotosLibraryFile() {
+    func choosePhotosLibraryFile(then continuation: (@MainActor () -> Void)? = nil) {
         let (panel, delegate) = Self.libraryPanel(
             title: "Choose your Photos library",
             message: "Pick \u{201C}\(LibraryPick.photosLibraryName)\u{201D} to read camera details for photos stored in iCloud. Album Aster only reads it.",
@@ -588,24 +664,34 @@ final class Library {
         panel.directoryURL = FileManager.default.fileExists(atPath: preselected.path) ? preselected : Self.userPictures
         let answer = panel.runModal()
         withExtendedLifetime(delegate) {}
-        guard answer == .OK, let url = panel.url else { return }
-        openPhotosLibrary(url)
+        guard answer == .OK, let url = panel.url else {
+            continuation?()
+            return
+        }
+        openPhotosLibrary(url, then: continuation)
     }
 
-    private func openPhotosLibrary(_ url: URL) {
-        guard Self.readsPhotosLibraryDatabase else { return }
+    /// Links the picked Photos library file and reads camera details from it,
+    /// then runs `continuation` (also when the pick is refused).
+    private func openPhotosLibrary(_ url: URL, then continuation: (@MainActor () -> Void)? = nil) {
+        guard Self.readsPhotosLibraryDatabase else {
+            continuation?()
+            return
+        }
         if let problem = Self.check(url, LibraryPick.checkPhotos) {
             post(.wrongPick(problem))
+            continuation?()
             return
         }
         dismissWrongPick()
         guard let data = Self.bookmark(url) else {
             post(.wrongPick(.noPhotosDatabase(name: url.lastPathComponent)))
+            continuation?()
             return
         }
         defaults.set(data, forKey: Self.photosLibraryBookmarkKey)
         hasPhotosLibraryFile = true
-        fillFromPhotosDatabase()
+        fillFromPhotosDatabase(then: continuation)
     }
 
     /// Reads camera details for every photo still without them from a copy of

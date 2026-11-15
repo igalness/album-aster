@@ -265,7 +265,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Album Aster";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Igal Ness";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Album Aster reads your Photos library on this Mac to chart how you shoot. Nothing leaves your Mac.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -296,7 +296,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Album Aster";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Igal Ness";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Album Aster reads your Photos library on this Mac to chart how you shoot. Nothing leaves your Mac.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

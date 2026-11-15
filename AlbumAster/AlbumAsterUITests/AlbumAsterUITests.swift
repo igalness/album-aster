@@ -266,4 +266,55 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertFalse(element("tile.all").exists)
         XCTAssertTrue(element("tile.lightroom").button("Choose library").exists)
     }
+
+    /// M12-02: at the smallest window all four Settings sections show without
+    /// scrolling, and Acknowledgements lists GRDB, Anton, Playfair Display and
+    /// Natural Earth with their licence texts. The window goes back to its size after.
+    @MainActor func testAboutFitsAtMinimumWindowAndShowsAcknowledgements() {
+        // The main window by its title: the system Colors panel can be a window too.
+        let window = app.windows.matching(NSPredicate(format: "title == 'Album Aster'")).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        let before = window.frame
+        // Drag the bottom-right corner far up and left; the window stops at its minimum size.
+        let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -2, dy: -2))
+        corner.press(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: -600, dy: -400)))
+        let small = window.frame
+        defer {
+            let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -2, dy: -2))
+            corner.press(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: before.width - small.width, dy: before.height - small.height)))
+        }
+        XCTAssertEqual(small.width, 1240, accuracy: 2, "window did not shrink to its minimum width")
+        XCTAssertLessThanOrEqual(small.height, 720 + 40, "window did not shrink to its minimum height")
+
+        app.buttons["settings"].click()
+        XCTAssertTrue(app.staticTexts["settings.title"].waitForExistence(timeout: 5))
+        for id in ["accent.Cyan", "reset", "acknowledgements.open"] {
+            let element = app.buttons[id]
+            XCTAssertTrue(element.exists, "\(id) missing")
+            XCTAssertTrue(window.frame.contains(element.frame), "\(id) is outside the window")
+        }
+        for id in ["about.version", "about.privacy"] {
+            let text = app.staticTexts[id]
+            XCTAssertTrue(text.exists, "\(id) missing")
+            XCTAssertTrue(window.frame.contains(text.frame), "\(id) is outside the window")
+        }
+        XCTAssertEqual(app.staticTexts["about.privacy"].value as? String, "Nothing leaves this Mac")
+        XCTAssertTrue((app.staticTexts["about.version"].value as? String ?? "").hasPrefix("Album Aster · Version "))
+
+        app.buttons["acknowledgements.open"].click()
+        XCTAssertTrue(app.staticTexts["acknowledgements.title"].waitForExistence(timeout: 5))
+        for name in ["GRDB", "Anton", "Playfair Display", "Natural Earth"] {
+            XCTAssertTrue(app.staticTexts["acknowledgement.\(name)"].exists, "\(name) missing")
+        }
+        func texts(containing text: String) -> Int {
+            app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", text)).count
+        }
+        XCTAssertEqual(texts(containing: "Permission is hereby granted, free of charge"), 1, "GRDB's MIT notice")
+        XCTAssertEqual(texts(containing: "SIL OPEN FONT LICENSE Version 1.1"), 2, "both fonts' OFL text")
+        XCTAssertEqual(texts(containing: "public domain"), 1, "Natural Earth")
+        app.buttons["acknowledgements.done"].click()
+        XCTAssertTrue(app.staticTexts["acknowledgements.title"].waitForNonExistence(timeout: 5))
+        app.buttons["back"].click()
+        XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 5))
+    }
 }

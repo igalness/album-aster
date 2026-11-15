@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Settings: theme and accent on the left, as in `design/boards/Appearance.dc.html`;
-/// the preview on the right with Reset (M6-04) under it (M8-02). 1.0.0 has the Dark theme only.
+/// the preview on the right with Reset (M6-04) and About (M12-02) under it (M8-02).
+/// 1.0.0 has the Dark theme only.
 struct SettingsView: View {
     @Bindable var appearance: Appearance
     var back: () -> Void = {}
@@ -14,6 +15,17 @@ struct SettingsView: View {
     @Environment(\.accentColors) private var accent
     @State private var confirmingReset = false
     @State private var resetting = false
+    @State private var showingAcknowledgements = false
+
+    static let privacyLine = "Nothing leaves this Mac"
+
+    /// "Version 1.0.0 (8)", from the app's Info.plist.
+    static var versionLine: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? "?"
+        return "Version \(version) (\(build))"
+    }
 
     static let resetTitle = "Reset Album Aster?"
     static let resetMessage = """
@@ -51,11 +63,12 @@ struct SettingsView: View {
                     }
                 }
                 .frame(width: 470)
-                // Reset sits under the preview, so all three sections show without
-                // scrolling even in the smallest window (M8-02).
+                // Reset and About sit under the preview, so all four sections show
+                // without scrolling even in the smallest window (M8-02, M12-02).
                 VStack(alignment: .leading, spacing: 22) {
                     AppearancePreview(themeName: "Dark", accentName: appearance.accentChoice.name)
                     resetSection
+                    aboutSection
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -119,6 +132,25 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(Self.resetMessage)
+        }
+    }
+
+    private var aboutSection: some View {
+        section("04 About") {
+            HStack(alignment: .center, spacing: 24) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Album Aster · \(Self.versionLine)").accessibilityIdentifier("about.version")
+                    Text(Self.privacyLine).foregroundStyle(Theme.inkSecondary).accessibilityIdentifier("about.privacy")
+                }
+                .font(Typography.body(13)).lineSpacing(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                TileButton("Acknowledgements", style: .outline) { showingAcknowledgements = true }
+                    .frame(width: 240)
+                    .accessibilityIdentifier("acknowledgements.open")
+            }
+        }
+        .sheet(isPresented: $showingAcknowledgements) {
+            AcknowledgementsSheet { showingAcknowledgements = false }
         }
     }
 
@@ -222,7 +254,7 @@ private struct AppearancePreview: View {
             .labelText(12, weight: .regular, tracking: 0.12)
             Spacer(minLength: 0)
             HStack(spacing: 28) {
-                SampleDonut().frame(width: 220, height: 220)
+                SampleDonut().aspectRatio(1, contentMode: .fit).frame(minWidth: 150, maxWidth: 220, minHeight: 150, maxHeight: 220)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Photos by").font(Typography.serif(24)).padding(.bottom, 4)
                     Text("Lens").headlineText(72).foregroundStyle(accent.accent)

@@ -215,6 +215,16 @@ enum ScreenRenderer {
         appearance.accentChoice = .default
         screens.append(Screen(name: "minimum-window/settings", size: size,
                               view: AnyView(SettingsView(appearance: appearance, scrolls: false)), accent: appearance.colors))
+        // M12-02: the Acknowledgements sheet over Settings, its top as it first shows.
+        let acknowledgements = ZStack(alignment: .top) {
+            SettingsView(appearance: appearance, scrolls: false)
+            Color.black.opacity(0.45)
+            AcknowledgementsSheet(done: {}, scrolls: false)
+                .overlay(Rectangle().stroke(Theme.rule, lineWidth: Theme.ruleWidth))
+                .shadow(color: .black.opacity(0.5), radius: 24, y: 8)
+        }
+        screens.append(Screen(name: "minimum-window/settings-acknowledgements", size: size,
+                              view: AnyView(acknowledgements), accent: appearance.colors))
         return screens
     }
 

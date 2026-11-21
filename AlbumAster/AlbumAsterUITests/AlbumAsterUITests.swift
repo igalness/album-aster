@@ -127,8 +127,14 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
+        #if !DEBUG
+        // `-isolated` only exists in Debug builds: anywhere else these tests would
+        // change what the app keeps on this Mac.
+        throw XCTSkip("Isolated tests need the Debug configuration")
+        #else
         app = await Self.isolatedApp()
         await app.launch()
+        #endif
     }
 
     @MainActor private static func isolatedApp() -> XCUIApplication {
@@ -138,7 +144,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        await app.terminate()
+        await app?.terminate()
     }
 
     @MainActor private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
@@ -314,6 +320,38 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertEqual(texts(containing: "public domain"), 1, "Natural Earth")
         app.buttons["acknowledgements.done"].click()
         XCTAssertTrue(app.staticTexts["acknowledgements.title"].waitForNonExistence(timeout: 5))
+        app.buttons["back"].click()
+        XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 5))
+    }
+}
+
+/// M13-02: Settings › About names the distribution. Run it in each configuration:
+/// Debug and Release are the App Store build, Direct is the direct download
+/// (`scripts/test-distribution.sh` does both). The test target is built with the
+/// same compilation condition as the app, so it knows which line to expect.
+/// Read-only: it opens Settings and goes back. Outside Debug `-isolated` is ignored
+/// and the app shows what it has scanned on this Mac.
+final class AlbumAsterDistributionUITests: XCTestCase {
+    #if DISTRIBUTION_DIRECT
+    private static let expectedSuffix = " · Direct download"
+    #else
+    private static let expectedSuffix = ""
+    #endif
+
+    @MainActor func testAboutNamesTheDistribution() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-isolated"]
+        app.launch()
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 10))
+        app.buttons["settings"].click()
+        let version = app.staticTexts["about.version"]
+        XCTAssertTrue(version.waitForExistence(timeout: 5))
+        let line = try XCTUnwrap(version.value as? String)
+        let pattern = "^Album Aster · Version [0-9.]+ \\([0-9]+\\)" + NSRegularExpression.escapedPattern(for: Self.expectedSuffix) + "$"
+        XCTAssertNotNil(line.range(of: pattern, options: .regularExpression), "About reads \"\(line)\"")
         app.buttons["back"].click()
         XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 5))
     }

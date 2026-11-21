@@ -19,12 +19,15 @@ struct SettingsView: View {
 
     static let privacyLine = "Nothing leaves this Mac"
 
-    /// "Version 1.0.0 (8)", from the app's Info.plist.
+    /// "Version 1.0.0 (8)", from the app's Info.plist; the direct build adds
+    /// " · Direct download" (M13-02).
     static var versionLine: String {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? "?"
         let build = info["CFBundleVersion"] as? String ?? "?"
-        return "Version \(version) (\(build))"
+        let line = "Version \(version) (\(build))"
+        guard let suffix = Distribution.current.aboutSuffix else { return line }
+        return "\(line) · \(suffix)"
     }
 
     static let resetTitle = "Reset Album Aster?"

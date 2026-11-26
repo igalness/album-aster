@@ -5,7 +5,7 @@
 #
 # With "m14" it renders only the date range screens (band, ranges, Years by
 # month, the empty state, every statistic with a range, a list scrolled to its
-# end) into <output folder>/m14/, from the sample library and the app's store.
+# end) into <output folder>, from the sample library and the app's store.
 #
 # Also renders the App Review screenshots into <output folder>/store/: five
 # statistics of the built-in sample library only (Brands, Focal lengths,

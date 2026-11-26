@@ -253,6 +253,69 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["statistics.source"].exists, "statistics opened again")
     }
 
+    /// M14-06: a date range on the sample library. Dragging a handle narrows the
+    /// count; arrow keys move a focused handle; the range is kept across a
+    /// relaunch; Reset returns to all time.
+    @MainActor func testDateRangeOnSampleIsKeptAndResets() {
+        element("tile.trySample").click()
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
+        let label = app.staticTexts["range.label"]
+        XCTAssertTrue(label.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitFor { Self.text(label).localizedCaseInsensitiveContains("All time · 1,950 photos") }, "all time reads \(Self.text(label))")
+        XCTAssertFalse(app.buttons["range.reset"].exists)
+
+        // Drag the start handle half way towards the end handle.
+        let lower = element("range.lower"), upper = element("range.upper")
+        XCTAssertTrue(lower.waitForExistence(timeout: 5) && upper.exists)
+        let span = upper.frame.midX - lower.frame.midX
+        let start = lower.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: span / 2, dy: 0)))
+        XCTAssertTrue(app.buttons["range.reset"].waitForExistence(timeout: 5), "no range after dragging")
+        XCTAssertTrue(waitFor { !Self.text(label).localizedCaseInsensitiveContains("All time") }, "label still reads \(Self.text(label))")
+        let dragged = Self.count(in: Self.text(label))
+        XCTAssertTrue(dragged > 0 && dragged < 1_950, "count after dragging: \(Self.text(label))")
+
+        // The handle has the focus now: Shift-Right moves it on a year, and the count drops again.
+        lower.typeKey(.rightArrow, modifierFlags: .shift)
+        XCTAssertTrue(waitFor { Self.count(in: Self.text(label)) < dragged }, "Shift-Right did not move the handle: \(Self.text(label))")
+        // Let the last step settle and be remembered.
+        sleep(1)
+        let kept = Self.text(label)
+
+        // Relaunch on the same throwaway store and settings.
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments = ["-isolated", "-keepIsolated"]
+        app.launch()
+        let open = element("tile.sample").button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        open.click()
+        let relaunched = app.staticTexts["range.label"]
+        XCTAssertTrue(relaunched.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitFor { Self.text(relaunched) == kept }, "after a relaunch: \(Self.text(relaunched)), before: \(kept)")
+
+        // Reset: back to all time.
+        app.buttons["range.reset"].click()
+        XCTAssertTrue(waitFor { Self.text(relaunched).localizedCaseInsensitiveContains("All time · 1,950 photos") }, "after Reset: \(Self.text(relaunched))")
+        XCTAssertFalse(app.buttons["range.reset"].exists)
+    }
+
+    /// The photo count in the band's label: "MAR 2019 – AUG 2021 · 339 photos" → 339.
+    private static func count(in label: String) -> Int {
+        guard let part = label.components(separatedBy: " · ").last?.split(separator: " ").first else { return -1 }
+        return Int(part.replacingOccurrences(of: ",", with: "")) ?? -1
+    }
+
+    /// Polls `condition` for up to `timeout` seconds.
+    @MainActor private func waitFor(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return condition()
+    }
+
     /// M6-04: add the sample, reset from Settings, land on the empty first run.
     @MainActor func testResetAfterSampleLandsOnEmptyFirstRun() {
         element("tile.trySample").click()

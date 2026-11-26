@@ -321,7 +321,7 @@ enum ScreenRenderer {
             return model
         }
         func screen(_ name: String, _ model: StatisticsModel, size: CGSize = size, atEnd: Bool = false) -> Screen {
-            Screen(name: "m14/\(name)", size: size, view: AnyView(StatisticsView(model: model, scrolls: false, listAtEnd: atEnd)))
+            Screen(name: name, size: size, view: AnyView(StatisticsView(model: model, scrolls: false, listAtEnd: atEnd)))
         }
         var screens: [Screen] = []
         let range = DateRange(first: month("2019-03"), last: month("2021-08"))

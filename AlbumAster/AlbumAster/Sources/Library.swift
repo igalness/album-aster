@@ -141,7 +141,10 @@ final class Library {
             // A fresh file in the app's temporary folder rather than memory, so
             // statistics can read while a first scan writes (M10-01).
             let path = FileManager.default.temporaryDirectory.appending(path: "isolated-store.sqlite").path
-            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
+            // `-keepIsolated` relaunches on what the previous isolated run left (M14-06).
+            if !LaunchEnvironment.keepsIsolated {
+                for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
+            }
             self.init(store: try! MediaStore(path: path), defaults: LaunchEnvironment.defaults, defaultsDomain: LaunchEnvironment.domain)
             return
         }
@@ -187,7 +190,11 @@ final class Library {
 
     /// Reloads what the tiles show from the store.
     func refresh() {
-        let records = (try? store.sources()) ?? []
+        let read = try? store.sources()
+        let records = read ?? []
+        // M14-05: a removed source's date range goes with it, however it was removed.
+        // Only from a list actually read: a failed read forgets nothing.
+        if let read { DateRangeMemory(defaults: defaults).forgetAll(except: Set(read.map(\.id))) }
         func fill(_ state: inout SourceState, _ record: SourceRecord?) {
             state.record = record
             state.photoCount = record.flatMap { try? store.itemCount(inSource: $0.id, kind: .photo) } ?? 0
@@ -294,7 +301,7 @@ final class Library {
         if let data = Self.bookmark(url) { defaults.set(data, forKey: Self.bookmarkKey) }
         // A different library replaces the earlier one.
         if let old = lightroom.record, old.location != LightroomSource(library: url, workingDirectory: url).location {
-            try? store.removeSource(old.id)
+            removeSource(old.id)
         }
         lightroom.url = url
         scan(lightroom.id)
@@ -311,10 +318,16 @@ final class Library {
         scan(id)
     }
 
+    /// Takes a source out of the store and forgets its date range (M14-05).
+    private func removeSource(_ id: Int64) {
+        try? store.removeSource(id)
+        DateRangeMemory(defaults: defaults).save(nil, for: id)
+    }
+
     /// Removes a folder: its records leave the store, and nothing on disk changes.
     func removeFolder(_ id: String) {
         guard let state = folders.first(where: { $0.id == id }), !state.isScanning else { return }
-        if let record = state.record { try? store.removeSource(record.id) }
+        if let record = state.record { removeSource(record.id) }
         let kept = folderBookmarks().filter { data in resolve(data, refresh: nil).map(Self.folderId) != id }
         defaults.set(kept, forKey: Self.folderBookmarksKey)
         folders.removeAll { $0.id == id }
@@ -396,7 +409,7 @@ final class Library {
     /// Removes the sample library from the store. There is nothing on disk to touch.
     func removeSample() {
         guard let record = sample.record, !sample.isScanning else { return }
-        try? store.removeSource(record.id)
+        removeSource(record.id)
         sample = SourceState(id: sample.id, kind: .sample)
         scanGeneration += 1
     }

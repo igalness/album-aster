@@ -163,3 +163,41 @@ public struct TimeAxis: Sendable, Hashable {
         self.months = months
     }
 }
+
+/// The date range kept for each source and for All sources (M14-05), between
+/// launches. Open ends are stored as open, so a range "to the newest photo"
+/// still reaches it after a rescan adds newer ones. All time stores nothing.
+/// Lives in the app's settings, so Reset forgets every range with them.
+public struct DateRangeMemory: @unchecked Sendable {
+    public let defaults: UserDefaults
+
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    static let prefix = "dateRange."
+
+    /// "dateRange.12" for one source, "dateRange.all" for All sources.
+    public static func key(for sourceId: Int64?) -> String { prefix + (sourceId.map(String.init) ?? "all") }
+
+    public func range(for sourceId: Int64?) -> DateRange? {
+        guard let data = defaults.data(forKey: Self.key(for: sourceId)) else { return nil }
+        return try? JSONDecoder().decode(DateRange.self, from: data)
+    }
+
+    public func save(_ range: DateRange?, for sourceId: Int64?) {
+        guard let range, let data = try? JSONEncoder().encode(range) else {
+            defaults.removeObject(forKey: Self.key(for: sourceId))
+            return
+        }
+        defaults.set(data, forKey: Self.key(for: sourceId))
+    }
+
+    /// Forgets the range of every source not in `sourceIds`: removed sources.
+    public func forgetAll(except sourceIds: Set<Int64>) {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Self.prefix) {
+            guard let id = Int64(key.dropFirst(Self.prefix.count)), !sourceIds.contains(id) else { continue }
+            defaults.removeObject(forKey: key)
+        }
+    }
+}

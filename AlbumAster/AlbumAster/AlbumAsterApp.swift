@@ -61,15 +61,19 @@ enum LaunchEnvironment {
 
     #if DEBUG
     static let isolated = CommandLine.arguments.contains("-isolated")
+    /// With `-isolated`: keep the throwaway store and settings of the run before,
+    /// to check what survives a relaunch (M14-06).
+    static let keepsIsolated = isolated && CommandLine.arguments.contains("-keepIsolated")
     #else
     static let isolated = false
+    static let keepsIsolated = false
     #endif
 
     static let domain = isolated ? isolatedSuite : (Bundle.main.bundleIdentifier ?? "com.igalness.albumaster")
 
     nonisolated(unsafe) static let defaults: UserDefaults = {
         guard isolated, let suite = UserDefaults(suiteName: isolatedSuite) else { return .standard }
-        suite.removePersistentDomain(forName: isolatedSuite)
+        if !keepsIsolated { suite.removePersistentDomain(forName: isolatedSuite) }
         return suite
     }()
 }

@@ -149,9 +149,12 @@ struct ContentView: View {
         let live = library.activities(for: id).contains(where: \.isLive)
         if let cached = cache.cached(id, generation: library.scanGeneration, live: live) { return cached }
         let sources = (id == nil ? library.realSources : library.scannedSources.filter { $0.record?.id == id })
+        // The app's settings: the throwaway suite in an isolated run, so a test's
+        // chart styles and date ranges never land in the real ones.
         let model = StatisticsModel(store: library.store, sourceId: id, sourceName: name,
                                     isSample: id != nil && id == library.sample.record?.id,
-                                    photoCount: sources.reduce(0) { $0 + $1.photoCount })
+                                    photoCount: sources.reduce(0) { $0 + $1.photoCount },
+                                    defaults: LaunchEnvironment.defaults)
         cache.store(model, for: id, generation: library.scanGeneration)
         return model
     }

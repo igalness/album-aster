@@ -3,7 +3,7 @@
 
 extension Dimension {
     public static let builtIn: [Dimension] = [
-        .rawMake, .rawModel, .lens, .year, .country, .aperture,
+        .rawMake, .rawModel, .lens, .year, .month, .country, .aperture,
         .brand, .camera, .phoneCamera, .lensName, .focalRange, .focalLength, .focalLength35,
     ]
 
@@ -24,15 +24,32 @@ extension Dimension {
         unknownKey: "", ordering: .countDescending, topN: 15
     )
 
+    /// A capture date with a usable year: 1975 to the current year.
+    static let isDated = """
+        substr(m.capture_date, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'
+              AND CAST(substr(m.capture_date, 1, 4) AS INTEGER)
+                  BETWEEN 1975 AND CAST(strftime('%Y', 'now', 'localtime') AS INTEGER)
+        """
+
     /// Capture year. Years before 1975 or after the current year are undated.
     public static let year = Dimension(
         id: "year", name: "Year",
-        keyExpression: """
-            CASE WHEN substr(m.capture_date, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'
-                  AND CAST(substr(m.capture_date, 1, 4) AS INTEGER)
-                      BETWEEN 1975 AND CAST(strftime('%Y', 'now', 'localtime') AS INTEGER)
-                 THEN substr(m.capture_date, 1, 4) END
-            """,
+        keyExpression: "CASE WHEN \(isDated) THEN substr(m.capture_date, 1, 4) END",
+        unknownKey: "undated", ordering: .keyAscending
+    )
+
+    /// The capture month as "2019-03", NULL when undated (M14-02). A dated
+    /// photo whose month cannot be read counts in January, so every photo
+    /// with a year has a month and the two dimensions agree.
+    static let monthKeyExpression = """
+        (CASE WHEN \(isDated) THEN substr(m.capture_date, 1, 4) || '-' ||
+            CASE WHEN substr(m.capture_date, 6, 2) BETWEEN '01' AND '12' AND length(substr(m.capture_date, 6, 2)) = 2
+                 THEN substr(m.capture_date, 6, 2) ELSE '01' END END)
+        """
+
+    /// Capture month, for Years with a range of 24 months or fewer (M14-02).
+    public static let month = Dimension(
+        id: "month", name: "Month", keyExpression: monthKeyExpression,
         unknownKey: "undated", ordering: .keyAscending
     )
 

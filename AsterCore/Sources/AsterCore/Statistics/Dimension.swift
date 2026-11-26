@@ -64,11 +64,15 @@ public struct FilterSet: Sendable, Hashable {
     public var mediaKinds: Set<MediaKind>
     /// One lens by its clean name (see `Dimension.lensName`). `nil` means every lens.
     public var lens: String?
+    /// Whole months, each end optional (M14-02). `nil` is all time: no date condition at all.
+    public var dateRange: DateRange?
 
-    public init(sourceIds: Set<Int64>? = nil, mediaKinds: Set<MediaKind> = [.photo], lens: String? = nil) {
+    public init(sourceIds: Set<Int64>? = nil, mediaKinds: Set<MediaKind> = [.photo], lens: String? = nil,
+                dateRange: DateRange? = nil) {
         self.sourceIds = sourceIds
         self.mediaKinds = mediaKinds
         self.lens = lens
+        self.dateRange = dateRange
     }
 }
 

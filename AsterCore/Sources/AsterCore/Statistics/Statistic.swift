@@ -67,6 +67,14 @@ public struct Statistic: Sendable, Hashable, Identifiable {
 
     public var canSwitch: Bool { charts.count > 1 }
 
+    /// Years with a range of 24 months or fewer (M14-02): one bar per month,
+    /// headed "Month".
+    public func byMonth() -> Statistic {
+        Statistic(id: id, number: number, title: title, headline: "Month", dimension: .month, measure: measure,
+                  charts: charts, barDirection: barDirection, unknownLabel: unknownLabel, itemNoun: "months",
+                  fillsYearGaps: fillsYearGaps)
+    }
+
     /// The label shown for a group key.
     public func label(for key: String) -> String {
         if key == dimension.unknownKey { return unknownLabel }
@@ -76,6 +84,7 @@ public struct Statistic: Sendable, Hashable, Identifiable {
         case Dimension.focalRange.id, Dimension.focalRangeFileOnly.id: return Self.focalRangeLabel(key)
         case Dimension.focalLength.id, Dimension.focalLength35.id: return "\(key) mm"
         case Dimension.lens.id, Dimension.lensName.id: return CleanUp.phoneLensLabel(key) ?? key
+        case Dimension.month.id: return Month(key: key)?.shortLabel ?? key
         default: return key
         }
     }
@@ -202,9 +211,20 @@ public enum AxisTails {
     }
 
     /// `groups` with the long tail of years or focal lengths folded into one group.
-    static func fold(_ groups: [GroupCount], statistic: Statistic) -> [GroupCount] {
+    /// With a date range set, Years folds only what lies before the range's
+    /// track (`timeAxis.start`), by year or by month, whatever the range holds.
+    static func fold(_ groups: [GroupCount], statistic: Statistic, timeAxis: TimeAxis? = nil) -> [GroupCount] {
         let known = groups.filter { !$0.isUnknown }
         let unknown = groups.filter(\.isUnknown)
+        if statistic.fillsYearGaps, let timeAxis {
+            let before: (GroupCount) -> Bool = statistic.dimension.id == Dimension.month.id
+                ? { Month(key: $0.key).map { $0 < timeAxis.start } ?? false }
+                : { Int($0.key).map { $0 < timeAxis.start.year } ?? false }
+            let earlier = known.filter(before)
+            guard !earlier.isEmpty else { return groups }
+            let folded = GroupCount(key: SummaryRow.earlierKey, value: earlier.reduce(0) { $0 + $1.value }, isUnknown: false)
+            return [folded] + known.filter { !before($0) } + unknown
+        }
         if statistic.fillsYearGaps {
             let counts = known.compactMap { group in Int(group.key).map { ($0, Int(group.value)) } }
             guard let first = firstYear(counts) else { return groups }
@@ -255,8 +275,10 @@ public struct StatisticSummary: Sendable, Hashable {
     /// Rows in the list before the rest fold.
     public static let listLimit = 7
 
-    public init(groups: [GroupCount], statistic: Statistic, chart: ChartStyle) {
-        let groups = AxisTails.fold(groups, statistic: statistic)
+    /// `timeAxis` is given for Years while a date range is set (M14-02); with
+    /// none, Years folds and fills exactly as with no range.
+    public init(groups: [GroupCount], statistic: Statistic, chart: ChartStyle, timeAxis: TimeAxis? = nil) {
+        let groups = AxisTails.fold(groups, statistic: statistic, timeAxis: timeAxis)
         let known = groups.filter { !$0.isUnknown }
         let total = known.reduce(0) { $0 + Int($1.value) }
         self.total = total
@@ -293,7 +315,11 @@ public struct StatisticSummary: Sendable, Hashable {
             chartRows = folded(largestFirst, keep: topN ?? largestFirst.count)
         case .bar:
             var rows = known.map { row($0.key, Int($0.value)) }
-            if statistic.fillsYearGaps, let first = rows.compactMap({ Int($0.key) }).min(), let last = rows.compactMap({ Int($0.key) }).max() {
+            if statistic.fillsYearGaps, let months = timeAxis?.months {
+                // Months: every month of the range, empty ones included, after Earlier.
+                let values = Dictionary(uniqueKeysWithValues: rows.map { ($0.key, $0) })
+                rows = rows.filter { $0.key == SummaryRow.earlierKey } + months.map { values[$0.key] ?? row($0.key, 0) }
+            } else if statistic.fillsYearGaps, let first = rows.compactMap({ Int($0.key) }).min(), let last = rows.compactMap({ Int($0.key) }).max() {
                 let present = Set(rows.map(\.key))
                 rows += (first...last).map(String.init).filter { !present.contains($0) }.map { row($0, 0) }
                 rows.sort { (Int($0.key) ?? 0) < (Int($1.key) ?? 0) }

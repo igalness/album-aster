@@ -241,6 +241,13 @@ private struct StatisticList: View {
             VStack(spacing: 6) {
                 totalLine(model.lens == nil ? "Photos in this chart" : "Photos with this lens", summary.total)
                 if summary.unknown > 0 { totalLine(statistic.unknownLabel, summary.unknown) }
+                // M14-04: undated photos are outside every range.
+                if let undated = model.undatedOutside {
+                    Text(undated == 1 ? "1 undated photo is outside the range" : "\(undated.formatted()) undated photos are outside the range")
+                        .font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("statistics.undatedOutside")
+                }
             }
             Spacer(minLength: 0)
         }
@@ -371,9 +378,22 @@ private struct ChartPanel: View {
         if summary.total == 0 {
             VStack(spacing: 12) {
                 GlyphView(glyph: .crosshair, size: 44, lineWidth: 1.5, color: Theme.panelInkSecondary)
-                Text(model.emptyReason(for: statistic))
+                Text(model.emptyReason(for: statistic, summary: summary))
                     .font(Typography.body(16)).foregroundStyle(Theme.panelInk)
                     .multilineTextAlignment(.center).frame(maxWidth: 360)
+                    .accessibilityIdentifier("statistics.empty")
+                // M14-04: a range with nothing in it offers the way back.
+                if model.dateRange != nil {
+                    Button { model.resetRange() } label: {
+                        Text("Reset date range").labelText(12, tracking: 0.1)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: Theme.minHitTarget)
+                            .overlay(Rectangle().stroke(Theme.panelInk, lineWidth: Theme.ruleWidth))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("statistics.emptyReset")
+                }
             }
         } else if let kind = ChartKinds.kind(for: style), kind.canDraw(statistic) {
             kind.makeChart(ChartInput(

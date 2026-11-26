@@ -341,6 +341,31 @@ enum ScreenRenderer {
         // A phone-only statistic over months with no phone yet.
         screens.append(screen("empty-phone-cameras", await model(sample.store, sampleId, "Sample", "phoneCameras",
                                                                  range: DateRange(first: month("2016-01"), last: month("2016-12")), isSample: true)))
+        // A picked lens with no photos in the range (M14-04).
+        let lensModel = await model(sample.store, sampleId, "Sample", "focalLengths",
+                                    range: DateRange(first: month("2016-01"), last: month("2016-12")), isSample: true)
+        lensModel.lens = "XF18-55mmF2.8-4 R LM OIS"
+        await lensModel.loadFocalLengths()
+        screens.append(screen("empty-lens-in-range", lensModel))
+        // A range with no photos at all: a gap between two trips.
+        if let store = try? MediaStore.inMemory() {
+            var items: [MediaItem] = []
+            for (index, date) in ["2019-05-02T10:00:00", "2019-05-03T10:00:00", "2021-08-10T10:00:00", "2021-08-11T10:00:00"].enumerated() {
+                var item = MediaItem(sourceItemId: "\(index)", kind: .photo)
+                item.captureDate = date
+                item.makeRaw = "FUJIFILM"
+                item.modelRaw = "X-T3"
+                items.append(item)
+            }
+            var undated = MediaItem(sourceItemId: "u", kind: .photo)
+            undated.makeRaw = "FUJIFILM"
+            undated.modelRaw = "X-T3"
+            items.append(undated)
+            if let id = try? store.importSource(ListedSource(items: items)).sourceId {
+                screens.append(screen("empty-range", await model(store, id, "Two trips", "brands",
+                                                                 range: DateRange(first: month("2020-01"), last: month("2020-12")))))
+            }
+        }
         for item in Statistic.standard {
             screens.append(screen(String(format: "sample-%02d-%@-range", item.number, item.id),
                                   await model(sample.store, sampleId, "Sample", item.id, range: range, isSample: true)))
@@ -464,6 +489,19 @@ enum ScreenRenderer {
         screens.append(Screen(name: "lightroom-cameras-safelight", size: window,
                               view: AnyView(StatisticsView(model: await model(1))), accent: safelight.colors))
         return screens
+    }
+
+    /// Invented items for a rendered screen.
+    struct ListedSource: LibrarySource {
+        static let kind = "render-list"
+        var displayName = "Listed"
+        var location = "listed"
+        let items: [MediaItem]
+
+        func scan(_ emit: (MediaItem) throws -> Void) throws -> Int {
+            for item in items { try emit(item) }
+            return items.count
+        }
     }
 
     enum RenderError: Error {

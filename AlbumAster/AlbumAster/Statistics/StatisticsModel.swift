@@ -62,8 +62,23 @@ final class StatisticsModel {
     /// Sources in the store; none means nothing has been scanned yet.
     private(set) var sourceCount = 0
 
+    /// A range is set and the statistic has no photos inside it (M14-04).
+    func isEmptyRange(_ summary: StatisticSummary) -> Bool {
+        filters.dateRange != nil && summary.total + summary.unknown == 0 && sourceCount > 0
+    }
+
+    /// Photos with no date, which are outside every range: the line under the totals.
+    var undatedOutside: Int? {
+        filters.dateRange != nil && histogram.undated > 0 ? histogram.undated : nil
+    }
+
     /// Why a chart has nothing to draw, in plain words.
-    func emptyReason(for statistic: Statistic) -> String {
+    func emptyReason(for statistic: Statistic, summary: StatisticSummary? = nil) -> String {
+        if let summary, isEmptyRange(summary), !scanInProgress {
+            if lens != nil, statistic.id == "focalLengths" { return "No photos with this lens in this range." }
+            if statistic.id == "phoneCameras", rangeCount > 0 { return "None of the photos in this range were taken with a phone." }
+            return "No photos in this range"
+        }
         if sourceCount == 0 { return "No source yet. Add a Lightroom library, Apple Photos or a folder on the sources screen." }
         if scanInProgress { return "Still scanning. This chart fills in when the scan has read the photos." }
         if lens != nil, statistic.id == "focalLengths" { return "No photos with this lens have a focal length." }
@@ -209,7 +224,10 @@ final class StatisticsModel {
             unranged.lens = nil
             unranged.dateRange = nil
             let photoCount = Self.photoCount(store: store, filters: filters)
-            return Loaded(groups: groups, countedBy: countedBy,
+            // The lens picker lists every lens of the source, whatever the range (M14-04).
+            let allLenses = filters.dateRange == nil ? groups["lenses"] ?? []
+                : (try? statistics.groupedCounts(.lensName, filters: unranged)) ?? []
+            return Loaded(groups: groups, countedBy: countedBy, allLenses: allLenses,
                           // Colours hold still whatever the range: a lens keeps its brand's colour.
                           lensBrands: (try? statistics.lensBrands(filters: unranged)) ?? [:],
                           photoCount: photoCount,
@@ -237,7 +255,7 @@ final class StatisticsModel {
             headerCoverage = result.coverage
             brandOrder = result.brandOrder
             histogram = result.histogram
-            lenses = (result.groups["lenses"] ?? []).filter { !$0.isUnknown }
+            lenses = result.allLenses.filter { !$0.isUnknown }
             if self.lens != nil { lensCropFactor = result.lensCropFactor }
         }
     }
@@ -245,6 +263,7 @@ final class StatisticsModel {
     private struct Loaded: Sendable {
         var groups: [String: [GroupCount]]
         var countedBy: [String: String]
+        var allLenses: [GroupCount]
         var lensBrands: [String: String]
         var photoCount: Int
         var rangeCount: Int

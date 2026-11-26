@@ -7,6 +7,8 @@ struct AlbumAsterApp: App {
     @State private var appearance = Appearance(defaults: LaunchEnvironment.defaults)
 
     init() {
+        // M14-01: before anything opens the store.
+        SingleInstanceGuard.enforce()
         Typography.registerFonts()
     }
 

@@ -75,6 +75,8 @@ cd AsterCore
 swift test
 ```
 
+Only one Album Aster runs at a time, whichever copy (App Store or direct download) is started. `scripts/test-single-instance.sh` starts the built app twice and checks that one process is left, the first one, frontmost; quit any running copy first.
+
 The tests use a small synthetic Lightroom library in `AsterCore/Tests/AsterCoreTests/Fixtures` and image files they generate themselves. No real photos or catalogs are in the repository.
 
 ## Render screenshots

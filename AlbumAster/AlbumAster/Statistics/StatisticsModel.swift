@@ -5,10 +5,13 @@ import SwiftUI
 /// The numbers behind the statistics screen for one source: grouped counts
 /// for every statistic, worked out off the main thread, plus which statistic
 /// and chart style are showing and what the pointer is over.
+///
+/// Everything that narrows the numbers lives in one `FilterSet` (M14-03): the
+/// source, the lens picked on Focal lengths and the date range.
 @MainActor @Observable
 final class StatisticsModel {
     let store: MediaStore
-    /// One source, or `nil` for all sources.
+    /// One source, or `nil` for all sources: which screen this is.
     let sourceId: Int64?
     let sourceName: String
     /// The invented sample library: every screen says so (M6-02).
@@ -21,15 +24,36 @@ final class StatisticsModel {
     }
     /// The key under the pointer, in the list or the chart.
     var hoveredKey: String?
+
+    /// The source, lens and date range every count is made with. For All
+    /// sources the source IDs are refreshed at every load, as sources come and go.
+    private(set) var filters: FilterSet
+
     /// One lens for the focal lengths statistic; `nil` is all lenses.
     var lens: String? {
-        didSet { if lens != oldValue { Task { await loadFocalLengths() } } }
+        get { filters.lens }
+        set {
+            guard newValue != filters.lens else { return }
+            filters.lens = newValue
+            Task { await loadFocalLengths() }
+        }
     }
 
+    /// The date range (M14-03); `nil` is all time.
+    var dateRange: DateRange? { filters.dateRange }
+
     private(set) var groups: [String: [GroupCount]] = [:]
+    /// The dimension each statistic's groups were counted by: Years is counted
+    /// by month or by year depending on the range.
+    private var countedBy: [String: String] = [:]
     private(set) var lensBrands: [String: String] = [:]
     /// Clean brands, largest first: the order brand colours are handed out in.
     private(set) var brandOrder: [String] = []
+    /// Photos per month over the source, for the range's track. Ignores the
+    /// lens and the range, so it never changes while a handle moves.
+    private(set) var histogram = MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
+    /// Photos inside the range: the band's count. Equal to `photoCount` with no range.
+    private(set) var rangeCount = 0
     /// Set by the window while a scan that feeds this view is still running.
     var scanInProgress = false
     /// Set by the window while this view's results are still growing (a first
@@ -81,8 +105,10 @@ final class StatisticsModel {
         self.sourceName = sourceName
         self.isSample = isSample
         self.photoCount = photoCount
+        self.rangeCount = photoCount
         self.selected = selected
         self.defaults = defaults
+        filters = FilterSet(sourceIds: sourceId.map { [$0] })
     }
 
     private var loading: Task<Void, Never>?
@@ -96,9 +122,9 @@ final class StatisticsModel {
     }
 
     /// One source, or all sources except the sample library.
-    nonisolated private static func filters(store: MediaStore, sourceId: Int64?) -> FilterSet {
-        if let sourceId { return FilterSet(sourceIds: [sourceId]) }
-        return (try? FilterSet.allSources(in: store)) ?? FilterSet(sourceIds: [])
+    nonisolated private static func sources(store: MediaStore, sourceId: Int64?) -> Set<Int64> {
+        if let sourceId { return [sourceId] }
+        return (try? FilterSet.allSources(in: store))?.sourceIds ?? []
     }
 
     /// Every full load takes a number. A load, re-count or lens change keeps
@@ -108,73 +134,125 @@ final class StatisticsModel {
     /// The same for re-counts among themselves.
     private var liveSerial = 0
 
+    /// The dimension `statistic` is counted by with `filters` on `histogram`:
+    /// Years by month for a range of 24 months or fewer (M14-02).
+    nonisolated static func dimension(of statistic: Statistic, filters: FilterSet, histogram: MonthHistogram) -> AsterCore.Dimension {
+        if statistic.fillsYearGaps, let range = filters.dateRange, range.showsMonths(in: histogram) { return .month }
+        return statistic.dimension(lens: statistic.id == "focalLengths" ? filters.lens : nil)
+    }
+
+    /// What one statistic's count needs: the groups, by its dimension, with the
+    /// lens only where it applies.
+    nonisolated private static func count(_ statistic: Statistic, filters: FilterSet, histogram: MonthHistogram,
+                                          statistics: Statistics) -> (groups: [GroupCount], dimension: String) {
+        var filters = filters
+        if statistic.id != "focalLengths" { filters.lens = nil }
+        let dimension = dimension(of: statistic, filters: filters, histogram: histogram)
+        let groups = (try? statistics.groupedCounts(dimension, measure: statistic.measure, filters: filters)) ?? []
+        return (groups, dimension.id)
+    }
+
+    /// Photos inside the range: every dated photo in it, of every kind counted.
+    nonisolated private static func rangeCount(store: MediaStore, filters: FilterSet, photoCount: Int) -> Int {
+        guard filters.dateRange != nil else { return photoCount }
+        var filters = filters
+        filters.lens = nil
+        return ((try? Statistics(store: store).groupedCounts(.year, filters: filters)) ?? []).reduce(0) { $0 + Int($1.value) }
+    }
+
     /// Loads every statistic, the one showing first. Safe to await before
-    /// rendering. Also the reload when a scan ends: the selected statistic,
-    /// chart style and lens stay, and the change is animated.
+    /// rendering. Also the reload when a scan ends or a range is let go: the
+    /// selected statistic, chart style and lens stay, and the change is animated.
     func load() async {
         serial += 1
         let mine = serial
-        let store = store, sourceId = sourceId, lens = lens
-        let filters = await Task.detached { Self.filters(store: store, sourceId: sourceId) }.value
+        let store = store, sourceId = sourceId
+        let ids = await Task.detached { Self.sources(store: store, sourceId: sourceId) }.value
+        guard mine == serial else { return }
+        filters.sourceIds = ids
+        let filters = filters
         let first = selected
         let firstLoad = groups.isEmpty
         if firstLoad {
             // The statistic on screen and the brand ranking, so the chart draws at once.
-            let (firstGroups, allBrands) = await Task.detached(priority: .userInitiated) { () -> ([GroupCount], [String]) in
+            let quick = await Task.detached(priority: .userInitiated) { () -> (MonthHistogram, (groups: [GroupCount], dimension: String), [String]) in
                 let statistics = Statistics(store: store)
                 // Brand colours come from the ranking of all real sources together, so a
                 // brand has one colour whichever source is open.
                 let allBrands = (try? statistics.brandOrder()) ?? []
-                let groups = (try? statistics.groupedCounts(first.dimension(lens: nil), measure: first.measure, filters: filters)) ?? []
-                return (groups, allBrands)
+                let histogram = (try? statistics.monthHistogram(filters: filters)) ?? MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
+                return (histogram, Self.count(first, filters: filters, histogram: histogram, statistics: statistics), allBrands)
             }.value
             guard mine == serial else { return }
-            brandOrder = allBrands
-            if groups.isEmpty, first.id != "focalLengths" || lens == nil { groups[first.id] = firstGroups }
+            brandOrder = quick.2
+            histogram = quick.0
+            if groups.isEmpty {
+                groups[first.id] = quick.1.groups
+                countedBy[first.id] = quick.1.dimension
+            }
         }
         let result = await Task.detached(priority: .userInitiated) { () -> Loaded in
             let statistics = Statistics(store: store)
+            let histogram = (try? statistics.monthHistogram(filters: filters)) ?? MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
             var groups: [String: [GroupCount]] = [:]
+            var countedBy: [String: String] = [:]
             for statistic in Statistic.standard {
-                groups[statistic.id] = (try? statistics.groupedCounts(statistic.dimension(lens: nil), measure: statistic.measure, filters: filters)) ?? []
+                let counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
+                groups[statistic.id] = counted.groups
+                countedBy[statistic.id] = counted.dimension
             }
             var crop: Double?
-            if let lens, let focal = Statistic.standard.first(where: { $0.id == "focalLengths" }) {
-                var lensFilters = filters
-                lensFilters.lens = lens
-                groups[focal.id] = (try? statistics.groupedCounts(focal.dimension(lens: lens), measure: focal.measure, filters: lensFilters)) ?? []
-                crop = try? statistics.cropFactor(forLens: lens, filters: lensFilters)
+            if let lens = filters.lens {
+                crop = try? statistics.cropFactor(forLens: lens, filters: filters)
             }
-            return Loaded(groups: groups, lensBrands: (try? statistics.lensBrands(filters: filters)) ?? [:],
-                          photoCount: Self.photoCount(store: store, filters: filters),
+            var unranged = filters
+            unranged.lens = nil
+            unranged.dateRange = nil
+            let photoCount = Self.photoCount(store: store, filters: filters)
+            return Loaded(groups: groups, countedBy: countedBy,
+                          // Colours hold still whatever the range: a lens keeps its brand's colour.
+                          lensBrands: (try? statistics.lensBrands(filters: unranged)) ?? [:],
+                          photoCount: photoCount,
+                          rangeCount: Self.rangeCount(store: store, filters: filters, photoCount: photoCount),
                           brandOrder: (try? statistics.brandOrder()) ?? [],
                           sourceCount: ((try? store.sources()) ?? []).count,
-                          coverage: Self.coverage(store: store, sourceId: sourceId), lensCropFactor: crop)
+                          coverage: Self.coverage(store: store, sourceId: sourceId), lensCropFactor: crop,
+                          histogram: histogram)
         }.value
         guard mine == serial else { return }
         var loaded = result.groups
+        var loadedBy = result.countedBy
         // The lens changed while counting: its own reload has the right focal lengths.
-        if self.lens != lens { loaded["focalLengths"] = groups["focalLengths"] }
+        if self.lens != filters.lens {
+            loaded["focalLengths"] = groups["focalLengths"]
+            loadedBy["focalLengths"] = countedBy["focalLengths"]
+        }
         withAnimation(firstLoad ? nil : Self.change) {
             groups = loaded
+            countedBy = loadedBy
             lensBrands = result.lensBrands
             photoCount = result.photoCount
+            rangeCount = result.rangeCount
             sourceCount = result.sourceCount
             headerCoverage = result.coverage
             brandOrder = result.brandOrder
+            histogram = result.histogram
             lenses = (result.groups["lenses"] ?? []).filter { !$0.isUnknown }
-            if lens != nil { lensCropFactor = result.lensCropFactor }
+            if self.lens != nil { lensCropFactor = result.lensCropFactor }
         }
     }
 
     private struct Loaded: Sendable {
         var groups: [String: [GroupCount]]
+        var countedBy: [String: String]
         var lensBrands: [String: String]
         var photoCount: Int
+        var rangeCount: Int
         var brandOrder: [String]
         var sourceCount: Int
         var coverage: ApplePhotosHeaderPass.Coverage?
         var lensCropFactor: Double?
+        var histogram: MonthHistogram
     }
 
     /// How a re-counted chart moves to its new numbers.
@@ -191,6 +269,103 @@ final class StatisticsModel {
               sourceId == nil || sourceId == photos.id else { return nil }
         return try? ApplePhotosHeaderPass.coverage(store: store, sourceId: photos.id)
     }
+
+    // MARK: the date range (M14-03)
+
+    /// While a handle moves the statistic showing re-counts at most this often.
+    private var rangeThrottle = RefreshThrottle(interval: .milliseconds(100))
+    private var rangeTrailing: Task<Void, Never>?
+    /// How long the last re-count while dragging took, for the report.
+    private(set) var lastRecount: Duration?
+
+    /// Moves the range. While a handle is dragged (`final == false`) only the
+    /// statistic showing and the count re-count, at most about ten times a
+    /// second; letting go (`final`) counts everything once more.
+    func setRange(_ range: DateRange?, final: Bool) {
+        let range = range.flatMap { $0.clamped(to: histogram) }
+        if range != filters.dateRange {
+            filters.dateRange = range
+        }
+        if final {
+            rangeTrailing?.cancel()
+            rangeTrailing = nil
+            _ = rangeThrottle.scanEnded(at: .now)
+            Task { await load() }
+            return
+        }
+        switch rangeThrottle.changed(at: .now) {
+        case .now:
+            Task { await recountForRange() }
+        case .after(let wait):
+            rangeTrailing = Task { [weak self] in
+                try? await Task.sleep(for: wait)
+                guard let self, !Task.isCancelled else { return }
+                self.rangeThrottle.scheduledRefreshRan(at: .now)
+                await self.recountForRange()
+            }
+        case .alreadyScheduled:
+            break
+        }
+    }
+
+    /// Sets the range and counts everything for it; for rendering and launch.
+    func applyRange(_ range: DateRange?) async {
+        if histogram.isEmpty { await load() }
+        filters.dateRange = range.flatMap { $0.clamped(to: histogram) }
+        await load()
+    }
+
+    /// Double-click on the track, or Reset: back to all time.
+    func resetRange() { setRange(nil, final: true) }
+
+    /// The statistic showing and the band's count, for the range as it is now.
+    private func recountForRange() async {
+        guard !groups.isEmpty else { return }
+        let mine = serial
+        liveSerial += 1
+        let myLive = liveSerial
+        let store = store, statistic = selected, filters = filters, histogram = histogram, photoCount = photoCount
+        let start = ContinuousClock.now
+        let result = await Task.detached(priority: .userInitiated) { () -> ((groups: [GroupCount], dimension: String), Int) in
+            let counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: Statistics(store: store))
+            return (counted, Self.rangeCount(store: store, filters: filters, photoCount: photoCount))
+        }.value
+        lastRecount = ContinuousClock.now - start
+        guard mine == serial, myLive == liveSerial, filters == self.filters else { return }
+        groups[statistic.id] = result.0.groups
+        countedBy[statistic.id] = result.0.dimension
+        rangeCount = result.1
+    }
+
+    #if DEBUG
+    /// M14-03: how long one re-count while a handle moves takes (the statistic
+    /// showing and the band's count), for every statistic, over a range of
+    /// `months` months ending a year before the newest photo. Median of `runs`.
+    nonisolated static func timeRecounts(store: MediaStore, sourceId: Int64?, months: Int = 24, runs: Int = 7) -> String {
+        var filters = FilterSet(sourceIds: sources(store: store, sourceId: sourceId))
+        let statistics = Statistics(store: store)
+        guard let histogram = try? statistics.monthHistogram(filters: filters), let end = histogram.end else { return "no dated photos" }
+        let photos = photoCount(store: store, filters: filters)
+        filters.dateRange = DateRange(first: end.advanced(by: -(months + 11)), last: end.advanced(by: -12))
+        var lines = ["range \(filters.dateRange!.first!.key) to \(filters.dateRange!.last!.key), \(photos) photos in the source"]
+        for statistic in Statistic.standard {
+            var times: [Duration] = []
+            var counted = 0
+            for _ in 0..<runs {
+                let start = ContinuousClock.now
+                counted = count(statistic, filters: filters, histogram: histogram, statistics: statistics).groups.count
+                _ = rangeCount(store: store, filters: filters, photoCount: photos)
+                times.append(ContinuousClock.now - start)
+            }
+            times.sort()
+            lines.append("\(statistic.id): median \(times[runs / 2]), slowest \(times[runs - 1]), \(counted) groups")
+        }
+        let start = ContinuousClock.now
+        _ = try? statistics.monthHistogram(filters: filters)
+        lines.append("histogram: \(ContinuousClock.now - start)")
+        return lines.joined(separator: "\n")
+    }
+    #endif
 
     // MARK: live refresh while a scan runs (M10-01)
 
@@ -223,47 +398,64 @@ final class StatisticsModel {
         await load()
     }
 
-    /// Re-counts only the statistic on screen, with the photo count and
-    /// camera-details coverage; the others are counted when picked or when the scan ends.
+    /// Re-counts only the statistic on screen, with the photo count, the
+    /// range's track and camera-details coverage; the others are counted when
+    /// picked or when the scan ends.
     func refreshLive() async {
         guard !groups.isEmpty else { return await load() }
         let mine = serial
         liveSerial += 1
         let myLive = liveSerial
-        let store = store, sourceId = sourceId, statistic = selected, lens = statistic.id == "focalLengths" ? lens : nil
-        let result = await Task.detached(priority: .userInitiated) { () -> ([GroupCount], Int, ApplePhotosHeaderPass.Coverage?, Int) in
-            var filters = Self.filters(store: store, sourceId: sourceId)
-            filters.lens = lens
-            let groups = (try? Statistics(store: store).groupedCounts(statistic.dimension(lens: lens), measure: statistic.measure, filters: filters)) ?? []
-            filters.lens = nil
-            return (groups, Self.photoCount(store: store, filters: filters), Self.coverage(store: store, sourceId: sourceId),
-                    ((try? store.sources()) ?? []).count)
+        let store = store, sourceId = sourceId, statistic = selected
+        var filters = filters
+        filters.sourceIds = await Task.detached { Self.sources(store: store, sourceId: sourceId) }.value
+        let asked = filters
+        let result = await Task.detached(priority: .userInitiated) { () -> Refreshed in
+            let statistics = Statistics(store: store)
+            let histogram = (try? statistics.monthHistogram(filters: filters)) ?? MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
+            let counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
+            let photoCount = Self.photoCount(store: store, filters: filters)
+            return Refreshed(counted: counted, photoCount: photoCount,
+                             rangeCount: Self.rangeCount(store: store, filters: filters, photoCount: photoCount),
+                             coverage: Self.coverage(store: store, sourceId: sourceId),
+                             sourceCount: ((try? store.sources()) ?? []).count, histogram: histogram)
         }.value
-        guard mine == serial, myLive == liveSerial, lens == (statistic.id == "focalLengths" ? self.lens : nil) else { return }
+        guard mine == serial, myLive == liveSerial, asked.lens == self.filters.lens, asked.dateRange == self.filters.dateRange else { return }
+        self.filters.sourceIds = asked.sourceIds
         withAnimation(Self.change) {
-            groups[statistic.id] = result.0
-            photoCount = result.1
-            headerCoverage = result.2
-            sourceCount = result.3
+            groups[statistic.id] = result.counted.groups
+            countedBy[statistic.id] = result.counted.dimension
+            photoCount = result.photoCount
+            rangeCount = result.rangeCount
+            headerCoverage = result.coverage
+            sourceCount = result.sourceCount
+            histogram = result.histogram
         }
+    }
+
+    private struct Refreshed: Sendable {
+        var counted: (groups: [GroupCount], dimension: String)
+        var photoCount: Int
+        var rangeCount: Int
+        var coverage: ApplePhotosHeaderPass.Coverage?
+        var sourceCount: Int
+        var histogram: MonthHistogram
     }
 
     /// Reloads the focal lengths statistic for the picked lens.
     func loadFocalLengths() async {
         guard let statistic = Statistic.standard.first(where: { $0.id == "focalLengths" }) else { return }
         let mine = serial
-        let store = store, sourceId = sourceId
-        var filters = await Task.detached { Self.filters(store: store, sourceId: sourceId) }.value
-        filters.lens = lens
-        let lens = lens
-        let (groups, crop) = await Task.detached(priority: .userInitiated) { () -> ([GroupCount], Double?) in
+        let store = store, filters = filters, histogram = histogram
+        let (counted, crop) = await Task.detached(priority: .userInitiated) { () -> ((groups: [GroupCount], dimension: String), Double?) in
             let statistics = Statistics(store: store)
-            let groups = (try? statistics.groupedCounts(statistic.dimension(lens: lens), measure: statistic.measure, filters: filters)) ?? []
-            let crop = lens.flatMap { try? statistics.cropFactor(forLens: $0, filters: filters) }
-            return (groups, crop)
+            let counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
+            let crop = filters.lens.flatMap { try? statistics.cropFactor(forLens: $0, filters: filters) }
+            return (counted, crop)
         }.value
-        guard mine == serial else { return }
-        self.groups[statistic.id] = groups
+        guard mine == serial, filters.lens == self.filters.lens else { return }
+        groups[statistic.id] = counted.groups
+        countedBy[statistic.id] = counted.dimension
         lensCropFactor = crop
     }
 
@@ -287,13 +479,25 @@ final class StatisticsModel {
     /// Bumped when a stored choice changes, so views re-read it.
     private(set) var revision = 0
 
+    /// The statistic as it is drawn: Years becomes Month for a short range.
+    func shown(_ statistic: Statistic) -> Statistic {
+        if statistic.fillsYearGaps, countedBy[statistic.id] == Dimension.month.id { return statistic.byMonth() }
+        return statistic
+    }
+
     func summary(for statistic: Statistic) -> StatisticSummary? {
         _ = revision
         guard let groups = groups[statistic.id] else { return nil }
+        let shown = shown(statistic)
+        // With a range, Years folds only what lies before the track, and by month fills the whole range.
+        var timeAxis: TimeAxis?
+        if statistic.fillsYearGaps, let range = filters.dateRange, let start = histogram.start {
+            timeAxis = TimeAxis(start: start, months: shown.dimension.id == Dimension.month.id ? range.resolved(in: histogram) : nil)
+        }
         // Summarised by the dimension actually counted: with all lenses, focal
         // lengths are 35mm equivalents and their long tail folds (M6-06).
-        return StatisticSummary(groups: groups, statistic: statistic.withDimension(statistic.dimension(lens: lens)),
-                                chart: chartStyle(for: statistic))
+        let counted = shown.dimension.id == Dimension.month.id ? shown : shown.withDimension(statistic.dimension(lens: lens))
+        return StatisticSummary(groups: groups, statistic: counted, chart: chartStyle(for: statistic), timeAxis: timeAxis)
     }
 
     var isLoaded: Bool { !groups.isEmpty }

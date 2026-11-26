@@ -251,7 +251,8 @@ public enum AxisTails {
 
 /// A statistic's numbers, ready to draw.
 public struct StatisticSummary: Sendable, Hashable {
-    /// Largest first: at most `listLimit` rows, then "Smaller items".
+    /// Largest first. A ranking folds where its chart does; anything else
+    /// keeps `listLimit` rows, then "Smaller items".
     public let listRows: [SummaryRow]
     /// In the chart's order: largest first, or key order for ordered dimensions.
     public let chartRows: [SummaryRow]
@@ -272,7 +273,7 @@ public struct StatisticSummary: Sendable, Hashable {
 
     /// Slices in a pie, including "Other".
     public static let maxPieSlices = 8
-    /// Rows in the list before the rest fold.
+    /// Rows in the list before the rest fold, for statistics drawn in key order.
     public static let listLimit = 7
 
     /// `timeAxis` is given for Years while a date range is set (M14-02); with
@@ -306,8 +307,9 @@ public struct StatisticSummary: Sendable, Hashable {
         let tail = largestFirst.filter { pinned.contains($0.key) }
         let keep = min(Self.listLimit, topN ?? Self.listLimit) - tail.count
         let top = folded(ranked, keep: keep)
-        listRows = top.filter { !$0.isOther } + tail.map { row($0.key, Int($0.value)) } + top.filter(\.isOther)
+        let listed = top.filter { !$0.isOther } + tail.map { row($0.key, Int($0.value)) } + top.filter(\.isOther)
 
+        let chartRows: [SummaryRow]
         switch chart {
         case .pie:
             chartRows = folded(largestFirst, keep: min(Self.maxPieSlices - 1, topN ?? Self.maxPieSlices - 1))
@@ -326,5 +328,10 @@ public struct StatisticSummary: Sendable, Hashable {
             }
             chartRows = rows
         }
+        self.chartRows = chartRows
+        // A ranking's list folds where its chart does (M14-03): the list scrolls,
+        // so it no longer stops at seven. Timelines and focal buckets draw every
+        // value, so their list keeps the seven largest and folds the rest.
+        listRows = statistic.dimension.ordering == .countDescending ? chartRows : listed
     }
 }

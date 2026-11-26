@@ -22,7 +22,7 @@ public struct SourceRecord: Sendable, Hashable {
 /// The local media store: one SQLite database holding every imported item.
 /// Statistics read only from here, so the app and `aster-scan` always agree.
 public final class MediaStore: Sendable {
-    public static let latestSchemaVersion = 1
+    public static let latestSchemaVersion = 2
 
     /// Items are inserted this many per prepared-statement batch before the
     /// next batch starts; all batches of one import share one transaction.
@@ -51,6 +51,14 @@ public final class MediaStore: Sendable {
     init(writer: any DatabaseWriter) throws {
         self.writer = writer
         try Self.migrator.migrate(writer)
+        // 1.0.0 shares the store (App Store and direct copies on one Mac) and
+        // writes no capture month: fill in any it left empty.
+        try writer.write { db in
+            try db.execute(sql: """
+                UPDATE media_item SET capture_month = \(Self.captureMonthSQL("capture_date"))
+                WHERE capture_month IS NULL AND (\(Self.captureMonthSQL("capture_date"))) IS NOT NULL
+                """)
+        }
     }
 
     // MARK: schema
@@ -141,7 +149,43 @@ public final class MediaStore: Sendable {
                 ) WITHOUT ROWID;
                 """)
         }
+        // M14-03: the capture month as its own column, indexed, so a date range
+        // reads only the photos inside it. Filled here for stores from 1.0.0 by
+        // the same rule `captureMonth(_:)` applies to every import.
+        migrator.registerMigration("v2") { db in
+            try db.execute(sql: """
+                ALTER TABLE media_item ADD COLUMN capture_month TEXT;
+                UPDATE media_item SET capture_month = \(Self.captureMonthSQL("capture_date"));
+                CREATE INDEX media_item_month ON media_item(source_id, media_kind, capture_month);
+                """)
+        }
         return migrator
+    }
+
+    /// The month a capture date falls in, "2019-03", or `nil` when it has no
+    /// usable year (four digits, 1975 or later). A month that cannot be read
+    /// counts as January. Years after the current one are stored as they are;
+    /// the statistics leave them undated.
+    public static func captureMonth(_ date: String?) -> String? {
+        guard let date else { return nil }
+        let bytes = Array(date.utf8)
+        func digit(_ i: Int) -> Int? { i < bytes.count && (48...57).contains(bytes[i]) ? Int(bytes[i]) - 48 : nil }
+        guard let a = digit(0), let b = digit(1), let c = digit(2), let d = digit(3) else { return nil }
+        let year = a * 1000 + b * 100 + c * 10 + d
+        guard year >= 1975 else { return nil }
+        var month = 1
+        if let tens = digit(5), tens <= 1, let units = digit(6), (1...12).contains(tens * 10 + units) { month = tens * 10 + units }
+        return String(format: "%04d-%02d", year, month)
+    }
+
+    /// `captureMonth(_:)` in SQL, over the column `date`.
+    static func captureMonthSQL(_ date: String) -> String {
+        """
+        CASE WHEN substr(\(date), 1, 4) GLOB '[0-9][0-9][0-9][0-9]' AND CAST(substr(\(date), 1, 4) AS INTEGER) >= 1975
+             THEN substr(\(date), 1, 4) || '-' ||
+                  CASE WHEN substr(\(date), 6, 2) GLOB '[0-1][0-9]' AND substr(\(date), 6, 2) BETWEEN '01' AND '12'
+                       THEN substr(\(date), 6, 2) ELSE '01' END END
+        """
     }
 
     /// The number of schema migrations applied to this store.
@@ -434,8 +478,8 @@ private struct ItemInserter {
     init(db: Database, sourceId: Int64) throws {
         self.db = db
         self.sourceId = sourceId
-        let placeholders = Array(repeating: "?", count: ItemColumns.names.count + 1).joined(separator: ", ")
-        insertItem = try db.cachedStatement(sql: "INSERT INTO media_item (source_id, \(ItemColumns.list)) VALUES (\(placeholders))")
+        let placeholders = Array(repeating: "?", count: ItemColumns.names.count + 2).joined(separator: ", ")
+        insertItem = try db.cachedStatement(sql: "INSERT INTO media_item (source_id, \(ItemColumns.list), capture_month) VALUES (\(placeholders))")
         insertAlbum = try db.cachedStatement(sql: "INSERT OR IGNORE INTO album (source_id, name) VALUES (?, ?)")
         selectAlbum = try db.cachedStatement(sql: "SELECT id FROM album WHERE source_id = ? AND name = ?")
         insertItemAlbum = try db.cachedStatement(sql: "INSERT OR IGNORE INTO item_album (item_id, album_id) VALUES (?, ?)")
@@ -446,7 +490,8 @@ private struct ItemInserter {
 
     func insert(_ items: [MediaItem]) throws {
         for item in items {
-            try insertItem.execute(arguments: StatementArguments([sourceId] + ItemColumns.arguments(for: item)))
+            try insertItem.execute(arguments: StatementArguments(
+                [sourceId] + ItemColumns.arguments(for: item) + [MediaStore.captureMonth(item.captureDate)]))
             let itemId = db.lastInsertedRowID
             for album in item.albums {
                 try insertAlbum.execute(arguments: [sourceId, album])

@@ -156,22 +156,12 @@ private struct BarChartView: View {
 
     @ViewBuilder private var chart: some View {
         if horizontal {
-            Chart(input.rows) { row in
-                BarMark(x: .value("Photos", row.value), y: .value(input.statistic.headline, row.key), height: .ratio(0.72))
-                    .foregroundStyle(input.color(row))
-                    .opacity(input.isLit(row.key) ? 1 : 0.3)
+            // M14-03: the panel no longer grows with the page. Where rows are too
+            // short for a name above each bar, the names move beside the bars.
+            GeometryReader { geometry in
+                let row = (geometry.size.height - 24) / CGFloat(max(input.rows.count, 1))
+                horizontalChart(rowHeight: row, namesBeside: row < Self.rowForNameAbove)
             }
-            .chartYScale(domain: keys)
-            .chartYAxis {
-                AxisMarks { value in
-                    AxisValueLabel {
-                        Text(value.as(String.self).flatMap { labels[$0] } ?? "")
-                            .font(Typography.body(12)).foregroundStyle(Theme.panelInk)
-                    }
-                }
-            }
-            .chartXScale(domain: 0...axis.upper)
-            .chartXAxis { valueAxis }
         } else {
             Chart(input.rows) { row in
                 BarMark(x: .value(input.statistic.headline, row.key), y: .value("Photos", row.value), width: .ratio(0.72))
@@ -191,6 +181,59 @@ private struct BarChartView: View {
             .chartYScale(domain: 0...axis.upper)
             .chartYAxis { valueAxis }
         }
+    }
+
+    /// The row height below which a bar's name moves from above it to beside it.
+    static let rowForNameAbove: CGFloat = 34
+
+    private func horizontalChart(rowHeight: CGFloat, namesBeside: Bool) -> some View {
+        Chart(input.rows) { row in
+            BarMark(x: .value("Photos", row.value), y: .value(input.statistic.headline, row.key),
+                    height: .ratio(0.72))
+                .foregroundStyle(input.color(row))
+                .opacity(input.isLit(row.key) ? 1 : 0.3)
+        }
+        .chartYScale(domain: keys)
+        .chartYAxis {
+            // Beside the bars the names are drawn in the overlay below instead.
+            AxisMarks(values: namesBeside ? [] : keys) { value in
+                AxisValueLabel {
+                    Text(value.as(String.self).flatMap { labels[$0] } ?? "")
+                        .font(Typography.body(12)).foregroundStyle(Theme.panelInk)
+                }
+            }
+        }
+        .chartXScale(domain: 0...axis.upper)
+        .chartXAxis { valueAxis }
+        .chartOverlay(alignment: .topLeading) { proxy in
+            // Names at the centre of each bar, to the left of the plot, in the room the padding leaves.
+            if namesBeside {
+                GeometryReader { geometry in
+                    if let plot = proxy.plotFrame.map({ geometry[$0] }) {
+                        ForEach(input.rows) { row in
+                            if let y = proxy.position(forY: row.key) {
+                                Text(Self.short(row.label))
+                                    .font(Typography.body(12)).foregroundStyle(Theme.panelInk)
+                                    .lineLimit(1).fixedSize()
+                                    .frame(width: namesWidth, alignment: .trailing)
+                                    .position(x: plot.minX - 8 - namesWidth / 2, y: plot.minY + y)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.leading, namesBeside ? namesWidth + 8 : 0)
+    }
+
+    /// About how wide the longest name beside a bar is, in 12-point type.
+    private var namesWidth: CGFloat {
+        CGFloat(input.rows.map { Self.short($0.label).count }.max() ?? 0) * 6.6 + 8
+    }
+
+    /// A name beside a bar is cut to keep the bars wide: "iPhone SE (2nd gen…".
+    static func short(_ name: String, limit: Int = 22) -> String {
+        name.count <= limit ? name : String(name.prefix(limit - 1)) + "…"
     }
 
     /// Ends at the next sensible step above the largest bar.

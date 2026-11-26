@@ -43,7 +43,20 @@ import Testing
         let summary = StatisticSummary(groups: groups(pairs), statistic: cameras, chart: .bar)
         #expect(summary.chartRows.count == 13)
         #expect(summary.chartRows.last?.label == "Smaller items")
-        #expect(summary.listRows.count == 8)
+        // M14-03: the list scrolls now, so it folds where the chart does.
+        #expect(summary.listRows.count == 13)
+    }
+
+    /// M14-03: for every ranking, the list and the chart fold into "Smaller
+    /// items" at the same place, in either chart style.
+    @Test(arguments: ["brands", "cameras", "phoneCameras", "lenses", "countries"])
+    func listAndChartFoldAtTheSamePlace(id: String) {
+        let statistic = Statistic.standard.first { $0.id == id }!
+        let pairs = (1...30).map { ("Nikon · Z\($0)", 1_000 - $0) }
+        for chart in statistic.charts {
+            let summary = StatisticSummary(groups: groups(pairs), statistic: statistic, chart: chart)
+            #expect(summary.listRows.map(\.key) == summary.chartRows.map(\.key), "\(id) \(chart)")
+        }
     }
 
     @Test func orderedDimensionsKeepKeyOrderAndYearsFillGaps() {

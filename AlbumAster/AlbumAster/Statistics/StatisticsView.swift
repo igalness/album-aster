@@ -10,12 +10,18 @@ struct StatisticsView: View {
     /// Scans running for this screen's sources (M10-01), and how to stop one.
     var activities: [ScanActivity] = []
     var stop: (ScanActivity) -> Void = { _ in }
-    /// Scroll the list and chart under a pinned header; off for rendered
-    /// screenshots, which cannot scroll.
+    /// Scroll the list when its rows do not fit; off for rendered
+    /// screenshots, which cannot scroll and show the rows clipped instead.
     var scrolls = true
+    /// Rendered screenshots: show the end of a list that does not fit, as if scrolled down.
+    var listAtEnd = false
 
     @Environment(\.accentColors) private var accent
 
+    /// M14-03: a fixed layout that fills the window. The header, the strip,
+    /// the scan progress, the range band, the headline, the note and the
+    /// totals stay put; the chart panel takes the height left and draws the
+    /// whole chart; only the list scrolls, and only when its rows do not fit.
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             topBar
@@ -24,17 +30,10 @@ struct StatisticsView: View {
                 ScanProgressRow(activity: activity, others: activities.count - 1,
                                 showsName: model.sourceId == nil) { stop(activity) }
             }
+            RangeBand(model: model)
             if let summary = model.summary(for: model.selected) {
-                if scrolls {
-                    // A new scroll view per statistic, so each one opens at the top.
-                    ScrollView(.vertical) {
-                        content(summary).padding(.bottom, 4)
-                    }
-                    .scrollIndicators(.automatic)
-                    .id(model.selected.id)
-                } else {
-                    content(summary)
-                }
+                content(summary)
+                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 Text("Counting…").labelText().foregroundStyle(Theme.inkSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,30 +80,19 @@ struct StatisticsView: View {
     }
 
     private func content(_ summary: StatisticSummary) -> some View {
-        let statistic = model.selected
-        let style = model.chartStyle(for: statistic)
+        // Years with a short range is drawn by month (M14-02).
+        let statistic = model.shown(model.selected)
+        let style = model.chartStyle(for: model.selected)
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
         let colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
         return HStack(alignment: .top, spacing: 32) {
-            StatisticList(model: model, statistic: statistic, summary: summary, colors: colors, addICloudDetails: addICloudDetails)
+            StatisticList(model: model, statistic: statistic, summary: summary, colors: colors,
+                          addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd)
                 .frame(width: 430)
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             ChartPanel(model: model, statistic: statistic, style: style, summary: summary, colors: colors)
-                // In the scroll view the panel fills the visible height, not the content's.
-                .modifier(VisibleHeight(enabled: scrolls))
-        }
-    }
-}
-
-/// Makes a view as tall as the scroll view it sits in.
-private struct VisibleHeight: ViewModifier {
-    let enabled: Bool
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.containerRelativeFrame(.vertical, alignment: .top)
-        } else {
-            content
+                .frame(minHeight: 0, maxHeight: .infinity)
         }
     }
 }
@@ -206,6 +194,8 @@ private struct StatisticList: View {
     let summary: StatisticSummary
     let colors: [String: Color]
     var addICloudDetails: (() -> Void)?
+    var scrolls = true
+    var atEnd = false
 
     @Environment(\.accentColors) private var accent
 
@@ -235,18 +225,35 @@ private struct StatisticList: View {
             if statistic.id == "focalLengths" {
                 LensPicker(model: model)
             }
-            VStack(spacing: 0) {
-                ForEach(summary.listRows) { row in
-                    ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
-                            lensBrand: model.lensBrands[row.key], hovered: isHovered(row))
-                        .onHover { inside in
-                            if inside { model.hoveredKey = row.key } else if model.hoveredKey == row.key { model.hoveredKey = nil }
-                        }
+            // The rows as they are when they fit; otherwise the only part of the screen that scrolls.
+            ViewThatFits(in: .vertical) {
+                rows
+                if scrolls {
+                    ScrollView(.vertical) { rows }
+                        .scrollIndicators(.automatic)
+                        // A new scroll view per statistic, so each one opens at the top.
+                        .id(statistic.id)
+                } else {
+                    rows.frame(minHeight: 0, maxHeight: .infinity, alignment: atEnd ? .bottom : .top).clipped()
                 }
             }
+            .layoutPriority(1)
             VStack(spacing: 6) {
                 totalLine(model.lens == nil ? "Photos in this chart" : "Photos with this lens", summary.total)
                 if summary.unknown > 0 { totalLine(statistic.unknownLabel, summary.unknown) }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(summary.listRows) { row in
+                ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
+                        lensBrand: model.lensBrands[row.key], hovered: isHovered(row))
+                    .onHover { inside in
+                        if inside { model.hoveredKey = row.key } else if model.hoveredKey == row.key { model.hoveredKey = nil }
+                    }
             }
         }
     }
@@ -407,7 +414,7 @@ private struct ChartPanel: View {
 
     private var caption: String {
         switch (statistic.id, style) {
-        case ("years", _): return "One bar per year"
+        case ("years", _): return statistic.dimension.id == Dimension.month.id ? "One bar per month" : "One bar per year"
         case ("focalLengths", _): return model.lens == nil ? "One bar per 35mm-equivalent length" : "One bar per focal length as shot"
         case ("focalRanges", .bar): return "In focal order"
         default:

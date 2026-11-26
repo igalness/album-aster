@@ -107,19 +107,14 @@ public struct DateRange: Sendable, Hashable, Codable {
         return months.count <= Self.monthsLimit
     }
 
-    /// The SQL condition for the range over `media_item` (aliased `m`), and its arguments.
+    /// The SQL condition for the range over `media_item` (aliased `m`), and
+    /// its arguments: a range on the indexed `capture_month`, so only the
+    /// photos inside are read. Open ends run to the first and last month a
+    /// photo can be dated in.
     func condition() -> (sql: String, arguments: [String]) {
-        var parts = ["\(Dimension.monthKeyExpression) IS NOT NULL"]
-        var arguments: [String] = []
-        if let first {
-            parts.append("\(Dimension.monthKeyExpression) >= ?")
-            arguments.append(first.key)
-        }
-        if let last {
-            parts.append("\(Dimension.monthKeyExpression) <= ?")
-            arguments.append(last.key)
-        }
-        return ("(" + parts.joined(separator: " AND ") + ")", arguments)
+        let lastDated = Dimension.lastDatedMonth
+        let to = last.map { min($0.key, lastDated) } ?? lastDated
+        return ("(m.capture_month >= ? AND m.capture_month <= ?)", [first?.key ?? "1975-01", to])
     }
 }
 

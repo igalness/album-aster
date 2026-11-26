@@ -141,11 +141,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M14-03: time a re-count while a range handle moves, for All sources and each source, then quit.
+        if arguments.contains("-timeRange") {
+            Task.detached { [store = library.store] in
+                let ids: [Int64?] = [nil] + ((try? store.sources()) ?? []).map(\.id)
+                for id in ids {
+                    let name = id.map { id in (try? store.sources())?.first { $0.id == id }?.name ?? "\(id)" } ?? "All sources"
+                    FileHandle.standardError.write(Data("Album Aster: re-count \(name)\n\(StatisticsModel.timeRecounts(store: store, sourceId: id))\n".utf8))
+                }
+                exit(0)
+            }
+            return
+        }
         // Rescan the remembered library at launch, to check the bookmark needs no dialog.
         if arguments.contains("-rescanLightroom") { library.scanLightroom() }
         guard ScreenRenderer.isRequested else { return }
         ScreenRenderer.run(accent: Appearance().colors) { [library] in
-            await ScreenRenderer.reviewScreens(library: library)
+            // `-renderScreens m14` renders only the date range screens.
+            if arguments.contains("m14") { return await ScreenRenderer.dateRangeScreens(library: library) }
+            return await ScreenRenderer.reviewScreens(library: library)
         }
     }
     #endif

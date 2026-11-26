@@ -60,10 +60,82 @@ private func fullyPopulatedItem(id: String = "x1") -> MediaItem {
 @Suite struct MediaStoreTests {
     // MARK: schema
 
-    @Test func newStoreIsAtSchemaVersion1() throws {
+    @Test func newStoreIsAtSchemaVersion2() throws {
         let store = try MediaStore.inMemory()
-        #expect(try store.schemaVersion() == 1)
-        #expect(MediaStore.latestSchemaVersion == 1)
+        #expect(try store.schemaVersion() == 2)
+        #expect(MediaStore.latestSchemaVersion == 2)
+    }
+
+    // MARK: capture month (M14-03)
+
+    @Test func captureMonthFollowsTheDate() {
+        #expect(MediaStore.captureMonth("2019-03-15T10:00:00") == "2019-03")
+        #expect(MediaStore.captureMonth("2019-3-15") == "2019-01")
+        #expect(MediaStore.captureMonth("2019-00-01T00:00:00") == "2019-01")
+        #expect(MediaStore.captureMonth("2019-13-01T00:00:00") == "2019-01")
+        #expect(MediaStore.captureMonth("2019") == "2019-01")
+        #expect(MediaStore.captureMonth("1974-12-31T23:59:59") == nil)
+        #expect(MediaStore.captureMonth("0000-00-00T00:00:00") == nil)
+        #expect(MediaStore.captureMonth("20x9-03-01") == nil)
+        #expect(MediaStore.captureMonth(nil) == nil)
+        // Future years are stored; the statistics leave them undated (M14-02).
+        #expect(MediaStore.captureMonth("2099-05-01T00:00:00") == "2099-05")
+    }
+
+    @Test func importsStoreTheCaptureMonth() throws {
+        let store = try MediaStore.inMemory()
+        var dated = MediaItem(sourceItemId: "a", kind: .photo)
+        dated.captureDate = "2019-03-15T10:00:00"
+        let undated = MediaItem(sourceItemId: "b", kind: .photo)
+        try store.importSource(ListSource(location: "a", items: [dated, undated]))
+        let months = try store.writer.read { db in
+            try String?.fetchAll(db, sql: "SELECT capture_month FROM media_item ORDER BY source_item_id")
+        }
+        #expect(months == ["2019-03", nil])
+    }
+
+    /// 1.0.0 can still open the store and knows nothing of the month, so a scan it
+    /// makes leaves the column empty. Opening the store in 1.1.0 fills it in.
+    @Test func monthsLeftEmptyByAnOlderCopyAreFilledOnOpen() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let path = temp.url.appending(path: "store.sqlite").path
+        do {
+            let store = try MediaStore(path: path)
+            var item = MediaItem(sourceItemId: "a", kind: .photo)
+            item.captureDate = "2020-07-04T09:00:00"
+            try store.importSource(ListSource(location: "a", items: [item]))
+            try store.writer.write { db in try db.execute(sql: "UPDATE media_item SET capture_month = NULL") }
+        }
+        let reopened = try MediaStore(path: path)
+        let months = try reopened.writer.read { db in try String?.fetchAll(db, sql: "SELECT capture_month FROM media_item") }
+        #expect(months == ["2020-07"])
+    }
+
+    /// A 1.0.0 store opens in 1.1.0 with every month filled in by the same rule as an import.
+    @Test func aVersion1StoreGainsTheCaptureMonth() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let path = temp.url.appending(path: "store.sqlite").path
+        let dates: [String?] = ["2019-03-15T10:00:00", "2019-3-15", "2019-13-01", "1974-12-31", "0000-00-00T00:00:00", nil,
+                                "2099-05-01", "2021", "20x9-03-01", "2019-0x-01"]
+        do {
+            let queue = try DatabaseQueue(path: path)
+            try MediaStore.migrator.migrate(queue, upTo: "v1")
+            try queue.write { db in
+                try db.execute(sql: "INSERT INTO source (id, kind, name, location, imported_at) VALUES (1, 'k', 'n', 'l', 'x')")
+                for (index, date) in dates.enumerated() {
+                    try db.execute(sql: "INSERT INTO media_item (source_id, source_item_id, media_kind, capture_date) VALUES (1, ?, 'photo', ?)",
+                                   arguments: [String(format: "%02d", index), date])
+                }
+            }
+        }
+        let store = try MediaStore(path: path)
+        #expect(try store.schemaVersion() == 2)
+        let months = try store.writer.read { db in
+            try String?.fetchAll(db, sql: "SELECT capture_month FROM media_item ORDER BY source_item_id")
+        }
+        #expect(months == dates.map(MediaStore.captureMonth))
     }
 
     @Test func reopeningAFileStoreKeepsData() throws {
@@ -75,7 +147,7 @@ private func fullyPopulatedItem(id: String = "x1") -> MediaItem {
             try store.importSource(ListSource(location: "a", items: [fullyPopulatedItem()]))
         }
         let reopened = try MediaStore(path: path)
-        #expect(try reopened.schemaVersion() == 1)
+        #expect(try reopened.schemaVersion() == 2)
         #expect(try reopened.itemCount() == 1)
     }
 

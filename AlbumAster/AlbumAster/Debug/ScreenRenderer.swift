@@ -300,6 +300,74 @@ enum ScreenRenderer {
         }
     }
 
+    /// M14: the date range band and the fixed layout at the smallest window, on
+    /// the sample library (invented, so nothing personal) and, where scanned, on
+    /// All sources or the first source of the app's own store.
+    static func dateRangeScreens(library: Library) async -> [Screen] {
+        let size = ContentView.minimumSize
+        let window = CGSize(width: 1280, height: 820)
+        let defaults = UserDefaults(suiteName: "render-m14")!
+        defaults.removePersistentDomain(forName: "render-m14")
+        let sample = throwawayLibrary("m14-sample", sample: true)
+        guard let sampleId = sample.sample.record?.id else { return [] }
+        func statistic(_ id: String) -> Statistic { Statistic.standard.first { $0.id == id }! }
+        func month(_ key: String) -> Month { Month(key: key)! }
+        func model(_ store: MediaStore, _ id: Int64?, _ name: String, _ statisticId: String, range: DateRange?,
+                   isSample: Bool = false) async -> StatisticsModel {
+            let model = StatisticsModel(store: store, sourceId: id, sourceName: name, isSample: isSample,
+                                        selected: statistic(statisticId), defaults: defaults)
+            await model.load()
+            await model.applyRange(range)
+            return model
+        }
+        func screen(_ name: String, _ model: StatisticsModel, size: CGSize = size, atEnd: Bool = false) -> Screen {
+            Screen(name: "m14/\(name)", size: size, view: AnyView(StatisticsView(model: model, scrolls: false, listAtEnd: atEnd)))
+        }
+        var screens: [Screen] = []
+        let range = DateRange(first: month("2019-03"), last: month("2021-08"))
+        screens.append(screen("band-all-time", await model(sample.store, sampleId, "Sample", "cameras", range: nil, isSample: true)))
+        screens.append(screen("band-range", await model(sample.store, sampleId, "Sample", "cameras", range: range, isSample: true)))
+        screens.append(screen("band-all-time-1280", await model(sample.store, sampleId, "Sample", "brands", range: nil, isSample: true),
+                              size: window))
+        screens.append(screen("years-all-time", await model(sample.store, sampleId, "Sample", "years", range: nil, isSample: true)))
+        screens.append(screen("years-24-months", await model(sample.store, sampleId, "Sample", "years",
+                                                             range: DateRange(first: month("2022-01"), last: month("2023-12")), isSample: true)))
+        screens.append(screen("years-25-months", await model(sample.store, sampleId, "Sample", "years",
+                                                             range: DateRange(first: month("2022-01"), last: month("2024-01")), isSample: true)))
+        screens.append(screen("years-short-range", await model(sample.store, sampleId, "Sample", "years",
+                                                               range: DateRange(first: month("2021-09"), last: month("2022-08")), isSample: true)))
+        screens.append(screen("years-range-to-newest", await model(sample.store, sampleId, "Sample", "years",
+                                                                   range: DateRange(first: month("2019-03"), last: nil), isSample: true)))
+        // A phone-only statistic over months with no phone yet.
+        screens.append(screen("empty-phone-cameras", await model(sample.store, sampleId, "Sample", "phoneCameras",
+                                                                 range: DateRange(first: month("2016-01"), last: month("2016-12")), isSample: true)))
+        for item in Statistic.standard {
+            screens.append(screen(String(format: "sample-%02d-%@-range", item.number, item.id),
+                                  await model(sample.store, sampleId, "Sample", item.id, range: range, isSample: true)))
+        }
+        screens.append(screen("cameras-list-at-end", await model(sample.store, sampleId, "Sample", "cameras", range: nil, isSample: true),
+                              atEnd: true))
+        // The app's own store: All sources, else the first scanned source.
+        let own: (id: Int64?, name: String)? = library.realSources.count >= 2 ? (nil, "All sources")
+            : library.realSources.first.flatMap { state in state.record.map { ($0.id, state.name) } }
+        if let own {
+            let probe = await model(library.store, own.id, own.name, "years", range: nil)
+            if let end = probe.histogram.end {
+                let twoYears = DateRange(first: end.advanced(by: -35), last: end.advanced(by: -12))
+                for item in Statistic.standard {
+                    screens.append(screen(String(format: "own-%02d-%@-range", item.number, item.id),
+                                          await model(library.store, own.id, own.name, item.id, range: twoYears)))
+                }
+                screens.append(screen("own-band-all-time", probe))
+                screens.append(screen("own-cameras-list-at-end", await model(library.store, own.id, own.name, "cameras", range: nil),
+                                      atEnd: true))
+                screens.append(screen("own-cameras-list-at-end-1280", await model(library.store, own.id, own.name, "cameras", range: nil),
+                                      size: window, atEnd: true))
+            }
+        }
+        return screens
+    }
+
     /// The screens sent for review, from the store the app itself uses. Each
     /// is the app's own view at the window's design size (1280 × 820).
     static func reviewScreens(library: Library) async -> [Screen] {

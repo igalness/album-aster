@@ -1,3 +1,5 @@
+import Foundation
+
 // The dimensions and measures that ship. Each is one descriptor; to add one,
 // declare it in its own file and list it in `builtIn`.
 
@@ -38,14 +40,17 @@ extension Dimension {
         unknownKey: "undated", ordering: .keyAscending
     )
 
-    /// The capture month as "2019-03", NULL when undated (M14-02). A dated
-    /// photo whose month cannot be read counts in January, so every photo
-    /// with a year has a month and the two dimensions agree.
-    static let monthKeyExpression = """
-        (CASE WHEN \(isDated) THEN substr(m.capture_date, 1, 4) || '-' ||
-            CASE WHEN substr(m.capture_date, 6, 2) BETWEEN '01' AND '12' AND length(substr(m.capture_date, 6, 2)) = 2
-                 THEN substr(m.capture_date, 6, 2) ELSE '01' END END)
-        """
+    /// The last month a photo can be dated in: December of the current year,
+    /// as the Years statistic counts it.
+    static var lastDatedMonth: String { "\(Calendar.current.component(.year, from: Date()))-12" }
+
+    /// The capture month as "2019-03", NULL when undated (M14-02), from the
+    /// stored `capture_month` (M14-03): a dated photo whose month cannot be
+    /// read counts in January, so every photo with a year has a month and
+    /// the two dimensions agree.
+    static var monthKeyExpression: String {
+        "(CASE WHEN m.capture_month <= '\(lastDatedMonth)' THEN m.capture_month END)"
+    }
 
     /// Capture month, for Years with a range of 24 months or fewer (M14-02).
     public static let month = Dimension(

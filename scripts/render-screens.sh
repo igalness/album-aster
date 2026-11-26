@@ -1,7 +1,11 @@
 #!/bin/zsh
 # Renders the review screenshots from the app's own store to PNG files.
 #
-#   scripts/render-screens.sh [output folder]     (default: ../pm/m2-screens)
+#   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
+#
+# With "m14" it renders only the date range screens (band, ranges, Years by
+# month, the empty state, every statistic with a range, a list scrolled to its
+# end) into <output folder>/m14/, from the sample library and the app's store.
 #
 # Also renders the App Review screenshots into <output folder>/store/: five
 # statistics of the built-in sample library only (Brands, Focal lengths,
@@ -28,7 +32,7 @@ out=${1:-../pm/m2-screens}
 mkdir -p "$out"
 xcodebuild -project AlbumAster/AlbumAster.xcodeproj -scheme AlbumAster -configuration Debug -derivedDataPath build build \
   | grep -E " error:|BUILD (SUCCEEDED|FAILED)"
-"build/Build/Products/Debug/Album Aster.app/Contents/MacOS/Album Aster" -renderScreens 2>/dev/null | python3 -c '
+"build/Build/Products/Debug/Album Aster.app/Contents/MacOS/Album Aster" -renderScreens ${2:-} 2>/dev/null | python3 -c '
 import base64, os, sys
 out, count = sys.argv[1], 0
 for line in sys.stdin:

@@ -92,16 +92,13 @@ import Testing
         #expect(StoreLock(path: path) != nil)
     }
 
-    @Test func waitingGetsItOnceReleased() async throws {
+    @Test func waitingGetsItOnceReleased() throws {
         let path = lockPath()
         let first = try #require(StoreLock(path: path))
-        let release = Task.detached {
-            try await Task.sleep(for: .milliseconds(150))
-            first.release()
-        }
-        let second = StoreLock.acquire(path: path, waiting: .seconds(2))
+        // Released from a dispatch queue: the waiting call blocks its own thread, as at launch.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { first.release() }
+        let second = StoreLock.acquire(path: path, waiting: .seconds(5))
         #expect(second != nil)
-        try await release.value
     }
 
     @Test func waitingGivesUp() throws {

@@ -29,6 +29,12 @@ final class StatisticsModel {
     }
     /// The key under the pointer, in the list or the chart.
     var hoveredKey: String?
+    /// A range handle has keyboard focus (M17-03): the arrows and the first Escape are its.
+    var handleFocused = false
+    /// The lens list is open (M17-03): the first Escape closes it.
+    var lensListOpen = false
+    /// Something on the screen holds the keys, so Left and Right do not change statistic.
+    var keysHeld: Bool { handleFocused || lensListOpen }
 
     /// The source, lens and date range every count is made with. For All
     /// sources the source IDs are refreshed at every load, as sources come and go.

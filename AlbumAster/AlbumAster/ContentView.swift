@@ -26,6 +26,7 @@ struct ContentView: View {
     @State private var cache = StatisticsCache<StatisticsModel>()
     /// The tile the arrow keys selected on the sources grid (M17-02), still there on coming back.
     @State private var tileSelection: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -37,20 +38,26 @@ struct ContentView: View {
                     openSettings: { screen = .settings },
                     selection: $tileSelection
                 )
+                .transition(.opacity)
             case .statistics:
                 if let statistics {
                     StatisticsView(model: statistics, back: { screen = .sources },
                                    addICloudDetails: library.canAddICloudDetails ? { library.choosePhotosLibraryFile() } : nil,
                                    activities: library.activities(for: statistics.sourceId),
-                                   stop: { library.stop($0) })
+                                   stop: { library.stop($0) },
+                                   rescan: rescan(statistics.sourceId))
                         .animation(.easeInOut(duration: 0.25), value: library.activities(for: statistics.sourceId).first?.id)
+                        .transition(.opacity)
                 }
             case .settings:
                 SettingsView(appearance: appearance, back: { screen = .sources }, reset: resetEverything,
                              tilePhotosOn: library.tilePhotos.isEnabled,
                              setTilePhotos: { library.tilePhotos.setEnabled($0, sources: library.realSources, store: library.store) })
+                .transition(.opacity)
             }
         }
+        // M17-03: a short cross-fade between the grid, statistics and settings; none under Reduce Motion.
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: screen)
         .frame(minWidth: ContentView.minimumSize.width, minHeight: ContentView.minimumSize.height)
         // M11-02: after a first Apple Photos scan with many originals in iCloud, offer the Photos library file.
         .sheet(item: Binding(get: { library.iCloudOffer }, set: { if $0 == nil { library.answerICloudOffer(.notNow) } }),
@@ -108,6 +115,18 @@ struct ContentView: View {
         model.isPartial = library.activities(for: id).contains(where: \.isLive)
         statistics = model
         screen = .statistics(sourceId: id)
+    }
+
+    /// Command-R on the statistics screen (M17-03): one real source, while nothing scans.
+    /// The sample is made from code and is never rescanned; All sources has no one source.
+    private func rescan(_ id: Int64?) -> (() -> Void)? {
+        guard let id, !library.isScanning, library.headerPass.status != .running,
+              let state = library.scannedSources.first(where: { $0.record?.id == id }) else { return nil }
+        switch state.kind {
+        case .sample: return nil
+        case .applePhotos: return { library.scanApplePhotos() }
+        case .lightroom, .folder: return { library.scan(state.id) }
+        }
     }
 
     private func firstScanCompleted(_ id: String) {

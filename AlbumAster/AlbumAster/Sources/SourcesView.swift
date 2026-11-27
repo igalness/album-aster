@@ -46,7 +46,7 @@ struct SourcesView: View {
         .background(Theme.ground)
         .foregroundStyle(Theme.ink)
         // M17-02: arrows move a visible selection between tiles; Return does what a click does.
-        .focusable()
+        .focusable(interactions: .edit)
         .focusEffectDisabled()
         .focused($focused)
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return]) { press in

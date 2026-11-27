@@ -1,0 +1,81 @@
+import AsterCore
+import SwiftUI
+
+/// What the statistics screen offers the keyboard and the View menu (M17-03).
+/// The screen publishes it while it shows and no sheet is up; each action is
+/// `nil` where it does not apply, and the menu item is then disabled.
+struct StatisticsCommands {
+    let back: () -> Void
+    let selected: Statistic
+    let select: (Statistic) -> Void
+    /// Left and Right change statistic; not while a range handle has the keys or the lens list is open.
+    let arrowsFree: Bool
+    /// Pie and bars, where the statistic can be drawn both ways.
+    let toggleChart: (() -> Void)?
+    /// A date range is set.
+    let resetRange: (() -> Void)?
+    /// One source, not the sample, and nothing scanning.
+    let rescan: (() -> Void)?
+    /// The statistic has something to draw.
+    let copyShareImage: (() -> Void)?
+    let openShareSheet: (() -> Void)?
+
+    private var index: Int { Statistic.standard.firstIndex(of: selected) ?? 0 }
+
+    /// The statistic before the one showing; `nil` at the first.
+    var previous: Statistic? { index > 0 ? Statistic.standard[index - 1] : nil }
+    /// The statistic after the one showing; `nil` at the last.
+    var next: Statistic? { index + 1 < Statistic.standard.count ? Statistic.standard[index + 1] : nil }
+}
+
+extension FocusedValues {
+    @Entry var statisticsCommands: StatisticsCommands?
+}
+
+/// The View menu's statistics items, with their shortcuts (M17-03). Escape also
+/// goes back; it is the screen's own key, so the menu shows Command-[.
+struct ViewCommands: Commands {
+    @FocusedValue(\.statisticsCommands) private var commands
+
+    private var arrowsFree: Bool { commands?.arrowsFree == true }
+
+    var body: some Commands {
+        CommandGroup(before: .toolbar) {
+            Button("Back to Sources") { commands?.back() }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(commands == nil)
+            Divider()
+            // A menu item takes its key even while disabled, so the arrows are the menu's
+            // only while they change statistic; otherwise they stay with the grid or a handle.
+            Button("Previous Statistic") { if let previous = commands?.previous { commands?.select(previous) } }
+                .keyboardShortcut(arrowsFree ? KeyboardShortcut(.leftArrow, modifiers: []) : nil)
+                .disabled(!arrowsFree || commands?.previous == nil)
+            Button("Next Statistic") { if let next = commands?.next { commands?.select(next) } }
+                .keyboardShortcut(arrowsFree ? KeyboardShortcut(.rightArrow, modifiers: []) : nil)
+                .disabled(!arrowsFree || commands?.next == nil)
+            ForEach(Statistic.standard) { statistic in
+                Button(statistic.title) { commands?.select(statistic) }
+                    .keyboardShortcut(KeyEquivalent(Character(String(statistic.number))), modifiers: .command)
+                    .disabled(commands == nil)
+            }
+            Divider()
+            Button("Switch Pie and Bars") { commands?.toggleChart?() }
+                .keyboardShortcut("e", modifiers: .command)
+                .disabled(commands?.toggleChart == nil)
+            Button("Reset Date Range") { commands?.resetRange?() }
+                .keyboardShortcut("0", modifiers: .command)
+                .disabled(commands?.resetRange == nil)
+            Button("Rescan Source") { commands?.rescan?() }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(commands?.rescan == nil)
+            Divider()
+            Button("Copy Share Image") { commands?.copyShareImage?() }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(commands?.copyShareImage == nil)
+            Button("Share Image…") { commands?.openShareSheet?() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(commands?.openShareSheet == nil)
+            Divider()
+        }
+    }
+}

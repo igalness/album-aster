@@ -113,6 +113,8 @@ struct RangeTrack {
 /// Drawn from SwiftUI shapes only, so it renders off screen as on.
 struct RangeBand: View {
     let model: StatisticsModel
+    /// Gives the keyboard back to the screen (M17-03), so the next Escape goes back.
+    var releaseFocus: () -> Void = {}
 
     @Environment(\.accentColors) private var accent
     @FocusState private var focus: Handle?
@@ -132,6 +134,7 @@ struct RangeBand: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("range")
+        .onChange(of: focus) { _, handle in model.handleFocused = handle != nil }
     }
 
     // MARK: label line
@@ -192,7 +195,8 @@ struct RangeBand: View {
                     handle(.upper, x: track.upperX(slots.upper), track: track, slots: slots)
                 }
                 .frame(height: Self.trackHeight)
-                .contentShape(Rectangle())
+                // The end handles sit half outside the track: take presses a grab's width beyond it (M17-03).
+                .contentShape(Rectangle().inset(by: -Self.grab))
                 .gesture(dragGesture(track))
                 .simultaneousGesture(TapGesture(count: 2).onEnded { model.resetRange() })
                 axis(track)
@@ -245,7 +249,8 @@ struct RangeBand: View {
         .frame(width: 16, height: Self.trackHeight)
         .contentShape(Rectangle())
         .position(x: x, y: Self.trackHeight / 2)
-        .focusable()
+        // It takes key input (the arrows), so it can hold focus whatever the keyboard navigation setting (M17-03).
+        .focusable(interactions: .edit)
         .focused($focus, equals: which)
         .focusEffectDisabled()
         .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
@@ -254,8 +259,9 @@ struct RangeBand: View {
             return .handled
         }
         .onKeyPress(.escape) {
-            // Escape gives the focus back; the next Escape is the screen's (M17).
+            // Escape gives the focus back; the next Escape is the screen's (M17-03).
             focus = nil
+            releaseFocus()
             return .handled
         }
         .accessibilityElement()

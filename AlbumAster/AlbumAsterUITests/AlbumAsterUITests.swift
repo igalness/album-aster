@@ -397,6 +397,49 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 5), "Return did not open the selected tile")
     }
 
+    /// M17-03: the statistics shortcuts. Command-number and the arrows change statistic,
+    /// stopping at the ends; a focused range handle takes the arrows and the first
+    /// Escape; Command-E switches pie and bars; Shift-Command-S opens the sheet and
+    /// Escape closes it; Escape goes back.
+    @MainActor func testStatisticsShortcuts() {
+        element("tile.trySample").click()
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
+        func selected(_ id: String) -> Bool { app.buttons["statistic.\(id)"].isSelected }
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(waitFor { selected("brands") })
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(selected("brands"), "Left at the first statistic moved")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor { selected("cameras") }, "Right did not show the next statistic")
+        app.typeKey("8", modifierFlags: .command)
+        XCTAssertTrue(waitFor { selected("countries") })
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(selected("countries"), "Right at the last statistic moved")
+        app.typeKey("1", modifierFlags: .command)
+        let pie = app.buttons["chart.pie"].isSelected
+        app.typeKey("e", modifierFlags: .command)
+        XCTAssertTrue(waitFor { self.app.buttons["chart.pie"].isSelected != pie }, "Command-E did not switch")
+        // A handle: press it (the upper one sits at the track's right end), then the arrows are its.
+        app.typeKey("2", modifierFlags: .command)
+        let label = element("range.label")
+        let before = Self.text(label)
+        element("range.upper").click()
+        app.typeKey(.leftArrow, modifierFlags: .shift)
+        XCTAssertTrue(waitFor { Self.text(label) != before }, "Shift-Left did not move the handle")
+        XCTAssertTrue(selected("cameras"), "Left with a handle focused changed statistic")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["back"].exists, "the first Escape left the screen")
+        app.typeKey("0", modifierFlags: .command)
+        XCTAssertTrue(waitFor { Self.text(label).uppercased().hasPrefix("ALL TIME") }, "Command-0 did not reset")
+        app.typeKey("s", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.buttons["share.copy"].waitForExistence(timeout: 10), "Shift-Command-S did not open the sheet")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["share.copy"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["back"].exists, "Escape on the sheet also left the screen")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitFor { !self.app.buttons["back"].exists }, "Escape did not go back")
+    }
+
     /// M16-04: on the sample library, Share image opens a sheet with a preview; Copy
     /// puts a 2400 × 1800 PNG on the clipboard; Done closes it, and so does Escape.
     @MainActor func testShareImageCopiesA2400By1800PNG() {

@@ -10,6 +10,8 @@ struct StatisticsView: View {
     /// Scans running for this screen's sources (M10-01), and how to stop one.
     var activities: [ScanActivity] = []
     var stop: (ScanActivity) -> Void = { _ in }
+    /// Rescans the open source (Command-R, M17-03); `nil` for the sample, All sources, or while a scan runs.
+    var rescan: (() -> Void)? = nil
     /// Scroll the list when its rows do not fit; off for rendered
     /// screenshots, which cannot scroll and show the rows clipped instead.
     var scrolls = true
@@ -19,6 +21,9 @@ struct StatisticsView: View {
     @Environment(\.accentColors) private var accent
     /// The Share image sheet's image while it is open (M16-03).
     @State private var share: ShareImage?
+    /// The screen itself has the keyboard (M17-03): Escape and the arrows are its own.
+    @FocusState private var screenFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// M14-03: a fixed layout that fills the window. The header, the strip,
     /// the scan progress, the range band, the headline, the note and the
@@ -32,10 +37,13 @@ struct StatisticsView: View {
                 ScanProgressRow(activity: activity, others: activities.count - 1,
                                 showsName: model.sourceId == nil) { stop(activity) }
             }
-            RangeBand(model: model)
+            RangeBand(model: model, releaseFocus: { screenFocused = true })
             if let summary = model.summary(for: model.selected) {
                 content(summary)
                     .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                    // M17-03: a short cross-fade from one statistic to the next.
+                    .id(model.selected)
+                    .transition(.opacity)
             } else {
                 Text("Counting…").labelText().foregroundStyle(Theme.inkSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -45,11 +53,53 @@ struct StatisticsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.ground)
         .foregroundStyle(Theme.ink)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.selected)
         .task { await model.loadIfNeeded() }
         .onChange(of: model.selected) { model.hoveredKey = nil }
         .sheet(item: $share) { image in
             ShareImageSheet(share: image) { share = nil }
         }
+        // M17-03: the keyboard. Escape steps out one level at a time: a focused range
+        // handle gives up the keys first (its own Escape), the open lens list closes,
+        // and then the screen goes back. The arrows go to a focused handle first.
+        .focusable(interactions: .edit)
+        .focusEffectDisabled()
+        .focused($screenFocused)
+        .onAppear { screenFocused = true }
+        .onKeyPress(.escape) {
+            if model.keysHeld {
+                model.lensListOpen = false
+                screenFocused = true
+            } else {
+                back()
+            }
+            return .handled
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            guard !model.keysHeld, let commands else { return .ignored }
+            if let next = press.key == .leftArrow ? commands.previous : commands.next { commands.select(next) }
+            return .handled
+        }
+        // The View menu's items, while no sheet is up.
+        .focusedSceneValue(\.statisticsCommands, share == nil ? commands : nil)
+    }
+
+    /// What the keyboard and the View menu can do here (M17-03).
+    private var commands: StatisticsCommands? {
+        let statistic = model.selected
+        let style = model.chartStyle(for: statistic)
+        let other: ChartStyle = style == .pie ? .bar : .pie
+        return StatisticsCommands(
+            back: back,
+            selected: statistic,
+            select: { model.selected = $0 },
+            arrowsFree: !model.keysHeld,
+            toggleChart: statistic.charts.contains(other) ? { model.setChartStyle(other, for: statistic) } : nil,
+            resetRange: model.dateRange != nil ? { model.resetRange() } : nil,
+            rescan: rescan,
+            copyShareImage: model.canShare ? { ShareImage.make(model: model, accent: accent)?.copy() } : nil,
+            openShareSheet: model.canShare ? { openShareSheet() } : nil
+        )
     }
 
     /// Opens the Share image sheet for the statistic showing (M16-03).
@@ -680,13 +730,13 @@ struct LensPicker: View {
     let model: StatisticsModel
     /// The label beside the button instead of above it, at short window heights (M15-00).
     var inline = false
-    @State private var open = false
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         let layout = inline ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
         layout {
             Text("Lens").labelText(12, weight: .regular, tracking: 0.12).foregroundStyle(Theme.inkSecondary)
-            Button { open.toggle() } label: {
+            Button { model.lensListOpen.toggle() } label: {
                 HStack {
                     Text(model.lens ?? "All lenses").font(Typography.body(14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     Spacer()
@@ -699,7 +749,9 @@ struct LensPicker: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Lens: \(model.lens ?? "All lenses")")
-            .popover(isPresented: $open, arrowEdge: .bottom) { list }
+            .accessibilityIdentifier("lensPicker")
+            // Open in the model (M17-03), so the screen's Escape closes it wherever the keys are.
+            .popover(isPresented: Binding(get: { model.lensListOpen }, set: { model.lensListOpen = $0 }), arrowEdge: .bottom) { list }
         }
     }
 
@@ -714,12 +766,21 @@ struct LensPicker: View {
         }
         .frame(width: 420, height: 420)
         .background(Theme.ground)
+        // M17-03: the open list has the keys; Escape closes it, and the next Escape is the screen's.
+        .focusable(interactions: .edit)
+        .focusEffectDisabled()
+        .focused($listFocused)
+        .onAppear { listFocused = true }
+        .onKeyPress(.escape) {
+            model.lensListOpen = false
+            return .handled
+        }
     }
 
     private func option(_ lens: String?, _ title: String, count: Int?) -> some View {
         Button {
             model.lens = lens
-            open = false
+            model.lensListOpen = false
         } label: {
             HStack {
                 Text(title).font(Typography.body(13, weight: lens == model.lens ? .semibold : .regular)).lineLimit(1)

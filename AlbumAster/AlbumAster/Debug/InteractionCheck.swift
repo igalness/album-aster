@@ -68,6 +68,8 @@ enum InteractionCheck {
         if await wait(timeout: 3, { exists("back") }) { await press("back") }
         check(await wait { exists("tile.folder.1") && !exists("back") }, "the sources grid shows the folder")
         await SourcesChecks.run(library: library)
+        await StatisticsChecks.run(library: library)
+        await SourcesChecks.photosWithoutAccess(library: library)
         return failures
     }
 
@@ -145,7 +147,9 @@ enum InteractionCheck {
         guard let screen = NSScreen.screens.first, let window else { return }
         // Only ever a click on this app's own window, in front.
         guard NSApp.isActive, NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window.windowNumber else {
-            return check(false, "the window is in front where the click goes (\(point))")
+            let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+            let other = NSApp.windows.first { $0.windowNumber == number }
+            return check(false, "the window is in front where the click goes (\(point); active \(NSApp.isActive), window \(window.frame), in front: \(other.map { "\($0.className) \($0.frame)" } ?? "another app's window \(number)"))")
         }
         // Quartz puts the origin at the top left of the main screen.
         let global = CGPoint(x: point.x, y: screen.frame.maxY - point.y)
@@ -204,22 +208,237 @@ enum InteractionCheck {
         ]
     }
 
-    /// A key press, as the keyboard makes it: down and up, with `modifiers`.
+    /// A key press, as the keyboard makes it: real key events, posted only while
+    /// this app is active, so they can only ever reach this app.
     static func key(_ key: Key, _ modifiers: NSEvent.ModifierFlags = []) async {
-        guard let window else { return }
-        var flags = modifiers
-        if key.isArrow { flags.formUnion([.numericPad, .function]) }
-        let ignoring = modifiers.contains(.shift) ? key.characters.lowercased() : key.characters
-        let characters = modifiers.contains(.shift) ? key.characters.uppercased() : key.characters
-        for type in [NSEvent.EventType.keyDown, .keyUp] {
-            if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
-                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                                            context: nil, characters: characters, charactersIgnoringModifiers: ignoring,
-                                            isARepeat: false, keyCode: key.code) {
-                NSApp.sendEvent(event)
+        guard NSApp.isActive else { return check(false, "the app is active for a key press") }
+        var flags = CGEventFlags()
+        if modifiers.contains(.command) { flags.insert(.maskCommand) }
+        if modifiers.contains(.shift) { flags.insert(.maskShift) }
+        if modifiers.contains(.option) { flags.insert(.maskAlternate) }
+        if key.isArrow { flags.formUnion([.maskNumericPad, .maskSecondaryFn]) }
+        // The modifier keys go down first and come up last, as on a keyboard.
+        let source = CGEventSource(stateID: .hidSystemState)
+        var held = CGEventFlags()
+        let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskCommand, 55), (.maskShift, 56), (.maskAlternate, 58)]
+        for (flag, code) in modifierKeys where flags.contains(flag) {
+            held.insert(flag)
+            let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
+            event?.flags = held
+            event?.post(tap: .cghidEventTap)
+        }
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: key.code, keyDown: down)
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        for (flag, code) in modifierKeys.reversed() where flags.contains(flag) {
+            held.remove(flag)
+            let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+            event?.flags = held
+            event?.post(tap: .cghidEventTap)
+        }
+        await settle(200)
+    }
+}
+
+/// M17-03 on the statistics screen: every shortcut in the table, the View menu,
+/// arrows that belong to a focused handle, and Escape one level at a time.
+@MainActor
+private enum StatisticsChecks {
+    typealias C = InteractionCheck
+
+    static func selected() -> String? {
+        Statistic.standard.first { C.isSelected("statistic.\($0.id)") }?.id
+    }
+
+    static func menuItem(_ title: String) -> NSMenuItem? {
+        func find(_ menu: NSMenu?) -> NSMenuItem? {
+            for item in menu?.items ?? [] {
+                if item.title == title { return item }
+                if let found = find(item.submenu) { return found }
+            }
+            return nil
+        }
+        return find(NSApp.mainMenu)
+    }
+
+    /// The View menu brought up to date as opening it would: SwiftUI fills its items in lazily.
+    static func refreshViewMenu() {
+        guard let menu = NSApp.mainMenu?.items.first(where: { $0.title == "View" })?.submenu else { return }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+    }
+
+    static func enabled(_ title: String) -> Bool {
+        refreshViewMenu()
+        return menuItem(title)?.isEnabled ?? false
+    }
+
+    static func openSample() async {
+        guard let sample = C.element("tile.sample") else { return C.check(false, "a sample tile") }
+        await C.click(sample, x: 0.96, y: 0.68)
+        C.check(await C.wait { C.exists("back") }, "the sample's statistics open")
+        await C.settle(500)
+    }
+
+    /// Chooses a View menu item, as a click in the menu does.
+    static func perform(_ title: String) {
+        refreshViewMenu()
+        guard let item = menuItem(title), let menu = item.menu else { return C.check(false, "a menu item \(title)") }
+        menu.performActionForItem(at: menu.index(of: item))
+    }
+
+    static func rangeLabel() -> String { C.element("range.label").map { $0.axLabel ?? $0.axValue ?? "" } ?? "" }
+
+    static func run(library: Library) async {
+        // The View menu: every item with its shortcut, and no key equivalent used twice in the menu bar.
+        let table: [(String, String, NSEvent.ModifierFlags)] = [
+            ("Back to Sources", "[", .command),
+            ("Previous Statistic", String(UnicodeScalar(NSLeftArrowFunctionKey)!), []),
+            ("Next Statistic", String(UnicodeScalar(NSRightArrowFunctionKey)!), []),
+            ("Switch Pie and Bars", "e", .command), ("Reset Date Range", "0", .command), ("Rescan Source", "r", .command),
+            ("Copy Share Image", "c", [.command, .shift]), ("Share Image…", "s", [.command, .shift]),
+        ] + Statistic.standard.map { ($0.title, String($0.number), NSEvent.ModifierFlags.command) }
+        // The arrows are the menu's only while they change statistic (on the grid they are the grid's).
+        await openSample()
+        refreshViewMenu()
+        for (title, key, modifiers) in table {
+            let item = menuItem(title)
+            let mask = item?.keyEquivalentModifierMask.intersection([.command, .shift, .option, .control]) ?? []
+            C.check(item?.menu?.title == "View" && item?.keyEquivalent.lowercased() == key && mask == modifiers,
+                    "View › \(title) has its shortcut (\(item?.menu?.title ?? "no menu"), \(item?.keyEquivalent ?? "-"))")
+        }
+        var used: [String: [String]] = [:]
+        func collect(_ menu: NSMenu?) {
+            for item in menu?.items ?? [] {
+                if !item.keyEquivalent.isEmpty, used.values.allSatisfy({ !$0.contains(item.title) }) || item.menu?.title == "View" {
+                    let mask = item.keyEquivalentModifierMask.intersection([.command, .shift, .option, .control])
+                    let key = "\(mask.rawValue)-\(item.keyEquivalent.lowercased())\(item.keyEquivalent != item.keyEquivalent.lowercased() ? "-shift" : "")"
+                    used[key, default: []].append(item.title)
+                }
+                collect(item.submenu)
             }
         }
-        await settle(150)
+        collect(NSApp.mainMenu)
+        let clashes = used.values.filter { $0.count > 1 }
+        C.check(clashes.isEmpty, "no shortcut is used twice in the menu bar \(clashes)")
+        await C.key(.character("["), .command)
+        _ = await C.wait(timeout: 2) { !C.exists("back") }
+        C.check(!enabled("Next Statistic") && !enabled("Back to Sources"), "on the grid the statistics items are disabled")
+        C.check(menuItem("Next Statistic")?.keyEquivalent.isEmpty == true, "on the grid the arrows are not the menu's")
+        await openSample()
+
+        // Command-1 to 8, Left and Right stopping at the ends.
+        await C.key(.character("1"), .command)
+        C.check(await C.wait(timeout: 2) { selected() == "brands" }, "Command-1 shows Brands")
+        await C.key(.left)
+        C.check(selected() == "brands", "Left at the first statistic stays")
+        await C.key(.right)
+        C.check(await C.wait(timeout: 2) { selected() == "cameras" }, "Right shows the next statistic")
+        await C.key(.left)
+        C.check(await C.wait(timeout: 2) { selected() == "brands" }, "Left shows the previous statistic")
+        for statistic in Statistic.standard {
+            await C.key(.character(String(statistic.number)), .command)
+            C.check(await C.wait(timeout: 2) { selected() == statistic.id }, "Command-\(statistic.number) shows \(statistic.title)")
+        }
+        await C.key(.right)
+        C.check(selected() == "countries", "Right at the last statistic stays")
+
+        // Command-E: pie and bars where the statistic has both; nothing on Years.
+        await C.key(.character("1"), .command)
+        _ = await C.wait(timeout: 2) { selected() == "brands" }
+        let pieFirst = C.isSelected("chart.pie")
+        await C.key(.character("e"), .command)
+        C.check(await C.wait(timeout: 2) { C.isSelected("chart.pie") != pieFirst }, "Command-E switches pie and bars")
+        await C.key(.character("e"), .command)
+        C.check(await C.wait(timeout: 2) { C.isSelected("chart.pie") == pieFirst }, "Command-E switches back")
+        await C.key(.character("7"), .command)
+        _ = await C.wait(timeout: 2) { selected() == "years" }
+        C.check(!enabled("Switch Pie and Bars"), "Command-E is disabled on Years (bars only)")
+        C.check(!enabled("Rescan Source"), "Command-R is disabled for the sample")
+        C.check(!enabled("Reset Date Range"), "Command-0 is disabled with no range")
+
+        // A range handle takes the arrows; Escape gives them back; the next Escape goes back.
+        await C.key(.character("2"), .command)
+        _ = await C.wait(timeout: 2) { selected() == "cameras" }
+        let allTime = rangeLabel()
+        // The handle's element spans the handle, which sits half outside the track at its
+        // right end: a press on its outer half takes it too.
+        let upperFrame = C.element("range.upper")?.axFrame
+        if let handle = upperFrame { await C.click(NSPoint(x: handle.midX + 4, y: handle.midY)) }
+        C.check(await C.wait(timeout: 2) { !enabled("Next Statistic") }, "with a handle focused, the menu's arrows are disabled")
+        await C.key(.left)
+        await C.key(.left)
+        await C.key(.left, .shift)
+        C.check(await C.wait(timeout: 3) { rangeLabel() != allTime }, "Left moves the focused handle (\(rangeLabel()))")
+        C.check(selected() == "cameras", "Left with a handle focused does not change statistic")
+        C.check(await C.wait(timeout: 2) { enabled("Reset Date Range") }, "with a range, Command-0 is enabled")
+        await C.key(.escape)
+        C.check(C.exists("back"), "the first Escape from a focused handle stays on the screen")
+        C.check(await C.wait(timeout: 2) { enabled("Next Statistic") }, "after Escape the arrows change statistic again")
+        await C.key(.right)
+        C.check(await C.wait(timeout: 2) { selected() == "phoneCameras" }, "Right changes statistic once the handle lets go")
+        await C.key(.character("0"), .command)
+        C.check(await C.wait(timeout: 3) { rangeLabel().hasPrefix("ALL TIME") || rangeLabel().hasPrefix("All time") },
+                "Command-0 resets the range (\(rangeLabel()))")
+
+        // The lens list holds Escape and the arrows while it is open.
+        await C.key(.character("6"), .command)
+        _ = await C.wait(timeout: 2) { selected() == "focalLengths" }
+        await C.press("lensPicker")
+        C.check(await C.wait(timeout: 2) { NSApp.windows.contains { $0.isVisible && $0.className.contains("Popover") } },
+                "the lens list opens")
+        C.check(!enabled("Next Statistic"), "with the lens list open, the menu's arrows are disabled")
+        await C.key(.escape)
+        C.check(await C.wait(timeout: 2) { !NSApp.windows.contains { $0.isVisible && $0.className.contains("Popover") } },
+                "Escape closes the lens list")
+        C.check(C.exists("back") && selected() == "focalLengths", "and stays on Focal lengths")
+
+        // Shift-Command-C copies the share image; the clipboard is put back afterwards.
+        let pasteboard = NSPasteboard.general
+        let saved = pasteboard.pasteboardItems?.map { item in item.types.compactMap { type in item.data(forType: type).map { (type, $0) } } } ?? []
+        pasteboard.clearContents()
+        // On this Mac another app (Raycast, it seems) takes Shift-Command-C and Shift-Command-S
+        // system-wide, so they are not typed here: the View menu's items are used, whose
+        // shortcuts the table above checked.
+        perform("Copy Share Image")
+        let copied = await C.wait(timeout: 5) { pasteboard.data(forType: .png) != nil }
+        let size = pasteboard.data(forType: .png).flatMap(NSBitmapImageRep.init(data:)).map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) }
+        C.check(copied && size == CGSize(width: 2400, height: 1800), "Shift-Command-C's item copies a 2400 × 1800 PNG")
+        pasteboard.clearContents()
+        pasteboard.writeObjects(saved.map { pairs in
+            let item = NSPasteboardItem()
+            for (type, data) in pairs { item.setData(data, forType: type) }
+            return item
+        })
+
+        // Shift-Command-S opens the sheet; Escape closes the sheet first, and nothing else.
+        perform("Share Image…")
+        C.check(await C.wait(timeout: 5) { C.window?.attachedSheet != nil }, "Shift-Command-S's item opens the Share image sheet")
+        C.check(!enabled("Back to Sources"), "with the sheet up, the statistics items are disabled")
+        await C.key(.escape)
+        C.check(await C.wait(timeout: 3) { C.window?.attachedSheet == nil }, "Escape closes the sheet")
+        await C.settle(300)
+        C.check(C.exists("back"), "and the screen stays")
+
+        // Escape goes back; so does Command-[.
+        await C.key(.escape)
+        C.check(await C.wait(timeout: 2) { !C.exists("back") && C.exists("tile.sample") }, "Escape goes back to the grid")
+        if let folder = C.element("tile.folder.1") {
+            await C.click(folder, x: 0.96, y: 0.68)
+            _ = await C.wait { C.exists("back") }
+            await C.settle(400)
+            // Command-R rescans the open source.
+            let generation = library.scanGeneration
+            C.check(enabled("Rescan Source"), "Command-R is enabled for a folder")
+            await C.key(.character("r"), .command)
+            C.check(await C.wait { library.scanGeneration != generation || library.isScanning }, "Command-R rescans the folder")
+            await library.waitForScans()
+            await C.key(.character("["), .command)
+            C.check(await C.wait(timeout: 2) { !C.exists("back") }, "Command-[ goes back to the grid")
+        }
     }
 }
 
@@ -285,8 +504,11 @@ private enum SourcesChecks {
         await C.key(.right)
         await C.key(.right)
         C.check(await C.wait(timeout: 2) { C.isSelected("tile.addFolder") }, "Right stops at the last tile")
+    }
 
-        // M16-01's Apple Photos tile without access: its body opens the statistics; Allow access stays its own button.
+    /// M16-01's Apple Photos tile without access: its body opens the statistics; Allow
+    /// access stays its own button. Last: it adds an All sources tile, which moves the others.
+    static func photosWithoutAccess(library: Library) async {
         library.simulate("photos-no-access")
         await C.settle(500)
         if let photos = C.element("tile.applePhotos") {

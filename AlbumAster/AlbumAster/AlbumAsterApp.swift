@@ -20,6 +20,7 @@ struct AlbumAsterApp: App {
                 .preferredColorScheme(.dark)
         }
         .defaultSize(ContentView.defaultSize)
+        .commands { ViewCommands() }
     }
 
     #if DEBUG

@@ -11,6 +11,9 @@ struct SettingsView: View {
     var reset: () async -> Void = {}
     /// Scroll the settings column when it is taller than the window; off for rendered screenshots.
     var scrolls = true
+    /// "Photos on library tiles" (M15-05): whether it is on, and how to change it.
+    var tilePhotosOn = true
+    var setTilePhotos: (Bool) -> Void = { _ in }
 
     @Environment(\.accentColors) private var accent
     @State private var confirmingReset = false
@@ -89,12 +92,20 @@ struct SettingsView: View {
                 Text("Yours").headlineText(96).foregroundStyle(accent.accent)
             }
             // 1.0.0 has the Dark theme only; Paper and Auto are not shown until they exist.
-            section("01 Theme") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+            // M15-05: the tiles switch shares Theme's row, so Settings still fits the smallest window.
+            HStack(alignment: .top, spacing: 10) {
+                section("01 Theme") {
                     ThemeOption(name: "Dark", selected: true, available: true)
                 }
+                .frame(width: (470 - 20) / 3)
+                section("02 Tiles") {
+                    Toggle("Photos on library tiles", isOn: Binding(get: { tilePhotosOn }, set: setTilePhotos))
+                        .toggleStyle(OptionSwitchStyle())
+                        .help("Shows a few of each library's photos on its tile. Off shows the icons and deletes the saved photos.")
+                        .accessibilityIdentifier("tilePhotos.switch")
+                }
             }
-            section("02 Accent") {
+            section("03 Accent") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(AccentPreset.allCases, id: \.self) { preset in
                         AccentOption(name: preset.name, rgb: preset.rgb, selected: appearance.accentChoice == .preset(preset)) {
@@ -111,7 +122,7 @@ struct SettingsView: View {
     }
 
     private var resetSection: some View {
-        section("03 Reset") {
+        section("04 Reset") {
             HStack(alignment: .center, spacing: 24) {
                 Text("Removes all sources, scan data, saved folder and library permissions and appearance choices. Nothing in your libraries or folders is touched.")
                     .font(Typography.body(13)).foregroundStyle(Theme.inkSecondary).lineSpacing(3)
@@ -139,7 +150,7 @@ struct SettingsView: View {
     }
 
     private var aboutSection: some View {
-        section("04 About") {
+        section("05 About") {
             HStack(alignment: .center, spacing: 24) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Album Aster · \(Self.versionLine)").accessibilityIdentifier("about.version")
@@ -165,6 +176,41 @@ struct SettingsView: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(Theme.ink).frame(height: Theme.ruleWidth) }
             content()
         }
+    }
+}
+
+/// A switch drawn like the options around it: the label, then Off and On,
+/// the one in force filled (M15-05).
+private struct OptionSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 10) {
+                configuration.label.font(Typography.body(14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    part("Off", on: !configuration.isOn)
+                    part("On", on: configuration.isOn)
+                }
+                .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth))
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 10)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .overlay(Rectangle().stroke(Theme.mutedBorder, lineWidth: Theme.ruleWidth))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement()
+        .accessibilityLabel(Text("Photos on library tiles"))
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+        .accessibilityAddTraits(.isToggle)
+    }
+
+    private func part(_ title: String, on: Bool) -> some View {
+        Text(title).labelText(11, tracking: 0.1)
+            .foregroundStyle(on ? Theme.panelInk : Theme.ink)
+            .frame(width: 40, height: 30)
+            .background(on ? Theme.panel : .clear)
     }
 }
 

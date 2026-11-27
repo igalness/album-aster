@@ -43,7 +43,9 @@ struct ContentView: View {
                         .animation(.easeInOut(duration: 0.25), value: library.activities(for: statistics.sourceId).first?.id)
                 }
             case .settings:
-                SettingsView(appearance: appearance, back: { screen = .sources }, reset: resetEverything)
+                SettingsView(appearance: appearance, back: { screen = .sources }, reset: resetEverything,
+                             tilePhotosOn: library.tilePhotos.isEnabled,
+                             setTilePhotos: { library.tilePhotos.setEnabled($0, sources: library.realSources, store: library.store) })
             }
         }
         .frame(minWidth: ContentView.minimumSize.width, minHeight: ContentView.minimumSize.height)

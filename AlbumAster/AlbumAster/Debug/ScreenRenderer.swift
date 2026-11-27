@@ -437,6 +437,14 @@ enum ScreenRenderer {
         FileHandle.standardError.write(Data("tiles: switch off, sources with saved photos \(savedBefore) before, \(off.tilePhotos.files.sourceIds.count) after, folder empty: \(off.tilePhotos.files.isEmpty)\n".utf8))
         screens.append(Screen(name: "tiles-switch-off", size: ContentView.minimumSize,
                               view: AnyView(SourcesView(library: off, scrolls: false))))
+        // M15-05: Settings at the smallest window, the switch on and off.
+        let appearance = Appearance(defaults: UserDefaults(suiteName: "render-m15-appearance")!)
+        appearance.accentChoice = .default
+        for on in [true, false] {
+            screens.append(Screen(name: "settings-minimum-window-tiles-\(on ? "on" : "off")", size: ContentView.minimumSize,
+                                  view: AnyView(SettingsView(appearance: appearance, scrolls: false, tilePhotosOn: on)),
+                                  accent: appearance.colors))
+        }
         return screens
     }
 

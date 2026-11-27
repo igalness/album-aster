@@ -479,6 +479,109 @@ enum ScreenRenderer {
         return screens
     }
 
+    /// Everything rendered for M16: the share cards, full size, from the sample
+    /// library; the sheet; the Share image button; and the M16-01 tile fixes.
+    static func m16Screens() async -> [Screen] {
+        let size = ContentView.minimumSize
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let defaults = UserDefaults(suiteName: "render-m16")!
+        defaults.removePersistentDomain(forName: "render-m16")
+        let sample = throwawayLibrary("m16-sample", sample: true)
+        guard let sampleId = sample.sample.record?.id else { return [] }
+        func model(_ id: String, range: DateRange? = nil, style: ChartStyle? = nil) async -> StatisticsModel {
+            let statistic = Statistic.standard.first { $0.id == id }!
+            if let style { defaults.set(style.rawValue, forKey: "chartStyle.\(id)") } else { defaults.removeObject(forKey: "chartStyle.\(id)") }
+            let model = StatisticsModel(store: sample.store, sourceId: sampleId, sourceName: "Sample", isSample: true,
+                                        selected: statistic, defaults: defaults)
+            await model.load()
+            await model.applyRange(range)
+            return model
+        }
+        func card(_ name: String, _ model: StatisticsModel, accent: AccentColors = cyan) -> Screen? {
+            guard let view = ShareCardView(model: model, accent: accent) else { return nil }
+            let card = view.card
+            FileHandle.standardError.write(Data("card \(name): \(card.context) · \(card.rows.count) rows · chart total \(card.total)\n".utf8))
+            return Screen(name: "cards/\(name)", size: ShareCardView.size, view: AnyView(view), accent: accent, scale: ShareCardView.scale)
+        }
+        var screens: [Screen] = []
+        // One card per statistic, in the style each opens with.
+        for statistic in Statistic.standard {
+            let shown = await model(statistic.id)
+            if let screen = card(String(format: "card-%02d-%@-%@", statistic.number, statistic.id, statistic.defaultChart.rawValue), shown) {
+                screens.append(screen)
+            }
+        }
+        // The same statistic in pie and in bars.
+        for style in [ChartStyle.pie, .bar] {
+            if let screen = card("card-brands-\(style.rawValue)", await model("brands", style: style)) { screens.append(screen) }
+        }
+        // With a date range, and Years by month for a short one.
+        let range = DateRange(first: Month(key: "2019-03")!, last: Month(key: "2021-08")!)
+        if let screen = card("card-cameras-range", await model("cameras", range: range)) { screens.append(screen) }
+        if let screen = card("card-years-short-range", await model("years", range: DateRange(first: Month(key: "2022-01")!, last: Month(key: "2023-06")!))) {
+            screens.append(screen)
+        }
+        // One lens on Focal lengths.
+        let lensModel = await model("focalLengths")
+        lensModel.lens = "XF18-55mmF2.8-4 R LM OIS"
+        await lensModel.loadFocalLengths()
+        if let screen = card("card-focalLengths-one-lens", lensModel) { screens.append(screen) }
+        // Another accent: the card is in the user's.
+        if let screen = card("card-countries-safelight", await model("countries"), accent: AccentColors(rgb: AccentPreset.safelight.rgb)) {
+            screens.append(screen)
+        }
+        // The screen with its Share image button, and greyed with nothing to draw.
+        let cameras = await model("cameras")
+        screens.append(Screen(name: "statistics-share-button", size: size, view: AnyView(StatisticsView(model: cameras, scrolls: false)), accent: cyan))
+        let empty = await model("phoneCameras", range: DateRange(first: Month(key: "2016-01")!, last: Month(key: "2016-12")!))
+        screens.append(Screen(name: "statistics-share-button-disabled", size: size,
+                              view: AnyView(StatisticsView(model: empty, scrolls: false)), accent: cyan))
+        // The sheet over the statistics screen, at the smallest window (the system draws the sheet's own frame).
+        if let image = ShareImage.make(model: cameras, accent: cyan) {
+            FileHandle.standardError.write(Data("sheet: \(image.png.count / 1024) KB PNG, file \(image.fileURL?.lastPathComponent ?? "none")\n".utf8))
+            let sheet = ZStack(alignment: .top) {
+                StatisticsView(model: cameras, scrolls: false)
+                Color.black.opacity(0.45)
+                ShareImageSheet(share: image, done: {})
+                    .overlay(Rectangle().stroke(Theme.rule, lineWidth: Theme.ruleWidth))
+                    .shadow(color: .black.opacity(0.5), radius: 24, y: 8)
+                    .fixedSize()
+            }
+            screens.append(Screen(name: "sheet-minimum-window", size: size, view: AnyView(sheet), accent: cyan))
+        }
+        screens += await tileFixScreens()
+        return screens
+    }
+
+    /// M16-01 at the smallest window, from invented photos only.
+    static func tileFixScreens() async -> [Screen] {
+        let size = ContentView.minimumSize
+        let more = FileManager.default.temporaryDirectory.appending(path: "invented-render-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let pictures = ((try? FileManager.default.contentsOfDirectory(at: InventedPhotos.write(into: more), includingPropertiesForKeys: nil)) ?? [])
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .compactMap { TileThumbnail.jpeg(contentsOf: $0).flatMap(NSImage.init(data:)) }
+        guard pictures.count >= 9 else { return [] }
+        var screens: [Screen] = []
+        // Apple Photos scanned, but this copy has no Photos access: the tile says so and
+        // offers Allow access. Only Lightroom has photos, so All sources shows a single print.
+        for (slug, simulated) in [("no-access", "photos-no-access"), ("access-off", "photos-access-off")] {
+            let library = throwawayLibrary("m16-tiles-\(slug)", sample: true)
+            for name in ["lightroom-scanned", simulated] { library.simulate(name) }
+            library.tilePhotos.show([pictures[3], pictures[7], pictures[11 % pictures.count]], for: -1)
+            screens.append(Screen(name: "tiles-apple-photos-\(slug)", size: size, view: AnyView(SourcesView(library: library, scrolls: false))))
+        }
+        // Tile heights: with the switch on, a row of icons is as tall as a row with stacks.
+        let icons = throwawayLibrary("m16-tiles-icons", sample: true)
+        for name in ["lightroom-scanned", "photos-scanned"] { icons.simulate(name) }
+        screens.append(Screen(name: "tiles-height-icons-before-photos", size: size, view: AnyView(SourcesView(library: icons, scrolls: false))))
+        let stacks = throwawayLibrary("m16-tiles-stacks", sample: true)
+        for name in ["lightroom-scanned", "photos-scanned"] { stacks.simulate(name) }
+        stacks.tilePhotos.show([pictures[3], pictures[7], pictures[11 % pictures.count]], for: -1)
+        stacks.tilePhotos.show([pictures[1], pictures[5], pictures[8]], for: -2)
+        screens.append(Screen(name: "tiles-height-stacks-arrived", size: size, view: AnyView(SourcesView(library: stacks, scrolls: false))))
+        return screens
+    }
+
     /// The screens sent for review, from the store the app itself uses. Each
     /// is the app's own view at the window's design size (1280 × 820).
     static func reviewScreens(library: Library) async -> [Screen] {

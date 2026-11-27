@@ -1,0 +1,110 @@
+#if DEBUG
+// Debug builds only.
+import AppKit
+import AsterCore
+import ImageIO
+
+/// M16-04: the share image's checks without the window (`-isolated -checkShareImage`),
+/// for when UI tests cannot run, and for what a UI test cannot see. Returns the failures.
+@MainActor
+enum ShareImageCheck {
+    static func run(library: Library) async -> [String] {
+        var failures: [String] = []
+        func check(_ ok: Bool, _ what: String) {
+            FileHandle.standardError.write(Data("  \(ok ? "ok  " : "FAIL") \(what)\n".utf8))
+            if !ok { failures.append(what) }
+        }
+        library.addSample()
+        library.addInventedFolder(named: "Invented trips")
+        await library.waitForScans()
+        let accent = AccentColors(rgb: AccentChoice.default.rgb)
+        let defaults = LaunchEnvironment.defaults
+        guard let sampleId = library.sample.record?.id, let folder = library.folders.first, let folderId = folder.record?.id else {
+            check(false, "the sample and the folder are scanned")
+            return failures
+        }
+        func model(_ id: Int64, _ name: String, sample: Bool, _ statistic: Statistic, range: DateRange?) async -> StatisticsModel {
+            let model = StatisticsModel(store: library.store, sourceId: id, sourceName: name, isSample: sample,
+                                        selected: statistic, defaults: defaults)
+            await model.load()
+            await model.applyRange(range)
+            return model
+        }
+        // The card's numbers are the screen's: every statistic, all time and two ranges (one short enough for months).
+        let ranges: [DateRange?] = [nil, DateRange(first: Month(key: "2019-03")!, last: Month(key: "2021-08")!),
+                                    DateRange(first: Month(key: "2022-01")!, last: Month(key: "2023-06")!)]
+        var compared = 0
+        for range in ranges {
+            for statistic in Statistic.standard {
+                let shown = await model(sampleId, "Sample", sample: true, statistic, range: range)
+                let what = "\(statistic.id) \(range.map { "\($0.first!.key)…\($0.last!.key)" } ?? "all time")"
+                guard let summary = shown.summary(for: statistic) else {
+                    check(false, "\(what): counted")
+                    continue
+                }
+                // Nothing to draw (no phone photos in that range): no card, and that is right.
+                guard let card = shown.shareCard() else {
+                    if summary.total == 0 { compared += 1 } else { check(false, "\(what): a card") }
+                    continue
+                }
+                var same = card.total == summary.total && card.chartRows == summary.chartRows
+                    && card.rows.reduce(0) { $0 + $1.value } == summary.total
+                    && card.headline == shown.shown(statistic).headline
+                for (index, row) in card.rows.enumerated() where !row.isOther { same = same && row == summary.listRows[index] }
+                same = same && card.context.hasPrefix("Sample library · \(shown.rangeCount.formatted()) photos")
+                if !same { check(false, "\(what): the card's numbers are the screen's (\(card.context))") }
+                compared += 1
+            }
+        }
+        check(compared == 24, "the card's numbers are the screen's for 8 statistics × 3 ranges (\(compared) compared)")
+        // A folder can be called anything: its card never names it or its path.
+        var named: [String] = []
+        for statistic in Statistic.standard {
+            let shown = await model(folderId, folder.name, sample: false, statistic, range: nil)
+            for text in shown.shareCard()?.texts ?? [] where text.contains("Invented trips") || text.contains("/") {
+                named.append("\(statistic.id): \(text)")
+            }
+        }
+        check(named.isEmpty, "no card of the folder names it or a path \(named)")
+        // Nothing to draw: no card, and the button is disabled.
+        let phones = Statistic.standard.first { $0.id == "phoneCameras" }!
+        let empty = await model(sampleId, "Sample", sample: true, phones,
+                                range: DateRange(first: Month(key: "2016-01")!, last: Month(key: "2016-12")!))
+        check(!empty.canShare && empty.shareCard() == nil, "an empty statistic has no share image")
+        // The image, the clipboard and the file.
+        let cameras = await model(sampleId, "Sample", sample: true, Statistic.standard.first { $0.id == "cameras" }!, range: nil)
+        guard let image = ShareImage.make(model: cameras, accent: accent) else {
+            check(false, "a share image is made")
+            return failures
+        }
+        check(pixelSize(image.png) == CGSize(width: 2400, height: 1800), "the PNG is 2400 × 1800 (\(pixelSize(image.png)))")
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.igalness.albumaster.checkShareImage"))
+        image.copy(to: pasteboard)
+        check(pasteboard.data(forType: .png).map(pixelSize) == CGSize(width: 2400, height: 1800), "Copy puts a 2400 × 1800 PNG on the clipboard")
+        pasteboard.releaseGlobally()
+        let container = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        if let url = image.fileURL {
+            check(FileManager.default.fileExists(atPath: url.path) && url.standardizedFileURL.path.hasPrefix(container),
+                  "the file for Share and Drag is in the app's temporary folder (\(url.lastPathComponent))")
+            check(image.dragItem().hasItemConformingToTypeIdentifier("public.png"), "a drag carries a PNG")
+            let second = ShareImage.make(model: cameras, accent: accent)
+            check(second?.fileURL.map { FileManager.default.fileExists(atPath: $0.path) } == true
+                  && (try? FileManager.default.contentsOfDirectory(atPath: ShareImage.folder.path))?.count == 1,
+                  "a new image replaces the old file")
+            ShareImage.cleanUp()
+            check(!FileManager.default.fileExists(atPath: ShareImage.folder.path), "clean-up leaves nothing behind")
+        } else {
+            check(false, "the file for Share and Drag is written")
+        }
+        return failures
+    }
+
+    private static func pixelSize(_ png: Data) -> CGSize {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return .zero }
+        return CGSize(width: width, height: height)
+    }
+}
+#endif

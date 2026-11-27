@@ -3,6 +3,10 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m16" it renders the share cards at full size (2400 x 1800, in
+# <output folder>/cards/), the Share image sheet and button, and the M16-01
+# tile fixes, from the sample library and invented photos only.
+#
 # With "m14" it renders only the date range screens (band, ranges, Years by
 # month, the empty state, every statistic with a range, a list scrolled to its
 # end) into <output folder>, from the sample library and the app's store.

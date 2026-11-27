@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 extension XCUIElement {
@@ -352,6 +353,49 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         toggle.click()
         app.buttons["back"].click()
         XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForExistence(timeout: 20), "no photos after turning the switch on")
+    }
+
+    /// M16-04: on the sample library, Share image opens a sheet with a preview; Copy
+    /// puts a 2400 × 1800 PNG on the clipboard; Done closes it, and so does Escape.
+    @MainActor func testShareImageCopiesA2400By1800PNG() {
+        element("tile.trySample").click()
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
+        app.buttons["statistic.cameras"].click()
+        let share = app.buttons["statistics.shareImage"]
+        XCTAssertTrue(share.waitForExistence(timeout: 10), "no Share image button")
+        XCTAssertTrue(waitFor { share.isEnabled }, "Share image is disabled")
+        share.click()
+        let copy = app.buttons["share.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 10), "no sheet")
+        XCTAssertTrue(element("share.preview").exists, "no preview")
+        XCTAssertTrue(app.buttons["share.share"].exists, "no Share")
+        NSPasteboard.general.clearContents()
+        copy.click()
+        var size = CGSize.zero
+        XCTAssertTrue(waitFor {
+            guard let png = NSPasteboard.general.data(forType: .png), let image = NSBitmapImageRep(data: png) else { return false }
+            size = CGSize(width: image.pixelsWide, height: image.pixelsHigh)
+            return true
+        }, "no PNG on the clipboard")
+        XCTAssertEqual(size, CGSize(width: 2400, height: 1800))
+        // Share opens the macOS share picker inside the sandbox; Escape closes the picker, not the sheet.
+        // Its own entries, which this macOS draws as buttons in a popover (app.menuItems alone
+        // would match the menu bar).
+        let shareItem = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH 'AirDrop' OR label == 'Mail' OR label == 'Messages' OR label BEGINSWITH 'Edit Extensions'")).firstMatch
+        app.buttons["share.share"].click()
+        XCTAssertTrue(shareItem.waitForExistence(timeout: 5), "no share picker")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(shareItem.waitForNonExistence(timeout: 5), "the share picker did not close")
+        XCTAssertTrue(copy.exists, "closing the share picker closed the sheet")
+        app.buttons["share.done"].click()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "Done did not close the sheet")
+        // Escape closes it too, and leaves the statistics showing.
+        share.click()
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "Escape did not close the sheet")
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].exists)
     }
 
     /// M6-04: add the sample, reset from Settings, land on the empty first run.

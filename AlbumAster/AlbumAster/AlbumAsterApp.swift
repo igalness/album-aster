@@ -207,6 +207,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M16-04: the share image without the UI (isolated runs only): for every statistic of the
+        // sample, with and without a range, the card's numbers are the screen's; a folder's card
+        // never names it; the PNG is 2400 x 1800, Copy puts it on a pasteboard, the file stays in
+        // the app's temporary folder and is cleaned up. Prints PASS or FAIL, then quits.
+        if arguments.contains("-checkShareImage"), LaunchEnvironment.isolated {
+            Task { @MainActor [library] in
+                let failures = await ShareImageCheck.run(library: library)
+                FileHandle.standardError.write(Data("checkShareImage: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
+                exit(failures.isEmpty ? 0 : 1)
+            }
+            return
+        }
         // M15-03: pick tile photos for every scanned source, print what was read and how fast, then quit. Saves nothing.
         if arguments.contains("-timeTilePhotos") {
             let sources = library.realSources.map { ($0.record!.id, $0.kind, $0.url, $0.name) }
@@ -251,6 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m14") { return await ScreenRenderer.dateRangeScreens(library: library) }
             // `-renderScreens m15` renders the M15 screens.
             if arguments.contains("m15") { return await ScreenRenderer.m15Screens(library: library) }
+            // `-renderScreens m16` renders the share cards, the sheet and the M16-01 tile fixes.
+            if arguments.contains("m16") { return await ScreenRenderer.m16Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

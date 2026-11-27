@@ -1,6 +1,7 @@
 import AppKit
 import AsterCore
 import Foundation
+import OSLog
 
 /// Photos on the library tiles (M15-03): each source's saved set, shown at
 /// once at launch, and a new set picked in the background that replaces it
@@ -54,11 +55,12 @@ final class TilePhotos {
     }
 
     /// "All sources" (M15-04): one photo from each of up to three sources, in
-    /// tile order, each from a different place in its own set.
+    /// tile order, each from a different place in its own set. With photos from
+    /// only one source, a single print (M16-01) rather than the icon.
     func allSourcesStack(_ sourceIds: [Int64]) -> Stack? {
         guard isEnabled else { return nil }
         let parts = sourceIds.compactMap { stacks[$0] }.prefix(3)
-        guard parts.count >= 2 else { return nil }
+        guard !parts.isEmpty else { return nil }
         let key = parts.map(\.id.uuidString).joined()
         if let cached = allSources, cached.key == key { return cached.stack }
         let stack = Stack(images: parts.enumerated().map { index, part in part.images[(index + 1) % part.images.count] })
@@ -106,21 +108,44 @@ final class TilePhotos {
         for state in states { pick(state, store: store) }
     }
 
+    nonisolated private static let log = Logger(subsystem: "com.igalness.albumaster", category: "tilePhotos")
+
+    /// M16-01: why a source gets the photos it gets, or none, in the log (Console,
+    /// category "tilePhotos") and on standard error, so a review can tell.
+    nonisolated static func note(_ sourceId: Int64, _ kind: Library.Kind, _ message: String) {
+        let line = "tile photos for source \(sourceId) (\(kind)): \(message)"
+        log.notice("\(line, privacy: .public)")
+        FileHandle.standardError.write(Data("Album Aster: \(line)\n".utf8))
+    }
+
     /// Off the main thread: choose, read and make the thumbnails.
     nonisolated static func pick(sourceId: Int64, kind: Library.Kind, url: URL?, store: MediaStore) -> Outcome {
-        guard let candidates = try? store.tilePhotoCandidates(inSource: sourceId) else { return .keep }
+        guard let candidates = try? store.tilePhotoCandidates(inSource: sourceId) else {
+            note(sourceId, kind, "the store could not be read; the saved set stays")
+            return .keep
+        }
         let groups = TilePhotoChoice.choose(from: candidates)
-        guard !groups.isEmpty else { return .none }
+        guard !groups.isEmpty else {
+            note(sourceId, kind, "fewer than two usable photos (\(candidates.count) candidates); no stack")
+            return .none
+        }
         let start = ContinuousClock.now
         var read: (TilePhotoCandidate) -> Data?
         var stopAccess: () -> Void = {}
         switch kind {
         case .applePhotos:
             // Never the permission prompt from here: only with access already given.
-            guard [.full, .limited].contains(PhotoKitLibrary.access) else { return .keep }
+            let access = PhotoKitLibrary.access
+            guard [.full, .limited].contains(access) else {
+                note(sourceId, kind, "no Photos access for this copy of the app (\(access)); nothing asks for it, and the saved set stays")
+                return .keep
+            }
             read = { PhotoKitLibrary.tileThumbnail(id: $0.sourceItemId) }
         case .folder:
-            guard let url else { return .keep }
+            guard let url else {
+                note(sourceId, kind, "no saved location for the folder; the saved set stays")
+                return .keep
+            }
             let accessing = url.startAccessingSecurityScopedResource()
             stopAccess = { if accessing { url.stopAccessingSecurityScopedResource() } }
             read = { candidate in
@@ -128,7 +153,10 @@ final class TilePhotos {
                     ?? candidate.twin.flatMap { TileThumbnail.jpeg(contentsOf: url.appending(path: $0)) }
             }
         case .lightroom:
-            guard let url else { return .keep }
+            guard let url else {
+                note(sourceId, kind, "no saved location for the library; the saved set stays")
+                return .keep
+            }
             let accessing = url.startAccessingSecurityScopedResource()
             stopAccess = { if accessing { url.stopAccessingSecurityScopedResource() } }
             let previews = (try? LightroomPreviews(library: url))?.previewURLs(for: groups.flatMap { $0.map(\.sourceItemId) }) ?? [:]
@@ -138,10 +166,12 @@ final class TilePhotos {
         }
         defer { stopAccess() }
         let photos = TilePhotoPicker.read(groups, shouldStop: { Task.isCancelled }, with: read)
-        FileHandle.standardError.write(Data(
-            "Album Aster: tile photos for source \(sourceId): \(photos.count) of \(groups.count) read in \(ContinuousClock.now - start)\n".utf8
-        ))
-        return photos.count >= 2 && !Task.isCancelled ? .saved(photos) : .keep
+        let outcome = photos.count >= 2 && !Task.isCancelled
+        var line = "\(photos.count) of \(groups.count) read in \(ContinuousClock.now - start)"
+        if Task.isCancelled { line += "; stopped for a newer pick" }
+        else if !outcome { line += "; fewer than two could be read (offline, in iCloud only, or unreadable), so the saved set stays" }
+        note(sourceId, kind, line)
+        return outcome ? .saved(photos) : .keep
     }
 
     /// The source was removed: its saved photos go with it.

@@ -20,7 +20,12 @@ struct PhotoStack: View {
 
     /// Angle (degrees) and horizontal offset of each print, back to front.
     private var fan: [(angle: Double, x: CGFloat, y: CGFloat)] {
-        stack.images.count >= 3 ? [(-9, -22, 2), (7, 20, -2), (-2, 0, 4)] : [(-6, -14, 0), (5, 14, 2)]
+        switch stack.images.count {
+        case 3...: [(-9, -22, 2), (7, 20, -2), (-2, 0, 4)]
+        case 2: [(-6, -14, 0), (5, 14, 2)]
+        // All sources with photos from one source only (M16-01): a single print.
+        default: [(-3, 4, 2)]
+        }
     }
 
     var body: some View {

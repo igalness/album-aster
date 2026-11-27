@@ -653,7 +653,47 @@ final class Library {
         }
     }
 
-    private func setPhotosAccess(_ access: PhotoKitLibrary.Access) { photosAccess = access }
+    private func setPhotosAccess(_ access: PhotoKitLibrary.Access) {
+        photosAccess = access
+        observedPhotosAccess = access
+    }
+
+    /// The Photos access last read from macOS, kept apart from `photosAccess`
+    /// so a simulated state is left alone until the real one changes.
+    @ObservationIgnored private var observedPhotosAccess = PhotoKitLibrary.access
+
+    /// M16-01: Apple Photos is in the store, but this copy of the app may not
+    /// read it: access was given to another copy (signed differently, so macOS
+    /// keeps it apart), or turned off. Its tile says so and offers the way back.
+    var photosAccessMissing: Bool {
+        applePhotos.record != nil && !applePhotos.isScanning && (photosAccess == .notDetermined || photosAccess == .denied)
+    }
+
+    /// The tile's "Allow access" for a scanned library (M16-01): the macOS
+    /// prompt, asked for only because the user clicked; then tile photos and
+    /// camera details carry on. No rescan: the scan is already in the store.
+    func allowPhotosAccess() {
+        Task { @MainActor in
+            let access = await PhotoKitLibrary.requestAccess()
+            setPhotosAccess(access)
+            photosAccessGiven()
+        }
+    }
+
+    /// The app came to the front: Photos access may have been turned on in
+    /// System Settings meanwhile (M16-01). Reading the status never prompts.
+    func photosAccessMayHaveChanged() {
+        let now = PhotoKitLibrary.access
+        guard now != observedPhotosAccess else { return }
+        setPhotosAccess(now)
+        photosAccessGiven()
+    }
+
+    private func photosAccessGiven() {
+        guard photosAccess == .full || photosAccess == .limited, applePhotos.record != nil else { return }
+        tilePhotos.pick(applePhotos, store: store)
+        resumeHeaderPassIfNeeded()
+    }
 
     /// Photos access was declined. Before a first scan that is a calm choice,
     /// not an error: the tile says how to allow it later (M6-03). Only a
@@ -983,6 +1023,11 @@ final class Library {
         case "photos-scanned":
             fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 3_105, notLocal: 12, fromLibrary: 15_295))
             hasPhotosLibraryFile = true
+        case "photos-no-access", "photos-access-off":
+            // M16-01: scanned, but this copy of the app may not read Photos.
+            fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 3_105, notLocal: 12, fromLibrary: 15_295))
+            hasPhotosLibraryFile = true
+            photosAccess = name == "photos-no-access" ? .notDetermined : .denied
         case "folder-long-name":
             var folder = SourceState(id: "/Volumes/Archive/long", kind: .folder,
                                      url: URL(filePath: "/Volumes/Archive/Anna and Ben\u{2019}s wedding, Lake Como, June 2019", directoryHint: .isDirectory))

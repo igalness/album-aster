@@ -72,6 +72,10 @@ struct ContentView: View {
         .onChange(of: library.completedFirstScan) { _, completed in
             if let completed { firstScanCompleted(completed.id) }
         }
+        // M16-01: Photos access may have been turned on in System Settings while away.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            library.photosAccessMayHaveChanged()
+        }
         // Count every source's statistics in the background, so opening one is instant.
         .task(id: library.scanGeneration) { await warmCache() }
         #if DEBUG

@@ -27,6 +27,8 @@ struct SourcesView: View {
                 Spacer(minLength: 0)
             }
         }
+        // M16-01: with photos on the tiles, every tile is as tall as one with a stack from the first frame.
+        .environment(\.tilesReserveStack, library.tilePhotos.isEnabled)
         .padding(EdgeInsets(top: 28, leading: 36, bottom: 24, trailing: 36))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.ground)
@@ -185,6 +187,7 @@ private struct Tile<Actions: View>: View {
 
     @Environment(\.accentColors) private var accent
     @Environment(\.tilesHovered) private var shownHovered
+    @Environment(\.tilesReserveStack) private var reservesStack
     @State private var hovering = false
 
     var body: some View {
@@ -210,6 +213,9 @@ private struct Tile<Actions: View>: View {
                     PhotoStack(stack: stack, glyph: glyph, spread: hovering || shownHovered)
                 } else {
                     GlyphView(glyph: glyph, size: 68, lineWidth: 1.3, color: ink)
+                        // M16-01: the stack's height whether or not photos arrive, so rows never
+                        // grow a moment after launch and buttons never move under the pointer.
+                        .frame(height: reservesStack ? PhotoStack.size.height : nil, alignment: .top)
                 }
             }
             Spacer(minLength: 8)
@@ -353,6 +359,25 @@ private struct ApplePhotosTile: View {
             if let record = state.record {
                 let fraction = ScanActivity.camerasFraction(coverage)
                 switch pass.status {
+                case _ where library.photosAccessMissing:
+                    // M16-01: scanned, but this copy of the app has no Photos access (another copy
+                    // was given it, or it was turned off). Never asked for on its own; the tile
+                    // says so calmly and offers the way back.
+                    let declined = library.photosAccess == .denied
+                    Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
+                         status: "\(state.photoCount.formatted()) photos · "
+                            + (declined ? "access is off in System Settings" : "allow access to show photos here"),
+                         filled: true, stack: stack) {
+                        // As the iCloud details tile: the way back on its own line, so it reads whole at 220 points.
+                        VStack(spacing: 8) {
+                            if declined {
+                                TileButton("Open Settings", style: .accent) { library.openPhotosSettings() }
+                            } else {
+                                TileButton("Allow access", style: .accent) { library.allowPhotosAccess() }
+                            }
+                            TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
+                        }
+                    }
                 case _ where library.readingICloudDetails:
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
                          status: ScanActivity.iCloudDetailsStatus, progress: .some(nil), stack: stack) {
@@ -647,4 +672,6 @@ struct NoticeBanner: View {
 extension EnvironmentValues {
     /// Rendered screens: draw every tile as if the pointer were over it (M15-04).
     @Entry var tilesHovered = false
+    /// "Photos on library tiles" is on: tiles keep room for a stack (M16-01).
+    @Entry var tilesReserveStack = false
 }

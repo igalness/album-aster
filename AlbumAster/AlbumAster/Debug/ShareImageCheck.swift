@@ -48,10 +48,17 @@ enum ShareImageCheck {
                     continue
                 }
                 var same = card.total == summary.total && card.chartRows == summary.chartRows
-                    && card.rows.reduce(0) { $0 + $1.value } == summary.total
                     && card.headline == shown.shown(statistic).headline
-                for (index, row) in card.rows.enumerated() where !row.isOther { same = same && row == summary.listRows[index] }
-                same = same && card.context.hasPrefix("Sample library · \(shown.rangeCount.formatted()) photos")
+                if statistic.fillsYearGaps {
+                    // A timeline lists its six largest, with no "Smaller items" (M17-00).
+                    same = same && card.rows.allSatisfy { !$0.isOther && summary.listRows.contains($0) }
+                        && card.rows.map(\.value) == card.rows.map(\.value).sorted(by: >)
+                } else {
+                    same = same && card.rows.reduce(0) { $0 + $1.value } == summary.total
+                    for (index, row) in card.rows.enumerated() where !row.isOther { same = same && row == summary.listRows[index] }
+                }
+                // The count is the chart's total, what the shares are of (M17-00).
+                same = same && card.context.hasPrefix("Sample library · \(summary.total.formatted()) photos")
                 if !same { check(false, "\(what): the card's numbers are the screen's (\(card.context))") }
                 compared += 1
             }

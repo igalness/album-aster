@@ -20,18 +20,42 @@ struct ShareCardView: View {
     let colors: [String: Color]
     var lensBrands: [String: String] = [:]
     var lensCropFactor: Double?
+    var layout: Layout = .standard
+
+    /// Where the chart panel sits (M17-00). The app ships `.standard`; `.tallPanel`
+    /// is rendered beside it for Igal to choose from.
+    enum Layout {
+        /// The headline across the top, the list and the panel side by side under it.
+        case standard
+        /// The panel runs the card's full height on the right, from the top
+        /// margin to the footer rule; the headline and the list share the left.
+        case tallPanel
+    }
 
     @Environment(\.accentColors) private var accent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            HStack(alignment: .top, spacing: 32) {
-                rows.frame(width: 400, alignment: .top)
-                panel
+            switch layout {
+            case .standard:
+                header
+                HStack(alignment: .top, spacing: 32) {
+                    rows.frame(width: 400, alignment: .top)
+                    panel
+                }
+                .padding(.top, 24)
+                .frame(maxHeight: .infinity, alignment: .top)
+            case .tallPanel:
+                HStack(alignment: .top, spacing: 32) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                        rows.padding(.top, 24)
+                    }
+                    .frame(width: 400, alignment: .topLeading)
+                    panel
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
             }
-            .padding(.top, 24)
-            .frame(maxHeight: .infinity, alignment: .top)
             footer.padding(.top, 20)
         }
         .padding(EdgeInsets(top: 38, leading: 48, bottom: 28, trailing: 48))
@@ -127,7 +151,7 @@ struct ShareCardView: View {
 extension ShareCardView {
     /// The card of the statistic showing on `model`, in the screen's colours;
     /// `nil` when the statistic has nothing to draw.
-    @MainActor init?(model: StatisticsModel, accent: AccentColors) {
+    @MainActor init?(model: StatisticsModel, accent: AccentColors, layout: Layout = .standard) {
         guard let card = model.shareCard(), let summary = model.summary(for: model.selected) else { return nil }
         let statistic = model.shown(model.selected)
         let style = model.chartStyle(for: model.selected)
@@ -136,7 +160,7 @@ extension ShareCardView {
         let colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
         self.init(card: card, statistic: statistic, style: style, colors: colors,
-                  lensBrands: model.lensBrands, lensCropFactor: model.lensCropFactor)
+                  lensBrands: model.lensBrands, lensCropFactor: model.lensCropFactor, layout: layout)
     }
 
     /// The card as a 2400 × 1800 PNG.

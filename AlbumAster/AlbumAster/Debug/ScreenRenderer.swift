@@ -484,52 +484,11 @@ enum ScreenRenderer {
     static func m16Screens() async -> [Screen] {
         let size = ContentView.minimumSize
         let cyan = AccentColors(rgb: AccentChoice.default.rgb)
-        let defaults = UserDefaults(suiteName: "render-m16")!
-        defaults.removePersistentDomain(forName: "render-m16")
-        let sample = throwawayLibrary("m16-sample", sample: true)
-        guard let sampleId = sample.sample.record?.id else { return [] }
+        guard let make = sampleModels("m16") else { return [] }
         func model(_ id: String, range: DateRange? = nil, style: ChartStyle? = nil) async -> StatisticsModel {
-            let statistic = Statistic.standard.first { $0.id == id }!
-            if let style { defaults.set(style.rawValue, forKey: "chartStyle.\(id)") } else { defaults.removeObject(forKey: "chartStyle.\(id)") }
-            let model = StatisticsModel(store: sample.store, sourceId: sampleId, sourceName: "Sample", isSample: true,
-                                        selected: statistic, defaults: defaults)
-            await model.load()
-            await model.applyRange(range)
-            return model
+            await make(id, range, style)
         }
-        func card(_ name: String, _ model: StatisticsModel, accent: AccentColors = cyan) -> Screen? {
-            guard let view = ShareCardView(model: model, accent: accent) else { return nil }
-            let card = view.card
-            FileHandle.standardError.write(Data("card \(name): \(card.context) · \(card.rows.count) rows · chart total \(card.total)\n".utf8))
-            return Screen(name: "cards/\(name)", size: ShareCardView.size, view: AnyView(view), accent: accent, scale: ShareCardView.scale)
-        }
-        var screens: [Screen] = []
-        // One card per statistic, in the style each opens with.
-        for statistic in Statistic.standard {
-            let shown = await model(statistic.id)
-            if let screen = card(String(format: "card-%02d-%@-%@", statistic.number, statistic.id, statistic.defaultChart.rawValue), shown) {
-                screens.append(screen)
-            }
-        }
-        // The same statistic in pie and in bars.
-        for style in [ChartStyle.pie, .bar] {
-            if let screen = card("card-brands-\(style.rawValue)", await model("brands", style: style)) { screens.append(screen) }
-        }
-        // With a date range, and Years by month for a short one.
-        let range = DateRange(first: Month(key: "2019-03")!, last: Month(key: "2021-08")!)
-        if let screen = card("card-cameras-range", await model("cameras", range: range)) { screens.append(screen) }
-        if let screen = card("card-years-short-range", await model("years", range: DateRange(first: Month(key: "2022-01")!, last: Month(key: "2023-06")!))) {
-            screens.append(screen)
-        }
-        // One lens on Focal lengths.
-        let lensModel = await model("focalLengths")
-        lensModel.lens = "XF18-55mmF2.8-4 R LM OIS"
-        await lensModel.loadFocalLengths()
-        if let screen = card("card-focalLengths-one-lens", lensModel) { screens.append(screen) }
-        // Another accent: the card is in the user's.
-        if let screen = card("card-countries-safelight", await model("countries"), accent: AccentColors(rgb: AccentPreset.safelight.rgb)) {
-            screens.append(screen)
-        }
+        var screens = await cardScreens(model: make)
         // The screen with its Share image button, and greyed with nothing to draw.
         let cameras = await model("cameras")
         screens.append(Screen(name: "statistics-share-button", size: size, view: AnyView(StatisticsView(model: cameras, scrolls: false)), accent: cyan))
@@ -550,6 +509,69 @@ enum ScreenRenderer {
             screens.append(Screen(name: "sheet-minimum-window", size: size, view: AnyView(sheet), accent: cyan))
         }
         screens += await tileFixScreens()
+        return screens
+    }
+
+    /// Statistics models of the sample library on a throwaway store and
+    /// defaults, for a statistic, a range and a chart style.
+    static func sampleModels(_ name: String) -> ((String, DateRange?, ChartStyle?) async -> StatisticsModel)? {
+        let defaults = UserDefaults(suiteName: "render-\(name)")!
+        defaults.removePersistentDomain(forName: "render-\(name)")
+        let sample = throwawayLibrary("\(name)-sample", sample: true)
+        guard let sampleId = sample.sample.record?.id else { return nil }
+        return { id, range, style in
+            let statistic = Statistic.standard.first { $0.id == id }!
+            if let style { defaults.set(style.rawValue, forKey: "chartStyle.\(id)") } else { defaults.removeObject(forKey: "chartStyle.\(id)") }
+            let model = StatisticsModel(store: sample.store, sourceId: sampleId, sourceName: "Sample", isSample: true,
+                                        selected: statistic, defaults: defaults)
+            await model.load()
+            await model.applyRange(range)
+            return model
+        }
+    }
+
+    /// Everything rendered for M17: the share cards again, with layout B of four (M17-00).
+    static func m17Screens() async -> [Screen] {
+        guard let make = sampleModels("m17") else { return [] }
+        return await cardScreens(variants: true, model: make)
+    }
+
+    /// The share cards at full size (M16-04). With `variants`, also M17-00's
+    /// layout B (`…-b`, the chart panel the card's full height) of four of
+    /// them. `model` makes a statistics model of the sample for a statistic,
+    /// a range and a style.
+    static func cardScreens(variants: Bool = false,
+                            model: (String, DateRange?, ChartStyle?) async -> StatisticsModel) async -> [Screen] {
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        var screens: [Screen] = []
+        func card(_ name: String, _ model: StatisticsModel, accent: AccentColors = cyan, b: Bool = false) {
+            for layout in b && variants ? [ShareCardView.Layout.standard, .tallPanel] : [.standard] {
+                guard let view = ShareCardView(model: model, accent: accent, layout: layout) else { continue }
+                let card = view.card
+                let file = layout == .tallPanel ? "\(name)-b" : name
+                FileHandle.standardError.write(Data("card \(file): \(card.context) · \(card.rows.count) rows · chart total \(card.total)\n".utf8))
+                screens.append(Screen(name: "cards/\(file)", size: ShareCardView.size, view: AnyView(view), accent: accent, scale: ShareCardView.scale))
+            }
+        }
+        // One card per statistic, in the style each opens with.
+        for statistic in Statistic.standard {
+            card(String(format: "card-%02d-%@-%@", statistic.number, statistic.id, statistic.defaultChart.rawValue),
+                 await model(statistic.id, nil, nil))
+        }
+        // The same statistic in pie and in bars.
+        card("card-brands-pie", await model("brands", nil, .pie), b: true)
+        card("card-brands-bar", await model("brands", nil, .bar))
+        // With a date range, and Years by month for a short one.
+        let range = DateRange(first: Month(key: "2019-03")!, last: Month(key: "2021-08")!)
+        card("card-cameras-range", await model("cameras", range, nil), b: true)
+        card("card-years-short-range", await model("years", DateRange(first: Month(key: "2022-01")!, last: Month(key: "2023-06")!), nil), b: true)
+        // One lens on Focal lengths.
+        let lensModel = await model("focalLengths", nil, nil)
+        lensModel.lens = "XF18-55mmF2.8-4 R LM OIS"
+        await lensModel.loadFocalLengths()
+        card("card-focalLengths-one-lens", lensModel, b: true)
+        // Another accent: the card is in the user's.
+        card("card-countries-safelight", await model("countries", nil, nil), accent: AccentColors(rgb: AccentPreset.safelight.rgb))
         return screens
     }
 

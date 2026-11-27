@@ -695,7 +695,7 @@ final class StatisticsModel {
     /// has nothing to draw. The source's name is never handed to the card.
     func shareCard() -> ShareCard? {
         guard let summary = summary(for: selected), summary.total > 0 else { return nil }
-        return ShareCard(statistic: shown(selected), summary: summary, photoCount: rangeCount,
+        return ShareCard(statistic: shown(selected), summary: summary,
                          span: ShareCard.span(of: countedRange, in: histogram), isRange: countedRange != nil,
                          isSample: isSample, isPartial: isPartial,
                          lens: selected.id == "focalLengths" ? lens : nil)

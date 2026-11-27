@@ -13,11 +13,14 @@ public struct ShareCard: Sendable, Hashable {
     /// The statistic's headline as on screen, under "Photos by": "Camera", or "Month" for Years by month.
     public let headline: String
     /// The photo count and the time covered: "4,212 photos · MAR 2019 – AUG 2021",
-    /// with "Sample library" first for the invented sample.
+    /// with "Sample library" first for the invented sample. The count is the
+    /// chart's total, what the shares are of (M17-00): a card is read with no
+    /// screen around it, so every number on it must agree.
     public let context: String
     /// Focal lengths with one lens picked: that lens.
     public let lens: String?
-    /// Up to `rowLimit` rows of the list, then "Smaller items" for the rest.
+    /// Up to `rowLimit` rows of the list, then "Smaller items" for the rest;
+    /// on a timeline (Years, Years by month) the `rowLimit` largest and no fold.
     public let rows: [SummaryRow]
     /// The chart's bars or slices, exactly as on screen.
     public let chartRows: [SummaryRow]
@@ -27,20 +30,21 @@ public struct ShareCard: Sendable, Hashable {
     /// - Parameters:
     ///   - statistic: the statistic as drawn (Years by month for a short range).
     ///   - summary: the screen's summary of it.
-    ///   - photoCount: the band's count, photos inside the range (all photos with none).
     ///   - span: the months covered, from `span(of:in:)`; `nil` when nothing is dated.
     ///   - isRange: a range is set, so the span reads as months rather than years.
     ///   - isPartial: a first scan is still filling the numbers in.
-    public init(statistic: Statistic, summary: StatisticSummary, photoCount: Int, span: ClosedRange<Month>?,
+    public init(statistic: Statistic, summary: StatisticSummary, span: ClosedRange<Month>?,
                 isRange: Bool, isSample: Bool, isPartial: Bool = false, lens: String? = nil) {
         headline = statistic.headline
         var parts: [String] = []
         if isSample { parts.append("Sample library") }
-        parts.append("\(photoCount.formatted()) \(photoCount == 1 ? "photo" : "photos")\(isPartial ? " so far" : "")")
+        let count = summary.total
+        parts.append("\(count.formatted()) \(count == 1 ? "photo" : "photos")\(isPartial ? " so far" : "")")
         if let span { parts.append(Self.timeText(span, months: isRange)) }
         context = parts.joined(separator: " · ")
         self.lens = lens
-        rows = Self.rows(from: summary.listRows, total: summary.total)
+        rows = statistic.fillsYearGaps ? Self.largest(of: summary.listRows)
+            : Self.rows(from: summary.listRows, total: summary.total)
         chartRows = summary.chartRows
         total = summary.total
     }
@@ -57,12 +61,23 @@ public struct ShareCard: Sendable, Hashable {
         return kept + [folded]
     }
 
-    /// The months a card covers, read as the band reads them: with no range,
-    /// from the first dated photo's month (Earlier included) to the newest;
-    /// with a range, its months, open ends filled in the same way.
+    /// A timeline's rows for the card (M17-00): its `rowLimit` largest named
+    /// rows, largest first, and no "Smaller items" — a list of the busiest
+    /// years or months reads oddly ending in a fold of most of the photos.
+    public static func largest(of listRows: [SummaryRow]) -> [SummaryRow] {
+        let named = listRows.enumerated().filter { !$0.element.isOther }
+        return named.sorted { $0.element.value != $1.element.value ? $0.element.value > $1.element.value : $0.offset < $1.offset }
+            .prefix(rowLimit).map(\.element)
+    }
+
+    /// The months a card covers. With no range, from the first month on the
+    /// Years axis (the band's track starts there too, M17-00), so a handful of
+    /// stray old dates folded into "Earlier" do not stretch it, to the newest.
+    /// With a range, its months; an open start includes Earlier, so it reads
+    /// from the oldest photo, as the band's label does.
     public static func span(of range: DateRange?, in histogram: MonthHistogram) -> ClosedRange<Month>? {
-        guard let first = histogram.counts.keys.min(), let end = histogram.end else { return nil }
-        let from = range?.first ?? first
+        guard let oldest = histogram.counts.keys.min(), let end = histogram.end else { return nil }
+        let from = range.map { $0.first ?? oldest } ?? histogram.start ?? oldest
         let to = max(range?.last ?? end, from)
         return from...to
     }

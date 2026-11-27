@@ -3,6 +3,9 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m17" it renders the share cards again (M17-00), with layout B of four
+# of them as card-…-b.png, and the store screenshots.
+#
 # With "m16" it renders the share cards at full size (2400 x 1800, in
 # <output folder>/cards/), the Share image sheet and button, and the M16-01
 # tile fixes, from the sample library and invented photos only.

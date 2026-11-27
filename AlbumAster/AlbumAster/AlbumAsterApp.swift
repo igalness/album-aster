@@ -265,6 +265,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m15") { return await ScreenRenderer.m15Screens(library: library) }
             // `-renderScreens m16` renders the share cards, the sheet and the M16-01 tile fixes.
             if arguments.contains("m16") { return await ScreenRenderer.m16Screens() }
+            // `-renderScreens m17` renders the share cards with layout B, and the store screenshots.
+            if arguments.contains("m17") { return await ScreenRenderer.m17Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

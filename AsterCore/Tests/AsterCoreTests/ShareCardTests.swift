@@ -55,26 +55,51 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
     func numbersEqualTheScreens(range: DateRange?) throws {
         let filters = FilterSet(sourceIds: [sampleId], dateRange: range)
         let histogram = try Statistics(store: store).monthHistogram(filters: filters)
-        let count = try directCount(store: store, sourceId: sampleId, range: range)
         for statistic in Statistic.standard {
             for chart in statistic.charts {
                 let (shown, summary) = try screenSummary(statistic, chart: chart, store: store, filters: filters)
-                let card = ShareCard(statistic: shown, summary: summary, photoCount: count,
+                let card = ShareCard(statistic: shown, summary: summary,
                                      span: ShareCard.span(of: range, in: histogram), isRange: range != nil, isSample: true)
                 let what = "\(statistic.id) \(chart) \(range.map { "\($0)" } ?? "all time")"
                 #expect(card.total == summary.total, "\(what)")
                 #expect(card.chartRows == summary.chartRows, "\(what)")
-                #expect(card.rows.reduce(0) { $0 + $1.value } == summary.total, "\(what)")
-                #expect(card.rows.count <= ShareCard.rowLimit + 1, "\(what)")
-                // The rows the card names are the list's rows, in the list's order, with the same counts and shares.
-                for (index, cardRow) in card.rows.enumerated() where !cardRow.isOther {
-                    #expect(cardRow == summary.listRows[index], "\(what) row \(index)")
-                }
+                // M17-00: the count on the card is the total the shares are of, the pie's centre.
+                #expect(card.context.contains("\(summary.total.formatted()) photos"), "\(what): \(card.context)")
                 #expect(card.headline == shown.headline)
-                #expect(card.context.contains("\(count.formatted()) photos"), "\(what): \(card.context)")
                 #expect(card.texts.allSatisfy { !$0.contains(statistic.unknownLabel) }, "\(what)")
+                if statistic.fillsYearGaps {
+                    // A timeline lists its six largest, with no "Smaller items".
+                    #expect(card.rows.count <= ShareCard.rowLimit, "\(what)")
+                    #expect(card.rows.allSatisfy { !$0.isOther }, "\(what)")
+                    #expect(card.rows.map(\.value) == card.rows.map(\.value).sorted(by: >), "\(what)")
+                    for cardRow in card.rows { #expect(summary.listRows.contains(cardRow), "\(what) \(cardRow.key)") }
+                    let named = summary.listRows.filter { !$0.isOther }.map(\.value).sorted(by: >)
+                    #expect(card.rows.map(\.value) == Array(named.prefix(ShareCard.rowLimit)), "\(what)")
+                } else {
+                    #expect(card.rows.reduce(0) { $0 + $1.value } == summary.total, "\(what)")
+                    #expect(card.rows.count <= ShareCard.rowLimit + 1, "\(what)")
+                    // The rows the card names are the list's rows, in the list's order, with the same counts and shares.
+                    for (index, cardRow) in card.rows.enumerated() where !cardRow.isOther {
+                        #expect(cardRow == summary.listRows[index], "\(what) row \(index)")
+                    }
+                }
             }
         }
+    }
+
+    /// M17-00: photos with no value for the statistic (no camera, no country) are
+    /// not in its shares, so they are not in the card's count either.
+    @Test func theCountLeavesOutPhotosTheChartDoesNot() throws {
+        let filters = FilterSet(sourceIds: [sampleId])
+        let histogram = try Statistics(store: store).monthHistogram(filters: filters)
+        let all = try directCount(store: store, sourceId: sampleId, range: nil)
+        let brands = Statistic.standard.first { $0.id == "brands" }!
+        let (shown, summary) = try screenSummary(brands, chart: .pie, store: store, filters: filters)
+        #expect(summary.total < all)
+        let card = ShareCard(statistic: shown, summary: summary, span: ShareCard.span(of: nil, in: histogram),
+                             isRange: false, isSample: true)
+        #expect(card.context.hasPrefix("Sample library · \(summary.total.formatted()) photos · "), "\(card.context)")
+        #expect(!card.context.contains(all.formatted()))
     }
 
     @Test func sixRowsThenSmallerItems() {
@@ -105,30 +130,50 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
     }
 
     @Test func contextLine() {
+        // A stray 2009 photo that Years folds into "Earlier": its axis starts at 2016.
         let histogram = MonthHistogram(counts: [month("2009-05"): 3, month("2016-01"): 10, month("2025-11"): 4],
                                        start: month("2016-01"), end: month("2025-11"), earlier: 3, undated: 2)
         let years = Statistic.standard.first { $0.id == "years" }!
-        let summary = StatisticSummary(groups: [GroupCount(key: "2016", value: 10, isUnknown: false)], statistic: years, chart: .bar)
+        func summary(_ total: Int) -> StatisticSummary {
+            StatisticSummary(groups: [GroupCount(key: "2016", value: Double(total), isUnknown: false)], statistic: years, chart: .bar)
+        }
         func context(_ range: DateRange?, count: Int = 4_212, sample: Bool = false, partial: Bool = false) -> String {
-            ShareCard(statistic: years, summary: summary, photoCount: count, span: ShareCard.span(of: range, in: histogram),
+            ShareCard(statistic: years, summary: summary(count), span: ShareCard.span(of: range, in: histogram),
                       isRange: range != nil, isSample: sample, isPartial: partial).context
         }
-        // All time: the first and last year of the photos counted, Earlier included.
-        #expect(context(nil) == "4,212 photos · 2009 – 2025")
+        // All time: from the first year on the Years axis, not from a stray older date.
+        #expect(context(nil) == "4,212 photos · 2016 – 2025")
         #expect(context(DateRange(first: month("2019-03"), last: month("2021-08"))) == "4,212 photos · MAR 2019 – AUG 2021")
-        // Open ends read as the first and newest photo's month, as on the band.
+        // Open ends read as on the band: an open start includes Earlier, so it reads from the oldest photo.
         #expect(context(DateRange(first: month("2019-03"), last: nil)) == "4,212 photos · MAR 2019 – NOV 2025")
+        #expect(context(DateRange(first: nil, last: month("2019-03"))) == "4,212 photos · MAY 2009 – MAR 2019")
         #expect(context(DateRange(first: month("2019-03"), last: month("2019-03"))) == "4,212 photos · MAR 2019")
-        #expect(context(nil, count: 1) == "1 photo · 2009 – 2025")
-        #expect(context(nil, sample: true) == "Sample library · 4,212 photos · 2009 – 2025")
-        #expect(context(nil, partial: true) == "4,212 photos so far · 2009 – 2025")
+        #expect(context(nil, count: 1) == "1 photo · 2016 – 2025")
+        #expect(context(nil, sample: true) == "Sample library · 4,212 photos · 2016 – 2025")
+        #expect(context(nil, partial: true) == "4,212 photos so far · 2016 – 2025")
         // One year only.
         let one = MonthHistogram(counts: [month("2021-02"): 3], start: month("2021-01"), end: month("2021-02"), earlier: 0, undated: 0)
-        #expect(ShareCard(statistic: years, summary: summary, photoCount: 3, span: ShareCard.span(of: nil, in: one),
+        #expect(ShareCard(statistic: years, summary: summary(3), span: ShareCard.span(of: nil, in: one),
                           isRange: false, isSample: false).context == "3 photos · 2021")
         // Nothing dated: the count alone.
-        #expect(ShareCard(statistic: years, summary: summary, photoCount: 3, span: nil, isRange: false, isSample: false).context
+        #expect(ShareCard(statistic: years, summary: summary(3), span: nil, isRange: false, isSample: false).context
                 == "3 photos")
+    }
+
+    /// M17-00: Years and Years by month list their six largest and stop; no "Smaller items".
+    @Test func timelinesListTheSixLargest() {
+        let years = Statistic.standard.first { $0.id == "years" }!
+        let values = [5, 40, 12, 33, 8, 21, 17, 2, 29]
+        let groups = values.enumerated().map { GroupCount(key: String(2016 + $0.offset), value: Double($0.element), isUnknown: false) }
+        for statistic in [years, years.byMonth()] where statistic.fillsYearGaps {
+            let summary = StatisticSummary(groups: groups, statistic: years, chart: .bar)
+            let card = ShareCard(statistic: statistic, summary: summary, span: nil, isRange: false, isSample: false)
+            #expect(card.rows.map(\.value) == [40, 33, 29, 21, 17, 12])
+            #expect(card.rows.map(\.key) == ["2017", "2019", "2024", "2021", "2022", "2018"])
+            #expect(card.rows.allSatisfy { !$0.isOther })
+            // The shares are still of the whole chart.
+            #expect(card.rows.first?.share == 40.0 / Double(values.reduce(0, +)))
+        }
     }
 
     /// A folder can be called anything; its name, and unknown or undated counts, are never on the card.
@@ -150,7 +195,6 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
             for statistic in Statistic.standard {
                 let (shown, summary) = try screenSummary(statistic, chart: statistic.defaultChart, store: store, filters: filters)
                 let card = ShareCard(statistic: shown, summary: summary,
-                                     photoCount: try directCount(store: store, sourceId: id, range: range),
                                      span: ShareCard.span(of: range, in: histogram), isRange: range != nil, isSample: false)
                 for text in card.texts {
                     #expect(!text.contains(name) && !text.contains("Dana") && !text.contains("/Users"), "\(statistic.id): \(text)")
@@ -166,8 +210,10 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
         let filters = FilterSet(sourceIds: [sampleId], lens: lens)
         let groups = try Statistics(store: store).groupedCounts(focal.dimension(lens: lens), filters: filters)
         let summary = StatisticSummary(groups: groups, statistic: focal.withDimension(focal.dimension(lens: lens)), chart: .bar)
-        let card = ShareCard(statistic: focal, summary: summary, photoCount: 10, span: nil, isRange: false, isSample: true, lens: lens)
+        let card = ShareCard(statistic: focal, summary: summary, span: nil, isRange: false, isSample: true, lens: lens)
         #expect(card.lens == lens)
+        // The count is the lens's photos, not the source's (M17-00).
+        #expect(card.context == "Sample library · \(summary.total.formatted()) photos")
         #expect(card.texts.contains(lens))
         #expect(card.total == summary.total && card.total > 0)
     }

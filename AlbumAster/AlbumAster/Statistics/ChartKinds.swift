@@ -344,6 +344,20 @@ private struct FocalLengthsView: View {
         }
     }
 
+    /// How far a count written over a bar moves sideways so no prime's dashed
+    /// line runs through it (M17-00): away from the nearest line, just clear of it.
+    private func countOffset(_ point: (row: SummaryRow, mm: Double), primes: [(equivalent: Double, asShot: Double, row: Int)],
+                             plotWidth: Double) -> CGFloat {
+        // The plot inside the one-lens padding at each end (see chartXScale).
+        let span = max(plotWidth - 64, 1)
+        let x = axis.position(point.mm) * span
+        // Half the count's width in the condensed display face, and a little air.
+        let clearance = Double(point.row.value.formatted().count) * 7 + 6
+        guard let line = primes.map({ axis.position($0.asShot) * span }).min(by: { abs($0 - x) < abs($1 - x) }),
+              abs(line - x) < clearance else { return 0 }
+        return CGFloat(line > x ? line - clearance - x : line + clearance - x)
+    }
+
     private func chart(plotWidth: Double) -> some View {
         let primes = primeRows(plotWidth: plotWidth)
         let barWidth = barWidth(plotWidth: plotWidth)
@@ -366,6 +380,8 @@ private struct FocalLengthsView: View {
                     .annotation(position: .top, spacing: 4) {
                         if input.lensPicked, point.row.value * 2 >= peak {
                             Text(point.row.value.formatted()).font(Typography.display(24)).foregroundStyle(Theme.panelInk)
+                                .fixedSize()
+                                .offset(x: countOffset(point, primes: primes, plotWidth: plotWidth))
                         }
                     }
             }

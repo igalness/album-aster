@@ -17,6 +17,8 @@ struct StatisticsView: View {
     var listAtEnd = false
 
     @Environment(\.accentColors) private var accent
+    /// The Share image sheet's image while it is open (M16-03).
+    @State private var share: ShareImage?
 
     /// M14-03: a fixed layout that fills the window. The header, the strip,
     /// the scan progress, the range band, the headline, the note and the
@@ -45,6 +47,14 @@ struct StatisticsView: View {
         .foregroundStyle(Theme.ink)
         .task { await model.loadIfNeeded() }
         .onChange(of: model.selected) { model.hoveredKey = nil }
+        .sheet(item: $share) { image in
+            ShareImageSheet(share: image) { share = nil }
+        }
+    }
+
+    /// Opens the Share image sheet for the statistic showing (M16-03).
+    func openShareSheet() {
+        share = ShareImage.make(model: model, accent: accent)
     }
 
     private var topBar: some View {
@@ -91,7 +101,8 @@ struct StatisticsView: View {
                           addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd)
                 .frame(width: 430)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
-            ChartPanel(model: model, statistic: statistic, style: style, summary: summary, colors: colors)
+            ChartPanel(model: model, statistic: statistic, style: style, summary: summary, colors: colors,
+                       share: model.canShare ? { openShareSheet() } : nil)
                 .frame(minHeight: 0, maxHeight: .infinity)
         }
     }
@@ -502,12 +513,15 @@ private struct ChartPanel: View {
     let style: ChartStyle
     let summary: StatisticSummary
     let colors: [String: Color]
+    /// Opens the Share image sheet; `nil` while there is nothing to draw (M16-03).
+    var share: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 12) {
                 readout
                 Spacer()
+                ShareImageButton(action: share)
                 ChartSwitch(statistic: statistic, style: style) { model.setChartStyle($0, for: statistic) }
             }
             chart.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -604,6 +618,27 @@ enum ChartCaption {
         let words = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve",
                      "Thirteen", "Fourteen", "Fifteen"]
         return n < words.count ? words[n] : String(n)
+    }
+}
+
+/// "Share image" on the chart panel, beside the Pie / Bars switch (M16-03), drawn
+/// like it. Greyed and disabled while the statistic has nothing to draw.
+private struct ShareImageButton: View {
+    let action: (() -> Void)?
+
+    var body: some View {
+        Button { action?() } label: {
+            Text("Share image").labelText(12, tracking: 0.1)
+                .foregroundStyle(action == nil ? Theme.switchInactive : Theme.panelInk)
+                .padding(.horizontal, 16)
+                .frame(minHeight: Theme.minHitTarget)
+                .overlay(Rectangle().stroke(action == nil ? Theme.switchInactive : Theme.panelInk, lineWidth: Theme.ruleWidth))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(action == nil)
+        .help("A picture of this chart to copy, share or drag out")
+        .accessibilityIdentifier("statistics.shareImage")
     }
 }
 

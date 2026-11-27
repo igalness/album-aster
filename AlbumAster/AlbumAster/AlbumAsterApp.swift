@@ -82,6 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor lazy var library = Library()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // M16-03: whatever a share image left in the app's temporary folder.
+        ShareImage.cleanUp()
         #if DEBUG
         MainActor.assumeIsolated { runDebugLaunchOptions() }
         #endif
@@ -262,4 +264,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        ShareImage.cleanUp()
+    }
 }

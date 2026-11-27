@@ -230,6 +230,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M17-04: the relaunch half of the custom accent check (after -checkClicksAndKeys,
+        // with -keepIsolated): the accent set before is still the one in use.
+        if arguments.contains("-checkAccentKept"), LaunchEnvironment.keepsIsolated {
+            Task { @MainActor in
+                let failures = await CarriedOverChecks.accentKept()
+                FileHandle.standardError.write(Data("checkAccentKept: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
+                exit(failures.isEmpty ? 0 : 1)
+            }
+            return
+        }
         // M15-03: pick tile photos for every scanned source, print what was read and how fast, then quit. Saves nothing.
         if arguments.contains("-timeTilePhotos") {
             let sources = library.realSources.map { ($0.record!.id, $0.kind, $0.url, $0.name) }

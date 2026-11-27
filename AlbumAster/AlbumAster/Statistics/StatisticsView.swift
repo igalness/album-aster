@@ -292,6 +292,7 @@ private struct StatisticList: View {
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
             VStack(spacing: 6) {
                 totalLine(model.lens == nil ? "Photos in this chart" : "Photos with this lens", summary.total)
+                    .accessibilityIdentifier("statistics.total")
                 if summary.unknown > 0 { totalLine(statistic.unknownLabel, summary.unknown) }
                 // M14-04: undated photos are outside every range.
                 if let undated = model.undatedOutside {
@@ -386,6 +387,7 @@ private struct StatisticList: View {
         }
         .labelText(12.5, weight: .regular, tracking: 0.06)
         .foregroundStyle(Theme.inkSecondary)
+        .accessibilityElement(children: .combine)
     }
 }
 

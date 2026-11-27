@@ -36,6 +36,8 @@ extension NSObject {
 enum InteractionCheck {
     private static var failures: [String] = []
 
+    static var failuresSoFar: [String] { failures }
+
     static func check(_ ok: Bool, _ what: String) {
         FileHandle.standardError.write(Data("  \(ok ? "ok  " : "FAIL") \(what)\n".utf8))
         if !ok { failures.append(what) }
@@ -69,6 +71,9 @@ enum InteractionCheck {
         check(await wait { exists("tile.folder.1") && !exists("back") }, "the sources grid shows the folder")
         await SourcesChecks.run(library: library)
         await StatisticsChecks.run(library: library)
+        await CarriedOverChecks.lensPicker()
+        await CarriedOverChecks.dropFolder(library: library)
+        await CarriedOverChecks.setCustomAccent()
         await SourcesChecks.photosWithoutAccess(library: library)
         return failures
     }
@@ -97,9 +102,11 @@ enum InteractionCheck {
 
     /// Every accessibility element in the window, depth first.
     static func elements() -> [AXNode] {
-        guard let root = window?.contentView else { return [] }
+        // The main window first, then popovers and sheets.
+        let roots = ([window] + NSApp.windows.filter { $0.isVisible && $0 != window }).compactMap { $0?.contentView }
+        guard !roots.isEmpty else { return [] }
         var found: [AXNode] = []
-        var queue: [AXNode] = [root]
+        var queue: [AXNode] = roots.reversed()
         var seen = Set<ObjectIdentifier>()
         while let next = queue.popLast() {
             guard seen.insert(ObjectIdentifier(next)).inserted else { continue }
@@ -130,6 +137,11 @@ enum InteractionCheck {
 
     static func exists(_ identifier: String) -> Bool { element(identifier) != nil }
 
+    /// Every element in the visible windows whose class name contains `name` (popovers).
+    static func descendants(ofWindowsNamed name: String) -> [AXNode] {
+        NSApp.windows.filter { $0.isVisible && $0.className.contains(name) }.compactMap(\.contentView).flatMap { [$0] + descendants($0) }
+    }
+
     /// Some element's label or value contains `text`.
     static func containsText(_ text: String) -> Bool {
         elements().contains { ($0.axLabel ?? "").localizedCaseInsensitiveContains(text) || ($0.axValue ?? "").localizedCaseInsensitiveContains(text) }
@@ -145,8 +157,9 @@ enum InteractionCheck {
     /// gestures ignore NSEvents made in the app, though its buttons take them.
     static func click(_ point: NSPoint) async {
         guard let screen = NSScreen.screens.first, let window else { return }
-        // Only ever a click on this app's own window, in front.
-        guard NSApp.isActive, NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window.windowNumber else {
+        // Only ever a click on one of this app's own windows (the main one, a popover, a sheet), in front.
+        let front = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        guard NSApp.isActive, NSApp.windows.contains(where: { $0.windowNumber == front && $0.isVisible }) else {
             let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
             let other = NSApp.windows.first { $0.windowNumber == number }
             return check(false, "the window is in front where the click goes (\(point); active \(NSApp.isActive), window \(window.frame), in front: \(other.map { "\($0.className) \($0.frame)" } ?? "another app's window \(number)"))")
@@ -160,6 +173,29 @@ enum InteractionCheck {
             try? await Task.sleep(for: .milliseconds(70))
         }
         await settle(200)
+    }
+
+    /// A press at `start`, a drag to `end` in steps, and a release there.
+    static func drag(from start: NSPoint, to end: NSPoint) async {
+        guard let screen = NSScreen.screens.first, let window else { return }
+        guard NSApp.isActive, NSWindow.windowNumber(at: start, belowWindowWithWindowNumber: 0) == window.windowNumber,
+              NSWindow.windowNumber(at: end, belowWindowWithWindowNumber: 0) == window.windowNumber else {
+            return check(false, "the window is in front where the drag goes")
+        }
+        func global(_ point: NSPoint) -> CGPoint { CGPoint(x: point.x, y: screen.frame.maxY - point.y) }
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: global(start), mouseButton: .left)?.post(tap: .cghidEventTap)
+        try? await Task.sleep(for: .milliseconds(100))
+        CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: global(start), mouseButton: .left)?.post(tap: .cghidEventTap)
+        try? await Task.sleep(for: .milliseconds(150))
+        for step in 1...20 {
+            let t = CGFloat(step) / 20
+            let point = NSPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+            CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: global(point), mouseButton: .left)?.post(tap: .cghidEventTap)
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+        CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: global(end), mouseButton: .left)?.post(tap: .cghidEventTap)
+        await settle(500)
     }
 
     /// A click in the middle of an element, or at `x`, `y` (0 to 1, from its top left).
@@ -240,6 +276,121 @@ enum InteractionCheck {
             event?.post(tap: .cghidEventTap)
         }
         await settle(200)
+    }
+}
+
+/// M17-04, carried over from 1.0.0: the lens picker, dropping a folder on the
+/// window, and a custom accent (its relaunch half is `-checkAccentKept`).
+@MainActor
+enum CarriedOverChecks {
+    typealias C = InteractionCheck
+    /// The custom accent the check sets, and finds again after a relaunch.
+    static let accent = RGB(hex: 0xD4572A)
+    static let lens = "XF18-55mmF2.8-4 R LM OIS"
+
+    /// Pick a lens on Focal lengths: the axis and the counts change; All lenses brings them back.
+    static func lensPicker() async {
+        guard let sample = C.element("tile.sample") else { return C.check(false, "a sample tile for the lens picker") }
+        await C.click(sample, x: 0.96, y: 0.68)
+        guard await C.wait({ C.exists("back") }) else { return C.check(false, "the sample's statistics open") }
+        await C.settle(400)
+        await C.key(.character("6"), .command)
+        _ = await C.wait(timeout: 2) { C.isSelected("statistic.focalLengths") }
+        let allLenses = C.containsText("One bar per 35mm-equivalent length")
+        let total = C.element("statistics.total").flatMap { $0.axLabel ?? $0.axValue } ?? ""
+        C.check(allLenses, "Focal lengths with all lenses: a 35mm-equivalent axis")
+        await C.press("lensPicker")
+        guard await C.wait(timeout: 3, { C.descendants(ofWindowsNamed: "Popover").contains { $0.axRole == "AXButton" && ($0.axLabel ?? "").contains(lens) } }),
+              let option = C.descendants(ofWindowsNamed: "Popover").first(where: { $0.axRole == "AXButton" && ($0.axLabel ?? "").contains(lens) }) else {
+            return C.check(false, "the lens list offers \(lens)")
+        }
+        await C.click(option)
+        C.check(await C.wait { C.containsText("One bar per focal length as shot") }, "picking a lens: the axis is as shot")
+        C.check(await C.wait { C.containsText("Photos with this lens") }, "picking a lens: the total is the lens's")
+        let lensTotal = C.element("statistics.total").flatMap { $0.axLabel ?? $0.axValue } ?? ""
+        C.check(lensTotal != total && !lensTotal.isEmpty, "picking a lens: the count changes (\(total) → \(lensTotal))")
+        C.check(C.element("lensPicker").map { ($0.axLabel ?? "").contains(lens) } ?? false, "the picker names the lens")
+        C.check(await C.wait { C.descendants(ofWindowsNamed: "Popover").isEmpty }, "picking a lens closes the list")
+        await C.settle(300)
+        await C.press("lensPicker")
+        guard await C.wait(timeout: 3, { C.descendants(ofWindowsNamed: "Popover").contains { $0.axLabel == "All lenses" } }),
+              let all = C.descendants(ofWindowsNamed: "Popover").first(where: { $0.axLabel == "All lenses" }) else {
+            return C.check(false, "the lens list offers All lenses")
+        }
+        await C.click(all)
+        C.check(await C.wait { C.containsText("One bar per 35mm-equivalent length") }, "All lenses: the 35mm-equivalent axis is back")
+        C.check(await C.wait { (C.element("statistics.total").flatMap { $0.axLabel ?? $0.axValue } ?? "") == total },
+                "All lenses: the count is back")
+        await C.key(.escape)
+        _ = await C.wait { !C.exists("back") }
+    }
+
+    /// A folder dragged onto the window and dropped is added and scanned. A real
+    /// AppKit drag: started in the app's own window, moved and released by posted mouse events.
+    static func dropFolder(library: Library) async {
+        guard let window = C.window, let content = window.contentView else { return }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "dropped-\(UUID().uuidString)/Dropped trips", directoryHint: .isDirectory)
+        guard (try? InventedPhotos.write(into: folder)) != nil else { return C.check(false, "a folder to drop") }
+        let before = library.folders.count
+        // From the empty band right of "Choose a", to the middle of the grid.
+        let start = NSPoint(x: window.frame.maxX - 120, y: window.frame.maxY - 140)
+        let end = NSPoint(x: window.frame.midX, y: window.frame.midY - 80)
+        let source = DragSource()
+        var monitor: Any?
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            let item = NSDraggingItem(pasteboardWriter: folder as NSURL)
+            let at = content.convert(event.locationInWindow, from: nil)
+            item.setDraggingFrame(NSRect(x: at.x - 16, y: at.y - 16, width: 32, height: 32),
+                                  contents: NSImage(systemSymbolName: "folder", accessibilityDescription: nil))
+            content.beginDraggingSession(with: [item], event: event, source: source)
+            return nil
+        }
+        await C.drag(from: start, to: end)
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        C.check(await C.wait { library.folders.count == before + 1 }, "a folder dropped on the window is added")
+        C.check(library.folders.last?.url?.standardizedFileURL == folder.standardizedFileURL, "it is the folder dropped")
+        await library.waitForScans()
+        C.check(library.folders.last?.record != nil && library.folders.last?.photoCount == 12, "and scanned: 12 photos")
+        // M11-01: its first scan opens its statistics by itself; back to the grid.
+        if await C.wait(timeout: 2, { C.exists("back") }) { await C.press("back") }
+        _ = await C.wait { !C.exists("back") }
+        if let id = library.folders.last?.id { library.removeFolder(id) }
+    }
+
+    private final class DragSource: NSObject, NSDraggingSource {
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+    }
+
+    /// Settings › Custom: a colour from the system colour panel becomes the accent.
+    static func setCustomAccent() async {
+        await C.press("settings")
+        guard await C.wait({ C.exists("accent.Custom") }) else { return C.check(false, "Settings shows the accents") }
+        await C.press("accent.Custom")
+        guard await C.wait(timeout: 3, { C.descendants(ofWindowsNamed: "Popover").contains { $0.axRole == "AXColorWell" } }),
+              let well = C.descendants(ofWindowsNamed: "Popover").first(where: { $0.axRole == "AXColorWell" }) else {
+            return C.check(false, "Custom opens a colour well")
+        }
+        await C.click(well)
+        guard await C.wait(timeout: 3, { NSColorPanel.shared.isVisible }) else { return C.check(false, "the colour well opens the colour panel") }
+        // As a pick in the panel does: the panel's colour changes and it tells the well.
+        NSColorPanel.shared.color = NSColor(srgbRed: accent.red, green: accent.green, blue: accent.blue, alpha: 1)
+        C.check(await C.wait { C.isSelected("accent.Custom") }, "the custom colour is the accent")
+        let stored = LaunchEnvironment.defaults.string(forKey: Appearance.storageKey) ?? ""
+        C.check(AccentChoice(storageValue: stored) == .custom(accent), "it is stored (\(stored))")
+        NSColorPanel.shared.close()
+        await C.key(.escape)
+        await C.press("back")
+    }
+
+    /// After a relaunch with `-keepIsolated`: the custom accent is still the one set.
+    static func accentKept() async -> [String] {
+        let stored = LaunchEnvironment.defaults.string(forKey: Appearance.storageKey) ?? ""
+        C.check(AccentChoice(storageValue: stored) == .custom(accent), "after a relaunch the custom accent is kept (\(stored))")
+        C.check(Appearance(defaults: LaunchEnvironment.defaults).colors.accent == AccentColors(rgb: accent).accent,
+                "and the app draws in it")
+        return C.failuresSoFar
     }
 }
 

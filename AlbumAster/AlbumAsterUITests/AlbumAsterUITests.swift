@@ -440,6 +440,76 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(waitFor { !self.app.buttons["back"].exists }, "Escape did not go back")
     }
 
+    /// M17-04 (carried over from 1.0.0): on Focal lengths, picking a lens changes the
+    /// axis to as-shot lengths and the counts to the lens's; All lenses brings them back.
+    @MainActor func testLensPickerChangesAxisAndCounts() {
+        element("tile.trySample").click()
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
+        app.buttons["statistic.focalLengths"].click()
+        func shows(_ text: String) -> Bool {
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", text, text)).count > 0
+        }
+        let total = element("statistics.total")
+        XCTAssertTrue(total.waitForExistence(timeout: 10))
+        let allLenses = Self.text(total)
+        XCTAssertTrue(shows("35mm-equivalent"), "no 35mm-equivalent caption with all lenses")
+        let lens = "XF18-55mmF2.8-4 R LM OIS"
+        app.buttons["lensPicker"].click()
+        let option = app.popovers.buttons.matching(NSPredicate(format: "label CONTAINS %@", lens)).firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5), "the lens list has no \(lens)")
+        option.click()
+        XCTAssertTrue(waitFor { shows("as shot") }, "the axis did not change to as shot")
+        XCTAssertTrue(waitFor { Self.text(total) != allLenses }, "the count did not change: \(Self.text(total))")
+        XCTAssertTrue(Self.text(total).localizedCaseInsensitiveContains("with this lens"))
+        XCTAssertTrue(app.popovers.count == 0 || app.popovers.firstMatch.waitForNonExistence(timeout: 3))
+        app.buttons["lensPicker"].click()
+        let all = app.popovers.buttons["All lenses"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.click()
+        XCTAssertTrue(waitFor { Self.text(total) == allLenses }, "All lenses did not bring the count back: \(Self.text(total))")
+        XCTAssertTrue(shows("35mm-equivalent"))
+    }
+
+    /// M17-04 (carried over from 1.0.0): a custom accent set in the system colour panel
+    /// is still the accent after a relaunch. Dropping a folder on the window is not a UI
+    /// test: XCUI drags only between the app's own elements, never a file from the Finder;
+    /// scripts/check-clicks-and-keys.sh drops one with a real drag instead.
+    @MainActor func testCustomAccentSurvivesRelaunch() {
+        app.buttons["settings"].click()
+        let custom = element("accent.Custom")
+        XCTAssertTrue(custom.waitForExistence(timeout: 5))
+        XCTAssertFalse(custom.isSelected)
+        custom.click()
+        let well = app.popovers.colorWells.firstMatch
+        XCTAssertTrue(well.waitForExistence(timeout: 5), "Custom shows no colour well")
+        well.click()
+        let panel = app.windows.matching(NSPredicate(format: "title IN {'Colors', 'Colours'}")).firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 5), "no colour panel")
+        // The RGB sliders' Hex field.
+        let sliders = panel.toolbars.buttons["Color Sliders"]
+        if sliders.exists { sliders.click() }
+        let mode = panel.popUpButtons.firstMatch
+        if mode.exists, !(mode.value as? String ?? "").contains("RGB") {
+            mode.click()
+            app.menuItems["RGB Sliders"].click()
+        }
+        let hex = panel.textFields.matching(NSPredicate(format: "label CONTAINS[c] 'hex' OR placeholderValue CONTAINS[c] 'hex' OR identifier CONTAINS[c] 'hex'")).firstMatch
+        XCTAssertTrue(hex.waitForExistence(timeout: 5), "no Hex field in the colour panel")
+        hex.doubleClick()
+        hex.typeKey("a", modifierFlags: .command)
+        hex.typeText("D4572A\r")
+        XCTAssertTrue(waitFor { custom.isSelected }, "the custom colour is not the accent")
+        panel.buttons[XCUIIdentifierCloseWindow].click()
+
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments = ["-isolated", "-keepIsolated"]
+        app.launch()
+        app.buttons["settings"].click()
+        XCTAssertTrue(element("accent.Custom").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("accent.Custom").isSelected, "after a relaunch the custom accent is gone")
+    }
+
     /// M16-04: on the sample library, Share image opens a sheet with a preview; Copy
     /// puts a 2400 × 1800 PNG on the clipboard; Done closes it, and so does Escape.
     @MainActor func testShareImageCopiesA2400By1800PNG() {

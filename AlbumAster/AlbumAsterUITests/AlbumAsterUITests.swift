@@ -321,6 +321,20 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// tile shows a stack of photos and the sample keeps its icon. Turning
     /// "Photos on library tiles" off in Settings brings the icon back and leaves
     /// no saved photo on disk; turning it on again brings a stack back.
+    /// The tile photos an isolated run has saved, counted on disk (M17-01): the
+    /// isolated run keeps them in its temporary folder, inside the app's sandbox
+    /// container, one folder per source of numbered JPEGs. The runner is signed by
+    /// the same team, so it may read the container.
+    private static func savedTilePhotos() -> Int {
+        let root = FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: "Library/Containers/com.igalness.albumaster/Data/tmp/isolated-tile-photos", directoryHint: .isDirectory)
+        let sources = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { Int64($0) != nil }
+        return sources.reduce(0) { count, source in
+            count + ((try? FileManager.default.contentsOfDirectory(atPath: root.appending(path: source).path)) ?? [])
+                .filter { $0.hasSuffix(".jpg") }.count
+        }
+    }
+
     @MainActor func testFolderTileShowsPhotosAndTheSwitchRemovesThem() {
         app.terminate()
         app.launchArguments = ["-isolated", "-addSample", "-addInventedFolder"]
@@ -333,8 +347,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForExistence(timeout: 20), "the folder tile shows no photos")
         XCTAssertTrue(element("tile.sample").waitForExistence(timeout: 10))
         XCTAssertFalse(element("tile.sample").descendants(matching: .any)["tilePhotos"].exists, "the sample shows photos")
-        let saved = element("debug.savedTilePhotos")
-        XCTAssertTrue(waitFor { Int(saved.value as? String ?? "") ?? 0 >= 2 }, "saved photos on disk: \(saved.value ?? "none")")
+        XCTAssertTrue(waitFor { Self.savedTilePhotos() >= 2 }, "saved photos on disk: \(Self.savedTilePhotos())")
 
         app.buttons["settings"].click()
         let toggle = element("tilePhotos.switch")
@@ -345,7 +358,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].click()
         XCTAssertTrue(folder.waitForExistence(timeout: 5))
         XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForNonExistence(timeout: 5), "photos still on the folder tile")
-        XCTAssertTrue(waitFor { saved.value as? String == "0" }, "saved photos left on disk: \(saved.value ?? "none")")
+        XCTAssertTrue(waitFor { Self.savedTilePhotos() == 0 }, "saved photos left on disk: \(Self.savedTilePhotos())")
 
         // And on again: a new set is picked.
         app.buttons["settings"].click()

@@ -33,20 +33,6 @@ struct SourcesView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.ground)
         .foregroundStyle(Theme.ink)
-        #if DEBUG
-        // UI tests (M15-07): how many tile photos are saved on disk, read whenever the stacks change.
-        .overlay(alignment: .bottomTrailing) {
-            if LaunchEnvironment.isolated {
-                let _ = library.tilePhotos.stacks.count
-                let saved = library.tilePhotos.files.sourceIds.reduce(0) { $0 + library.tilePhotos.files.saved(for: $1).count }
-                Color.clear.frame(width: 1, height: 1)
-                    .accessibilityElement()
-                    .accessibilityLabel("Saved tile photos")
-                    .accessibilityValue(String(saved))
-                    .accessibilityIdentifier("debug.savedTilePhotos")
-            }
-        }
-        #endif
     }
 
     private var header: some View {

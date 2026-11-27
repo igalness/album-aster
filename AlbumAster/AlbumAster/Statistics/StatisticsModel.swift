@@ -687,4 +687,20 @@ final class StatisticsModel {
     }
 
     var isLoaded: Bool { !groups.isEmpty }
+
+    // MARK: the share image (M16-02)
+
+    /// What the share image of the statistic showing says, from the summary the
+    /// screen draws, with the band's count and range. `nil` when the statistic
+    /// has nothing to draw. The source's name is never handed to the card.
+    func shareCard() -> ShareCard? {
+        guard let summary = summary(for: selected), summary.total > 0 else { return nil }
+        return ShareCard(statistic: shown(selected), summary: summary, photoCount: rangeCount,
+                         span: ShareCard.span(of: countedRange, in: histogram), isRange: countedRange != nil,
+                         isSample: isSample, isPartial: isPartial,
+                         lens: selected.id == "focalLengths" ? lens : nil)
+    }
+
+    /// The Share image button works: the statistic showing has something to draw.
+    var canShare: Bool { (summary(for: selected)?.total ?? 0) > 0 }
 }

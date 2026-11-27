@@ -1,0 +1,146 @@
+import AsterCore
+import SwiftUI
+
+/// The share image (M16-02): a designed card of one statistic, not a
+/// screenshot. 960 × 720 points drawn at 2.5 pixels per point, so the PNG is
+/// 2400 × 1800 (4:3) and its type reads well in a feed. Tokens and the
+/// user's accent only; the same list rows and chart kinds as the screen.
+///
+/// It is handed a `ShareCard` and the colours, never the source: no library,
+/// folder or path can appear on it, and neither can a photo.
+struct ShareCardView: View {
+    static let size = CGSize(width: 960, height: 720)
+    static let scale: CGFloat = 2.5
+    static var pixelSize: CGSize { CGSize(width: size.width * scale, height: size.height * scale) }
+
+    let card: ShareCard
+    /// The statistic as drawn (Years by month for a short range).
+    let statistic: Statistic
+    let style: ChartStyle
+    let colors: [String: Color]
+    var lensBrands: [String: String] = [:]
+    var lensCropFactor: Double?
+
+    @Environment(\.accentColors) private var accent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            HStack(alignment: .top, spacing: 32) {
+                rows.frame(width: 400, alignment: .top)
+                panel
+            }
+            .padding(.top, 24)
+            .frame(maxHeight: .infinity, alignment: .top)
+            footer.padding(.top, 20)
+        }
+        .padding(EdgeInsets(top: 38, leading: 48, bottom: 28, trailing: 48))
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
+        .background(Theme.ground)
+        .foregroundStyle(Theme.ink)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Photos by").font(Typography.serif(30)).padding(.bottom, 6)
+            Text(card.headline).headlineText(92).foregroundStyle(accent.accent)
+                .lineLimit(1).minimumScaleFactor(0.5)
+            Text(card.context).labelText(14, tracking: 0.14).foregroundStyle(Theme.inkSecondary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .padding(.top, 16)
+        }
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(card.rows) { row in
+                ListRow(statistic: statistic, row: row, color: colors[row.key] ?? ChartPalette.other.color,
+                        lensBrand: lensBrands[row.key], hovered: false)
+            }
+        }
+        .overlay(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let lens = card.lens {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("Lens").labelText(11, weight: .regular, tracking: 0.14).foregroundStyle(Theme.panelInkSecondary)
+                    Text(lens).font(Typography.body(14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                }
+            } else if statistic.id == "focalLengths" {
+                legend
+            }
+            chart.frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text(ChartCaption.text(statistic: statistic, style: style, chartRows: card.chartRows, lensPicked: card.lens != nil))
+                .labelText(11, weight: .regular, tracking: 0.12).foregroundStyle(Theme.panelInkSecondary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .foregroundStyle(Theme.panelInk)
+        .padding(22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.panel)
+    }
+
+    /// As on the screen's Focal lengths panel: the bars, and the dashed classic primes.
+    private var legend: some View {
+        HStack(spacing: 16) {
+            HStack(spacing: 8) { Rectangle().fill(Theme.panelInk).frame(width: 12, height: 12); Text("Photos") }
+            HStack(spacing: 8) {
+                Rectangle().stroke(Theme.panelInkSecondary, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    .frame(width: 16, height: 0.5)
+                Text("Classic primes")
+            }
+        }
+        .labelText(11, weight: .regular, tracking: 0.08)
+        .foregroundStyle(Theme.panelInkSecondary)
+    }
+
+    @ViewBuilder private var chart: some View {
+        if let kind = ChartKinds.kind(for: style), kind.canDraw(statistic) {
+            kind.makeChart(ChartInput(
+                statistic: statistic, rows: card.chartRows, total: card.total, colors: colors,
+                listKeys: Set(card.rows.filter { !$0.isOther }.map(\.key)),
+                hoveredKey: .constant(nil),
+                lensCropFactor: lensCropFactor,
+                lensPicked: card.lens != nil,
+                axisLabels: 7,
+                headroom: card.lens != nil ? 1.25 : 1
+            ))
+            // Room for the classic primes' labels, which stack upwards where they crowd.
+            .padding(.top, statistic.id == "focalLengths" ? 22 : 0)
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            AsterMark(size: 20)
+            Text("Album Aster").displayText(16).tracking(0.6)
+            Spacer()
+            Text("albumaster.com").font(Typography.body(13)).foregroundStyle(Theme.inkSecondary)
+        }
+        .padding(.top, 14)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
+    }
+}
+
+extension ShareCardView {
+    /// The card of the statistic showing on `model`, in the screen's colours;
+    /// `nil` when the statistic has nothing to draw.
+    @MainActor init?(model: StatisticsModel, accent: AccentColors) {
+        guard let card = model.shareCard(), let summary = model.summary(for: model.selected) else { return nil }
+        let statistic = model.shown(model.selected)
+        let style = model.chartStyle(for: model.selected)
+        // The screen's colours: the same palette over the same rows.
+        let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
+        let colors = palette.colors(for: summary.chartRows, style: style)
+            .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
+        self.init(card: card, statistic: statistic, style: style, colors: colors,
+                  lensBrands: model.lensBrands, lensCropFactor: model.lensCropFactor)
+    }
+
+    /// The card as a 2400 × 1800 PNG.
+    @MainActor func png(accent: AccentColors) -> Data? {
+        OffscreenRenderer.png(self, size: Self.size, scale: Self.scale, accent: accent)
+    }
+}

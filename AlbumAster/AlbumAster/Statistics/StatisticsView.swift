@@ -431,7 +431,8 @@ struct ListColumnLayout: Layout {
     }
 }
 
-private struct ListRow: View {
+/// One row of the list; the share card draws the same rows (M16-02).
+struct ListRow: View {
     let statistic: Statistic
     let row: SummaryRow
     let color: Color
@@ -581,14 +582,21 @@ private struct ChartPanel: View {
     }
 
     private var caption: String {
+        ChartCaption.text(statistic: statistic, style: style, chartRows: summary.chartRows, lensPicked: model.lens != nil)
+    }
+}
+
+/// The line under a chart: what its bars or slices are. The share card has it too (M16-02).
+enum ChartCaption {
+    static func text(statistic: Statistic, style: ChartStyle, chartRows: [SummaryRow], lensPicked: Bool) -> String {
         switch (statistic.id, style) {
         case ("years", _): return statistic.dimension.id == Dimension.month.id ? "One bar per month" : "One bar per year"
-        case ("focalLengths", _): return model.lens == nil ? "One bar per 35mm-equivalent length" : "One bar per focal length as shot"
+        case ("focalLengths", _): return lensPicked ? "One bar per focal length as shot" : "One bar per 35mm-equivalent length"
         case ("focalRanges", .bar): return "In focal order"
         default:
-            let shown = summary.chartRows.filter { !$0.isOther }.count
-            let folded = summary.chartRows.contains { $0.isOther }
-            return folded ? "\(Self.numberWord(shown)) largest, the rest grouped" : "Every \(statistic.headline.lowercased())"
+            let shown = chartRows.filter { !$0.isOther }.count
+            let folded = chartRows.contains { $0.isOther }
+            return folded ? "\(numberWord(shown)) largest, the rest grouped" : "Every \(statistic.headline.lowercased())"
         }
     }
 

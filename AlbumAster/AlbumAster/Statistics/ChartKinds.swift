@@ -15,6 +15,11 @@ struct ChartInput {
     /// Focal lengths only: the picked lens's crop factor, or `nil` for all lenses.
     var lensCropFactor: Double?
     var lensPicked = false
+    /// At most about this many labels under vertical bars; the share card's narrower panel takes fewer (M16-02).
+    var axisLabels = 14
+    /// Focal lengths: the value axis reaches this much above the tallest bar, so the counts written over
+    /// the tallest bars clear the primes' labels in the share card's shorter panel (M16-02).
+    var headroom = 1.0
 
     /// Whether `key` is lit by the current hover (everything is lit with no hover).
     func isLit(_ key: String) -> Bool {
@@ -250,7 +255,7 @@ private struct BarChartView: View {
 
     /// With many bars, label only every n-th one so labels never collide.
     private var thinnedKeys: [String] {
-        let step = max(1, Int((Double(keys.count) / 14).rounded(.up)))
+        let step = max(1, Int((Double(keys.count) / Double(input.axisLabels)).rounded(.up)))
         return keys.enumerated().filter { $0.offset.isMultiple(of: step) }.map(\.element)
     }
 
@@ -301,6 +306,8 @@ private struct FocalLengthsView: View {
 
     private var crop: Double { input.lensPicked ? input.lensCropFactor ?? 1 : 1 }
     private var peak: Int { points.map(\.row.value).max() ?? 0 }
+    /// The value axis: the next sensible step above the tallest bar, with the card's headroom.
+    private var valueAxis: ValueAxis { ValueAxis(maximum: Int((Double(peak) * input.headroom).rounded(.up))) }
 
     /// The classic primes within the axis, as (35mm equivalent, as shot).
     private var markers: [(equivalent: Double, asShot: Double)] {
@@ -388,9 +395,9 @@ private struct FocalLengthsView: View {
                 AxisValueLabel(anchor: .topTrailing) { Self.tailLabel("Longer") }
             }
         }
-        .chartYScale(domain: 0...ValueAxis(maximum: peak).upper)
+        .chartYScale(domain: 0...valueAxis.upper)
         .chartYAxis {
-            AxisMarks(values: ValueAxis(maximum: peak).ticks) { value in
+            AxisMarks(values: valueAxis.ticks) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Theme.gridLine)
                 AxisValueLabel {
                     Text((value.as(Int.self) ?? 0).formatted()).font(Typography.body(12)).foregroundStyle(Theme.panelInkSecondary)

@@ -22,22 +22,16 @@ enum ScreenRenderer {
         let view: AnyView
         /// Renders with this accent instead of the stored one.
         var accent: AccentColors?
+        /// Pixels per point: twice, as on a Retina screen, unless a screen needs its own (the share card's 2.5).
+        var scale: CGFloat = 2
     }
 
-    /// Writes each screen to standard output as a PNG at twice its point size.
+    /// Writes each screen to standard output as a PNG at `scale` times its point size.
     static func render(_ screens: [Screen], accent: AccentColors) throws {
         for screen in screens {
-            let content = screen.view
-                .environment(\.accentColors, screen.accent ?? accent)
-                .environment(\.colorScheme, .dark)
-                // Top-aligned: a screen taller than the window shows its top, as the window does before scrolling.
-                .frame(width: screen.size.width, height: screen.size.height, alignment: .top)
-                .clipped()
-            let renderer = ImageRenderer(content: content)
-            renderer.scale = 2
-            guard let image = renderer.cgImage else { throw RenderError.noImage(screen.name) }
-            let bitmap = NSBitmapImageRep(cgImage: image)
-            guard let png = bitmap.representation(using: .png, properties: [:]) else { throw RenderError.noImage(screen.name) }
+            // M16-02: the renderer itself is in the release app too, for the share image.
+            guard let png = OffscreenRenderer.png(screen.view, size: screen.size, scale: screen.scale,
+                                                  accent: screen.accent ?? accent) else { throw RenderError.noImage(screen.name) }
             FileHandle.standardOutput.write(Data("\(linePrefix) \(screen.name) \(png.base64EncodedString())\n".utf8))
             FileHandle.standardError.write(Data("rendered \(screen.name): \(ListColumnLayout.lastVisibleRows.shown) of \(ListColumnLayout.lastVisibleRows.of) list rows\n".utf8))
             ListColumnLayout.lastVisibleRows = (0, 0)

@@ -1,0 +1,174 @@
+import Foundation
+import Testing
+@testable import AsterCore
+
+/// M16-02: what goes on the share image. The card is made from the same
+/// summary the screen draws, so its numbers are the screen's numbers; it
+/// names no source and shows no unknown or undated count.
+private func month(_ key: String) -> Month { Month(key: key)! }
+
+private func row(_ key: String, _ value: Int, total: Int) -> SummaryRow {
+    SummaryRow(key: key, label: key, value: value, share: Double(value) / Double(total))
+}
+
+/// The screen's summary of `statistic`, counted as the statistics screen counts it:
+/// Years by month for a short range, Focal lengths by 35mm equivalent with all lenses.
+private func screenSummary(_ statistic: Statistic, chart: ChartStyle, store: MediaStore, filters: FilterSet)
+    throws -> (shown: Statistic, summary: StatisticSummary) {
+    let statistics = Statistics(store: store)
+    let histogram = try statistics.monthHistogram(filters: filters)
+    let byMonth = statistic.fillsYearGaps && (filters.dateRange?.showsMonths(in: histogram) ?? false)
+    let dimension = byMonth ? Dimension.month : statistic.dimension(lens: nil)
+    let groups = try statistics.groupedCounts(dimension, measure: statistic.measure, filters: filters)
+    let shown = byMonth ? statistic.byMonth() : statistic
+    var timeAxis: TimeAxis?
+    if statistic.fillsYearGaps, let range = filters.dateRange, let start = histogram.start {
+        timeAxis = TimeAxis(start: start, months: byMonth ? range.resolved(in: histogram) : nil)
+    }
+    let counted = byMonth ? shown : shown.withDimension(dimension)
+    return (shown, StatisticSummary(groups: groups, statistic: counted, chart: chart, timeAxis: timeAxis))
+}
+
+/// Photos inside `range`, counted directly from the items: dated 1975 or later and within the months.
+private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) throws -> Int {
+    let photos = try store.items(inSource: sourceId).filter { $0.kind == .photo }
+    guard let range else { return photos.count }
+    return photos.filter { item in
+        guard let date = item.captureDate, let found = Month(key: String(date.prefix(7))), found.year >= 1975 else { return false }
+        return (range.first.map { found >= $0 } ?? true) && (range.last.map { found <= $0 } ?? true)
+    }.count
+}
+
+@Suite struct ShareCardTests {
+    let store: MediaStore
+    let sampleId: Int64
+
+    init() throws {
+        store = try MediaStore.inMemory()
+        sampleId = try store.importSource(SampleSource()).sourceId
+    }
+
+    /// Every statistic, in every style it can be drawn in, with and without a
+    /// range (a long one, and one short enough for Years by month).
+    @Test(arguments: [nil, DateRange(first: month("2019-03"), last: month("2021-08")),
+                      DateRange(first: month("2022-01"), last: month("2023-06"))])
+    func numbersEqualTheScreens(range: DateRange?) throws {
+        let filters = FilterSet(sourceIds: [sampleId], dateRange: range)
+        let histogram = try Statistics(store: store).monthHistogram(filters: filters)
+        let count = try directCount(store: store, sourceId: sampleId, range: range)
+        for statistic in Statistic.standard {
+            for chart in statistic.charts {
+                let (shown, summary) = try screenSummary(statistic, chart: chart, store: store, filters: filters)
+                let card = ShareCard(statistic: shown, summary: summary, photoCount: count,
+                                     span: ShareCard.span(of: range, in: histogram), isRange: range != nil, isSample: true)
+                let what = "\(statistic.id) \(chart) \(range.map { "\($0)" } ?? "all time")"
+                #expect(card.total == summary.total, "\(what)")
+                #expect(card.chartRows == summary.chartRows, "\(what)")
+                #expect(card.rows.reduce(0) { $0 + $1.value } == summary.total, "\(what)")
+                #expect(card.rows.count <= ShareCard.rowLimit + 1, "\(what)")
+                // The rows the card names are the list's rows, in the list's order, with the same counts and shares.
+                for (index, cardRow) in card.rows.enumerated() where !cardRow.isOther {
+                    #expect(cardRow == summary.listRows[index], "\(what) row \(index)")
+                }
+                #expect(card.headline == shown.headline)
+                #expect(card.context.contains("\(count.formatted()) photos"), "\(what): \(card.context)")
+                #expect(card.texts.allSatisfy { !$0.contains(statistic.unknownLabel) }, "\(what)")
+            }
+        }
+    }
+
+    @Test func sixRowsThenSmallerItems() {
+        let total = (1...10).map { 100 - $0 }.reduce(0, +)
+        let list = (1...10).map { row("r\($0)", 100 - $0, total: total) }
+        let rows = ShareCard.rows(from: list, total: total)
+        #expect(rows.map(\.key) == ["r1", "r2", "r3", "r4", "r5", "r6", SummaryRow.otherKey])
+        #expect(rows.last?.label == "Smaller items")
+        #expect(rows.last?.value == (7...10).map { 100 - $0 }.reduce(0, +))
+        #expect(rows.last?.share == Double(rows.last!.value) / Double(total))
+        #expect(rows.reduce(0) { $0 + $1.value } == total)
+    }
+
+    @Test func aSeventhRowAloneKeepsItsName() {
+        let list = (1...7).map { row("r\($0)", 10, total: 70) }
+        #expect(ShareCard.rows(from: list, total: 70).map(\.key) == list.map(\.key))
+    }
+
+    @Test func theListsOwnSmallerItemsStays() {
+        let list = (1...6).map { row("r\($0)", 10, total: 75) } + [row(SummaryRow.otherKey, 15, total: 75)]
+        #expect(ShareCard.rows(from: list, total: 75) == list)
+        // Seven named rows and the list's own fold: six, and the rest together.
+        let longer = (1...7).map { row("r\($0)", 10, total: 85) } + [row(SummaryRow.otherKey, 15, total: 85)]
+        let rows = ShareCard.rows(from: longer, total: 85)
+        #expect(rows.count == 7)
+        #expect(rows.last?.isOther == true)
+        #expect(rows.last?.value == 25)
+    }
+
+    @Test func contextLine() {
+        let histogram = MonthHistogram(counts: [month("2009-05"): 3, month("2016-01"): 10, month("2025-11"): 4],
+                                       start: month("2016-01"), end: month("2025-11"), earlier: 3, undated: 2)
+        let years = Statistic.standard.first { $0.id == "years" }!
+        let summary = StatisticSummary(groups: [GroupCount(key: "2016", value: 10, isUnknown: false)], statistic: years, chart: .bar)
+        func context(_ range: DateRange?, count: Int = 4_212, sample: Bool = false, partial: Bool = false) -> String {
+            ShareCard(statistic: years, summary: summary, photoCount: count, span: ShareCard.span(of: range, in: histogram),
+                      isRange: range != nil, isSample: sample, isPartial: partial).context
+        }
+        // All time: the first and last year of the photos counted, Earlier included.
+        #expect(context(nil) == "4,212 photos · 2009 – 2025")
+        #expect(context(DateRange(first: month("2019-03"), last: month("2021-08"))) == "4,212 photos · MAR 2019 – AUG 2021")
+        // Open ends read as the first and newest photo's month, as on the band.
+        #expect(context(DateRange(first: month("2019-03"), last: nil)) == "4,212 photos · MAR 2019 – NOV 2025")
+        #expect(context(DateRange(first: month("2019-03"), last: month("2019-03"))) == "4,212 photos · MAR 2019")
+        #expect(context(nil, count: 1) == "1 photo · 2009 – 2025")
+        #expect(context(nil, sample: true) == "Sample library · 4,212 photos · 2009 – 2025")
+        #expect(context(nil, partial: true) == "4,212 photos so far · 2009 – 2025")
+        // One year only.
+        let one = MonthHistogram(counts: [month("2021-02"): 3], start: month("2021-01"), end: month("2021-02"), earlier: 0, undated: 0)
+        #expect(ShareCard(statistic: years, summary: summary, photoCount: 3, span: ShareCard.span(of: nil, in: one),
+                          isRange: false, isSample: false).context == "3 photos · 2021")
+        // Nothing dated: the count alone.
+        #expect(ShareCard(statistic: years, summary: summary, photoCount: 3, span: nil, isRange: false, isSample: false).context
+                == "3 photos")
+    }
+
+    /// A folder can be called anything; its name, and unknown or undated counts, are never on the card.
+    @Test func neverTheSourceNameOrUnknowns() throws {
+        func photo(_ id: String, _ date: String?, model: String?) -> MediaItem {
+            var item = MediaItem(sourceItemId: id, kind: .photo)
+            item.captureDate = date
+            item.makeRaw = model == nil ? nil : "FUJIFILM"
+            item.modelRaw = model
+            return item
+        }
+        let items = (0..<30).map { photo("\($0)", "2021-0\(1 + $0 % 9)-10T10:00:00", model: $0 % 3 == 0 ? nil : "X-T\($0 % 5)") }
+            + [photo("u1", nil, model: "X-T3"), photo("u2", nil, model: nil)]
+        let id = try store.importSource(ListSource(location: "/Users/someone/Pictures/Dana wedding", items: items)).sourceId
+        let name = "Dana wedding"
+        for range in [nil, DateRange(first: month("2021-02"), last: month("2021-05"))] {
+            let filters = FilterSet(sourceIds: [id], dateRange: range)
+            let histogram = try Statistics(store: store).monthHistogram(filters: filters)
+            for statistic in Statistic.standard {
+                let (shown, summary) = try screenSummary(statistic, chart: statistic.defaultChart, store: store, filters: filters)
+                let card = ShareCard(statistic: shown, summary: summary,
+                                     photoCount: try directCount(store: store, sourceId: id, range: range),
+                                     span: ShareCard.span(of: range, in: histogram), isRange: range != nil, isSample: false)
+                for text in card.texts {
+                    #expect(!text.contains(name) && !text.contains("Dana") && !text.contains("/Users"), "\(statistic.id): \(text)")
+                    #expect(!text.contains("Unknown") && !text.contains("Undated") && !text.contains("undated"), "\(statistic.id): \(text)")
+                }
+            }
+        }
+    }
+
+    @Test func focalLengthsNamesThePickedLens() throws {
+        let focal = Statistic.standard.first { $0.id == "focalLengths" }!
+        let lens = "XF18-55mmF2.8-4 R LM OIS"
+        let filters = FilterSet(sourceIds: [sampleId], lens: lens)
+        let groups = try Statistics(store: store).groupedCounts(focal.dimension(lens: lens), filters: filters)
+        let summary = StatisticSummary(groups: groups, statistic: focal.withDimension(focal.dimension(lens: lens)), chart: .bar)
+        let card = ShareCard(statistic: focal, summary: summary, photoCount: 10, span: nil, isRange: false, isSample: true, lens: lens)
+        #expect(card.lens == lens)
+        #expect(card.texts.contains(lens))
+        #expect(card.total == summary.total && card.total > 0)
+    }
+}

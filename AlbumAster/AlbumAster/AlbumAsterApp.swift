@@ -157,6 +157,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M15-03: pick tile photos for every scanned source, print what was read and how fast, then quit. Saves nothing.
+        if arguments.contains("-timeTilePhotos") {
+            let sources = library.realSources.map { ($0.record!.id, $0.kind, $0.url, $0.name) }
+            Task.detached { [store = library.store] in
+                for (id, kind, url, name) in sources {
+                    let start = ContinuousClock.now
+                    let outcome = TilePhotos.pick(sourceId: id, kind: kind, url: url, store: store)
+                    let what = switch outcome {
+                    case .saved(let photos): "\(photos.count) photos, \(photos.map(\.count).reduce(0, +) / 1024) KB"
+                    case .none: "no stack"
+                    case .keep: "kept the saved set"
+                    }
+                    FileHandle.standardError.write(Data("Album Aster: tile photos \(name): \(what) in \(ContinuousClock.now - start)\n".utf8))
+                }
+                exit(0)
+            }
+            return
+        }
         // M15-00: after a handle is let go and after Reset, how long until the label and
         // the chart showing agree on the new range, and until every statistic is current.
         if arguments.contains("-timeRelease") {

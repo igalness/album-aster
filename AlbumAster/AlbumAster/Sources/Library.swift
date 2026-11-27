@@ -58,6 +58,8 @@ final class Library {
     }
 
     let store: MediaStore
+    /// Photos on the tiles (M15-03).
+    let tilePhotos: TilePhotos
     private(set) var lightroom = SourceState(id: "lightroom", kind: .lightroom)
     private(set) var folders: [SourceState] = []
     private(set) var applePhotos = SourceState(id: "applePhotos", kind: .applePhotos)
@@ -145,7 +147,11 @@ final class Library {
             if !LaunchEnvironment.keepsIsolated {
                 for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
             }
-            self.init(store: try! MediaStore(path: path), defaults: LaunchEnvironment.defaults, defaultsDomain: LaunchEnvironment.domain)
+            let tiles = FileManager.default.temporaryDirectory.appending(path: "isolated-tile-photos", directoryHint: .isDirectory)
+            if !LaunchEnvironment.keepsIsolated { try? FileManager.default.removeItem(at: tiles) }
+            self.init(store: try! MediaStore(path: path), defaults: LaunchEnvironment.defaults, defaultsDomain: LaunchEnvironment.domain,
+                      tilePhotoFiles: TilePhotoFiles(root: tiles))
+            tilePhotos.pickAll(realSources, store: store)
             return
         }
         #endif
@@ -153,17 +159,27 @@ final class Library {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // A store that cannot open is a broken install; there is nothing to show without it.
         let store = try! MediaStore(path: folder.appending(path: "library.sqlite").path)
-        self.init(store: store, defaults: .standard)
+        self.init(store: store, defaults: .standard, tilePhotoFiles: .standard)
+        // M15-03: the saved set shows at once; a new one is picked in the background.
+        tilePhotos.pickAll(realSources, store: store)
     }
 
+    /// `tilePhotoFiles`: where tile photos are saved; by default a throwaway
+    /// folder, so rendered screens and tests never touch the app's own.
     init(store: MediaStore, defaults: UserDefaults,
-         defaultsDomain: String = Bundle.main.bundleIdentifier ?? "com.igalness.albumaster") {
+         defaultsDomain: String = Bundle.main.bundleIdentifier ?? "com.igalness.albumaster",
+         tilePhotoFiles: TilePhotoFiles? = nil) {
         self.store = store
         self.defaults = defaults
         self.defaultsDomain = defaultsDomain
+        tilePhotos = TilePhotos(files: tilePhotoFiles ?? TilePhotoFiles(
+            root: FileManager.default.temporaryDirectory.appending(path: "tile-photos-\(UUID().uuidString)", directoryHint: .isDirectory)),
+            defaults: defaults)
         lightroom.url = (defaults.data(forKey: Self.bookmarkKey)).flatMap { resolve($0) { [defaults] in defaults.set($0, forKey: Self.bookmarkKey) } }
+        // M15-03: a folder whose drive is not connected keeps its tile (and its saved
+        // photos), from the path the bookmark recorded; a scan then says it cannot be read.
         folders = folderBookmarks().compactMap { data in
-            resolve(data, refresh: nil).map { url in SourceState(id: Self.folderId(url), kind: .folder, url: url) }
+            (resolve(data, refresh: nil) ?? Self.bookmarkedURL(data)).map { url in SourceState(id: Self.folderId(url), kind: .folder, url: url) }
         }
         hasPhotosLibraryFile = defaults.data(forKey: Self.photosLibraryBookmarkKey) != nil
         // A first scan the app quit in the middle of left part of a source behind.
@@ -194,7 +210,11 @@ final class Library {
         let records = read ?? []
         // M14-05: a removed source's date range goes with it, however it was removed.
         // Only from a list actually read: a failed read forgets nothing.
-        if let read { DateRangeMemory(defaults: defaults).forgetAll(except: Set(read.map(\.id))) }
+        if let read {
+            DateRangeMemory(defaults: defaults).forgetAll(except: Set(read.map(\.id)))
+            // M15-03: and its saved tile photos.
+            tilePhotos.prune(keeping: Set(read.filter { $0.kind != SampleSource.kind }.map(\.id)))
+        }
         func fill(_ state: inout SourceState, _ record: SourceRecord?) {
             state.record = record
             state.photoCount = record.flatMap { try? store.itemCount(inSource: $0.id, kind: .photo) } ?? 0
@@ -322,13 +342,14 @@ final class Library {
     private func removeSource(_ id: Int64) {
         try? store.removeSource(id)
         DateRangeMemory(defaults: defaults).save(nil, for: id)
+        tilePhotos.remove(id)
     }
 
     /// Removes a folder: its records leave the store, and nothing on disk changes.
     func removeFolder(_ id: String) {
         guard let state = folders.first(where: { $0.id == id }), !state.isScanning else { return }
         if let record = state.record { removeSource(record.id) }
-        let kept = folderBookmarks().filter { data in resolve(data, refresh: nil).map(Self.folderId) != id }
+        let kept = folderBookmarks().filter { data in (resolve(data, refresh: nil) ?? Self.bookmarkedURL(data)).map(Self.folderId) != id }
         defaults.set(kept, forKey: Self.folderBookmarksKey)
         folders.removeAll { $0.id == id }
         scanGeneration += 1
@@ -348,10 +369,11 @@ final class Library {
         headerTask = nil
         photosDatabaseTask = nil
         do {
-            try AppReset.run(store: store, defaults: defaults, domain: defaultsDomain)
+            try AppReset.run(store: store, defaults: defaults, domain: defaultsDomain, tilePhotos: tilePhotos.files)
         } catch {
             FileHandle.standardError.write(Data("Album Aster: reset failed: \(error)\n".utf8))
         }
+        tilePhotos.resetToDefault()
         lightroom = SourceState(id: "lightroom", kind: .lightroom)
         applePhotos = SourceState(id: "applePhotos", kind: .applePhotos)
         sample = SourceState(id: "sample", kind: .sample)
@@ -429,6 +451,12 @@ final class Library {
 
     static func bookmark(_ url: URL) -> Data? {
         try? url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess])
+    }
+
+    /// Where a bookmark pointed when it was made, without resolving it: for a
+    /// folder on a drive that is not connected.
+    static func bookmarkedURL(_ data: Data) -> URL? {
+        URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: data)?.path.map { URL(filePath: $0, directoryHint: .isDirectory) }
     }
 
     private func resolve(_ data: Data, refresh: ((Data) -> Void)?) -> URL? {
@@ -879,6 +907,8 @@ final class Library {
         let refreshStart = ContinuousClock.now
         refresh()
         let succeeded = if case .idle = outcome { state(id)?.record != nil } else { false }
+        // M15-03: a scan (first or again) picks a new set of tile photos.
+        if succeeded, let state = state(id) { tilePhotos.pick(state, store: store) }
         completed(completion.scanEnded(id, wasFirst: wasFirst, sourceExists: succeeded, hasLaterPasses: id == applePhotos.id))
         FileHandle.standardError.write(Data("Album Aster: tile counts refreshed in \(ContinuousClock.now - refreshStart)\n".utf8))
         let state = state(id)

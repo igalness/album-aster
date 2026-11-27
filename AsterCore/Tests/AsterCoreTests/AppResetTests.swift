@@ -38,6 +38,20 @@ import Testing
         #expect(defaults.persistentDomain(forName: domain)?.isEmpty ?? true)
     }
 
+    /// M15-03: Reset deletes every saved tile photo.
+    @Test func resetDeletesTheTilePhotos() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let store = try MediaStore.inMemory()
+        let id = try store.importSource(SampleSource()).sourceId
+        let files = TilePhotoFiles(root: temp.url.appending(path: "Tile Photos"))
+        try files.replace([Data([1]), Data([2])], for: id)
+        let domain = "AppResetTests-\(UUID().uuidString)"
+        try AppReset.run(store: store, defaults: UserDefaults(suiteName: domain)!, domain: domain, tilePhotos: files)
+        #expect(files.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: files.root.path))
+    }
+
     @Test func storeWorksAfterReset() throws {
         let store = try MediaStore.inMemory()
         try store.importSource(SampleSource())

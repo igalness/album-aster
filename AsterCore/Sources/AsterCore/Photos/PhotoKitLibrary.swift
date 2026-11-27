@@ -1,6 +1,7 @@
 import CoreLocation
 import Foundation
 import GRDB
+import AppKit
 import Photos
 
 /// The system photo library through PhotoKit. Read-only: nothing here
@@ -96,6 +97,32 @@ public enum PhotoKitLibrary {
         }
         for id in ids where results[id] == nil { results[id] = .failed }
         return results
+    }
+
+    /// A tile photo (M15-03): the picture Photos keeps on this Mac for the
+    /// asset, as a small JPEG. Network access is off, so a photo whose original
+    /// is in iCloud is never downloaded; Photos' own local preview of it is used
+    /// when there is one. A hidden asset is never returned, even one hidden
+    /// after the scan. `nil` when nothing is on this Mac. Call off the main thread.
+    public static func tileThumbnail(id: String, longEdge: Int = TileThumbnail.longEdge) -> Data? {
+        let fetch = PHFetchOptions()
+        fetch.includeHiddenAssets = false
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: fetch).firstObject,
+              asset.mediaType == .image, !asset.mediaSubtypes.contains(.photoScreenshot) else { return nil }
+        let size = CGSize(width: longEdge, height: longEdge)
+        for delivery in [PHImageRequestOptionsDeliveryMode.highQualityFormat, .fastFormat] {
+            let options = PHImageRequestOptions()
+            options.deliveryMode = delivery
+            options.resizeMode = .fast
+            options.isNetworkAccessAllowed = false
+            options.isSynchronous = true
+            var picture: CGImage?
+            PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: .aspectFit, options: options) { image, _ in
+                picture = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            }
+            if let picture, let jpeg = TileThumbnail.jpeg(picture) { return jpeg }
+        }
+        return nil
     }
 }
 

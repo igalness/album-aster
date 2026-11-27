@@ -165,9 +165,13 @@ private struct Tile<Actions: View>: View {
     var filled = false
     var remove: (() -> Void)? = nil
     var removeHelp = "Removes this folder's photos from Album Aster. Nothing on disk changes."
+    /// The source's photos (M15-04), in place of the large icon.
+    var stack: TilePhotos.Stack? = nil
     @ViewBuilder var actions: Actions
 
     @Environment(\.accentColors) private var accent
+    @Environment(\.tilesHovered) private var shownHovered
+    @State private var hovering = false
 
     var body: some View {
         let ink = filled ? Theme.panelInk : Theme.ink
@@ -183,10 +187,16 @@ private struct Tile<Actions: View>: View {
                             .frame(minHeight: 28)
                             .contentShape(Rectangle())
                             .help(removeHelp)
+                            .fixedSize()
                     }
                 }
-                Spacer()
-                GlyphView(glyph: glyph, size: 68, lineWidth: 1.3, color: ink)
+                .layoutPriority(1)
+                Spacer(minLength: 4)
+                if let stack {
+                    PhotoStack(stack: stack, glyph: glyph, spread: hovering || shownHovered)
+                } else {
+                    GlyphView(glyph: glyph, size: 68, lineWidth: 1.3, color: ink)
+                }
             }
             Spacer(minLength: 8)
             VStack(alignment: .leading, spacing: 8) {
@@ -208,6 +218,7 @@ private struct Tile<Actions: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(filled ? Theme.panel : Color.clear)
         .overlay { if !filled { Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth) } }
+        .onHover { hovering = $0 }
     }
 }
 
@@ -240,12 +251,13 @@ private struct SourceTile: View {
 
     private var glyph: Glyph { state.kind == .lightroom ? .lightroom : .folder }
     private var numberText: String { String(format: "%02d", number) }
+    private var stack: TilePhotos.Stack? { library.tilePhotos.stack(for: state.record?.id) }
 
     var body: some View {
         switch state.phase {
         case .scanning(let progress):
             Tile(number: numberText, glyph: glyph, name: state.name, status: ScanActivity.scanningStatus(progress, kind: state.kind),
-                 progress: .some(progress?.fraction)) {
+                 progress: .some(progress?.fraction), stack: stack) {
                 ScanningButtons(cancel: { library.cancelScan(state.id) }, open: openWhileScanning)
             }
         case .failed(let message) where state.record == nil:
@@ -257,7 +269,7 @@ private struct SourceTile: View {
         default:
             if let record = state.record {
                 Tile(number: numberText, glyph: glyph, name: state.name, status: Self.scannedStatus(state), filled: true,
-                     remove: state.kind == .folder ? { library.removeFolder(state.id) } : nil) {
+                     remove: state.kind == .folder ? { library.removeFolder(state.id) } : nil, stack: stack) {
                     HStack(spacing: 8) {
                         TileButton("Rescan", style: .outlineDark) { library.scan(state.id) }
                         TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
@@ -310,11 +322,12 @@ private struct ApplePhotosTile: View {
         let pass = library.headerPass
         let coverage = pass.coverage
         let limited = library.photosAccess == .limited ? "Selected photos only · " : ""
+        let stack = library.tilePhotos.stack(for: state.record?.id)
         switch state.phase {
         case .scanning(let progress):
             Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
                  status: limited + ScanActivity.applePhotosStatus(progress),
-                 progress: .some(progress?.fraction)) {
+                 progress: .some(progress?.fraction), stack: stack) {
                 ScanningButtons(cancel: { library.cancelScan(state.id) },
                                 open: state.record.map { record in { openStatistics(record.id, state.name) } })
             }
@@ -328,12 +341,12 @@ private struct ApplePhotosTile: View {
                 switch pass.status {
                 case _ where library.readingICloudDetails:
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                         status: ScanActivity.iCloudDetailsStatus, progress: .some(nil)) {
+                         status: ScanActivity.iCloudDetailsStatus, progress: .some(nil), stack: stack) {
                         ScanningButtons(cancel: { library.cancelICloudDetails() }, open: { openStatistics(record.id, state.name) })
                     }
                 case .running:
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                         status: limited + ScanActivity.camerasStatus, progress: .some(fraction)) {
+                         status: limited + ScanActivity.camerasStatus, progress: .some(fraction), stack: stack) {
                         HStack(spacing: 8) {
                             TileButton("Pause", style: .outline) { library.pauseHeaderPass() }
                             TileButton("Open", style: .paper) { openStatistics(record.id, state.name) }
@@ -342,7 +355,7 @@ private struct ApplePhotosTile: View {
                 case .paused where coverage.pending > 0:
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
                          status: limited + "Cameras paused · \(coverage.read.formatted()) of \(coverage.photos.formatted()) read",
-                         progress: .some(fraction)) {
+                         progress: .some(fraction), stack: stack) {
                         HStack(spacing: 8) {
                             TileButton("Resume", style: .accent) { library.startHeaderPass(userAsked: true) }
                             TileButton("Open", style: .paper) { openStatistics(record.id, state.name) }
@@ -352,7 +365,7 @@ private struct ApplePhotosTile: View {
                     if library.needsICloudDetails {
                         // M9-02: most photos lack camera details because they are in iCloud; adding them is the next step.
                         Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                             status: limited + Self.iCloudStatus(coverage), filled: true) {
+                             status: limited + Self.iCloudStatus(coverage), filled: true, stack: stack) {
                             VStack(spacing: 8) {
                                 AddICloudDetailsButton { library.choosePhotosLibraryFile() }
                                 HStack(spacing: 8) {
@@ -363,7 +376,7 @@ private struct ApplePhotosTile: View {
                         }
                     } else {
                         Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                             status: limited + Self.doneStatus(state, coverage), filled: true) {
+                             status: limited + Self.doneStatus(state, coverage), filled: true, stack: stack) {
                             HStack(spacing: 8) {
                                 TileButton("Rescan", style: .outlineDark) { library.scanApplePhotos() }
                                 TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
@@ -466,7 +479,7 @@ private struct AllSourcesTile: View {
         let photos = scanned.reduce(0) { $0 + $1.photoCount }
         Tile(number: "00", glyph: .allSources, name: "All sources",
              status: "\(photos.formatted()) photos in \(scanned.count) sources · duplicates count in each",
-             filled: true) {
+             filled: true, stack: library.tilePhotos.allSourcesStack(scanned.compactMap { $0.record?.id })) {
             TileButton("Open", style: .ground, arrow: true, action: open)
         }
     }
@@ -615,4 +628,9 @@ struct NoticeBanner: View {
         .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth))
         .accessibilityElement(children: .contain)
     }
+}
+
+extension EnvironmentValues {
+    /// Rendered screens: draw every tile as if the pointer were over it (M15-04).
+    @Entry var tilesHovered = false
 }

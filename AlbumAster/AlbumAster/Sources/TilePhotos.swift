@@ -13,7 +13,7 @@ final class TilePhotos {
 
     /// One source's stack as drawn; a new `id` whenever the set changes, for the cross-fade.
     struct Stack: Identifiable {
-        let id = UUID()
+        var id = UUID()
         let images: [NSImage]
     }
 
@@ -52,6 +52,21 @@ final class TilePhotos {
         guard isEnabled, let sourceId else { return nil }
         return stacks[sourceId]
     }
+
+    /// "All sources" (M15-04): one photo from each of up to three sources, in
+    /// tile order, each from a different place in its own set.
+    func allSourcesStack(_ sourceIds: [Int64]) -> Stack? {
+        guard isEnabled else { return nil }
+        let parts = sourceIds.compactMap { stacks[$0] }.prefix(3)
+        guard parts.count >= 2 else { return nil }
+        let key = parts.map(\.id.uuidString).joined()
+        if let cached = allSources, cached.key == key { return cached.stack }
+        let stack = Stack(images: parts.enumerated().map { index, part in part.images[(index + 1) % part.images.count] })
+        allSources = (key, stack)
+        return stack
+    }
+
+    @ObservationIgnored private var allSources: (key: String, stack: Stack)?
 
     /// Picks a new set for one source in the background; it replaces the saved
     /// set only when all of it is ready. The sample library never gets one.

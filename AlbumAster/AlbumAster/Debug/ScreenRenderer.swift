@@ -397,7 +397,47 @@ enum ScreenRenderer {
 
     /// Everything rendered for M15.
     static func m15Screens(library: Library) async -> [Screen] {
-        await listFitScreens()
+        await tileScreens() + (await listFitScreens())
+    }
+
+    /// M15-04: the sources grid with photo stacks, from invented photos only: a
+    /// folder of them scanned for real (choice, reading and saving as in the
+    /// app), and Lightroom and Apple Photos shown scanned with invented stacks.
+    static func tileScreens() async -> [Screen] {
+        let library = throwawayLibrary("m15-tiles", sample: true)
+        library.addInventedFolder(named: "Invented trips")
+        await library.waitForScans()
+        await library.tilePhotos.waitForPicks()
+        for name in ["lightroom-scanned", "photos-scanned"] { library.simulate(name) }
+        let more = FileManager.default.temporaryDirectory.appending(path: "invented-render-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let pictures = ((try? FileManager.default.contentsOfDirectory(at: InventedPhotos.write(into: more), includingPropertiesForKeys: nil)) ?? [])
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .compactMap { TileThumbnail.jpeg(contentsOf: $0).flatMap(NSImage.init(data:)) }
+        if pictures.count >= 9 {
+            library.tilePhotos.show([pictures[3], pictures[7], pictures[11 % pictures.count]], for: -1)
+            library.tilePhotos.show([pictures[1], pictures[5], pictures[8]], for: -2)
+        }
+        let folderId = library.folders.first?.record?.id
+        FileHandle.standardError.write(Data("tiles: folder stack \(folderId.flatMap { library.tilePhotos.stack(for: $0) }?.images.count ?? 0) photos, saved \(folderId.map { library.tilePhotos.files.saved(for: $0).count } ?? 0)\n".utf8))
+        func grid(_ hovered: Bool = false) -> AnyView {
+            AnyView(SourcesView(library: library, scrolls: false).environment(\.tilesHovered, hovered))
+        }
+        var screens = [
+            Screen(name: "tiles-stacks", size: ContentView.minimumSize, view: grid()),
+            Screen(name: "tiles-stacks-wide", size: CGSize(width: 1920, height: 1080), view: grid()),
+            Screen(name: "tiles-stacks-hover", size: ContentView.minimumSize, view: grid(true)),
+        ]
+        // Screens render after this returns, so the switch is turned off on a library of its own.
+        let off = throwawayLibrary("m15-tiles-off", sample: true)
+        off.addInventedFolder(named: "Invented trips")
+        await off.waitForScans()
+        await off.tilePhotos.waitForPicks()
+        let savedBefore = off.tilePhotos.files.sourceIds.count
+        off.tilePhotos.setEnabled(false, sources: off.realSources, store: off.store)
+        FileHandle.standardError.write(Data("tiles: switch off, sources with saved photos \(savedBefore) before, \(off.tilePhotos.files.sourceIds.count) after, folder empty: \(off.tilePhotos.files.isEmpty)\n".utf8))
+        screens.append(Screen(name: "tiles-switch-off", size: ContentView.minimumSize,
+                              view: AnyView(SourcesView(library: off, scrolls: false))))
+        return screens
     }
 
     /// M15-00: the statistics screen at the smallest window with the most above

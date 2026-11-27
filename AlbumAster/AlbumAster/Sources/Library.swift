@@ -1008,6 +1008,21 @@ final class Library {
         }
     }
 
+    /// Rendered screens and UI tests (M15-07): a folder of invented photos in
+    /// the app's own temporary folder, added and scanned without the open dialog.
+    func addInventedFolder(named name: String = "Invented trips") {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "invented-\(UUID().uuidString)/\(name)", directoryHint: .isDirectory)
+        guard (try? InventedPhotos.write(into: folder)) != nil else { return }
+        let id = Self.folderId(folder)
+        folders.append(SourceState(id: id, kind: .folder, url: folder))
+        scan(id)
+    }
+
+    /// Waits until no scan is running, for rendered screens.
+    func waitForScans() async {
+        while let task = scanTasks.values.first { await task.value }
+    }
+
     private static func fakeRecord(_ id: Int64, kind: String, name: String) -> SourceRecord {
         SourceRecord(id: id, kind: kind, name: name, location: name, importedAt: Date.now.ISO8601Format())
     }

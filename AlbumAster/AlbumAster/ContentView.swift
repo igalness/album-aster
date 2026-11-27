@@ -24,6 +24,8 @@ struct ContentView: View {
     @State private var statistics: StatisticsModel?
     /// Statistics per source (`nil` is all sources), kept until a scan changes the numbers (M5-02, M10-01).
     @State private var cache = StatisticsCache<StatisticsModel>()
+    /// The tile the arrow keys selected on the sources grid (M17-02), still there on coming back.
+    @State private var tileSelection: Int?
 
     var body: some View {
         Group {
@@ -32,7 +34,8 @@ struct ContentView: View {
                 SourcesView(
                     library: library,
                     openStatistics: openStatistics,
-                    openSettings: { screen = .settings }
+                    openSettings: { screen = .settings },
+                    selection: $tileSelection
                 )
             case .statistics:
                 if let statistics {

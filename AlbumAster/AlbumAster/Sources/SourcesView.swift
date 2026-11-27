@@ -10,8 +10,15 @@ struct SourcesView: View {
 
     /// Scroll when the tiles do not fit; off for rendered screenshots, which cannot scroll.
     var scrolls = true
+    /// The tile the arrow keys have selected (M17-02), kept by the window so it is
+    /// still there on coming back from a source's statistics.
+    var selection: Binding<Int?> = .constant(nil)
 
     @Environment(\.accentColors) private var accent
+    /// Return on the selected tile: each change asks the selected tile to do what a click does.
+    @State private var activation = 0
+    @State private var columns = 1
+    @FocusState private var focused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -21,7 +28,12 @@ struct SourcesView: View {
                 NoticeBanner(notice: notice, perform: { library.perform(notice) }, dismiss: { library.dismiss(notice) })
             }
             if scrolls {
-                ScrollView { grid }.scrollIndicators(.automatic)
+                ScrollViewReader { proxy in
+                    ScrollView { grid }.scrollIndicators(.automatic)
+                        .onChange(of: selection.wrappedValue) { _, index in
+                            if let index { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.tileId(index)) } }
+                        }
+                }
             } else {
                 grid
                 Spacer(minLength: 0)
@@ -33,6 +45,62 @@ struct SourcesView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.ground)
         .foregroundStyle(Theme.ink)
+        // M17-02: arrows move a visible selection between tiles; Return does what a click does.
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return]) { press in
+            handle(press.key) ? .handled : .ignored
+        }
+        .onAppear { focused = true }
+        .onChange(of: tileCount) { _, count in
+            if let index = selection.wrappedValue, index >= count { selection.wrappedValue = count > 0 ? count - 1 : nil }
+        }
+    }
+
+    static func tileId(_ index: Int) -> String { "tile-\(index)" }
+
+    /// Tiles in the grid, in order: All sources (with two or more scanned), Lightroom,
+    /// Apple Photos, the folders, the sample, Add folder, and Try the sample on a first run.
+    private var tileCount: Int {
+        (library.realSources.count >= 2 ? 1 : 0) + 2 + library.folders.count + (showsSample ? 1 : 0) + 1 + (showsTrySample ? 1 : 0)
+    }
+    private var showsSample: Bool { library.sample.record != nil || library.sample.isScanning }
+    private var showsTrySample: Bool { library.realSources.isEmpty && library.sample.record == nil && !library.sample.isScanning }
+
+    /// Moves the selection, or asks the selected tile to act. The first arrow
+    /// press selects the first tile; up and down move a row, stopping at the edges.
+    private func handle(_ key: KeyEquivalent) -> Bool {
+        let count = tileCount
+        guard count > 0 else { return false }
+        guard let current = selection.wrappedValue, current < count else {
+            if key == .return { return false }
+            selection.wrappedValue = 0
+            return true
+        }
+        switch key {
+        case .return:
+            activation += 1
+            return true
+        case .leftArrow: selection.wrappedValue = max(current - 1, 0)
+        case .rightArrow: selection.wrappedValue = min(current + 1, count - 1)
+        case .upArrow: if current - columns >= 0 { selection.wrappedValue = current - columns }
+        case .downArrow:
+            // The tile below, or the last tile when the row below is shorter.
+            if current + columns < count { selection.wrappedValue = current + columns }
+            else if current / columns < (count - 1) / columns { selection.wrappedValue = count - 1 }
+        default: return false
+        }
+        return true
+    }
+
+    /// The tile at `index`: whether the arrows have selected it, and Return's requests.
+    private func place<Tile: View>(_ tile: Tile, _ index: Int) -> some View {
+        tile.id(Self.tileId(index))
+            // On the tile's own accessibility element, so VoiceOver and checks read it.
+            .accessibilityAddTraits(selection.wrappedValue == index ? .isSelected : [])
+            .environment(\.tileSelected, selection.wrappedValue == index)
+            .environment(\.tileActivation, activation)
     }
 
     private var header: some View {
@@ -80,31 +148,34 @@ struct SourcesView: View {
     }
 
     private var grid: some View {
-        TileGrid {
-            if library.realSources.count >= 2 {
-                AllSourcesTile(library: library) { openStatistics(nil, "All sources") }
-                    .accessibilityElement(children: .contain).accessibilityIdentifier("tile.all")
+        let all = library.realSources.count >= 2 ? 1 : 0
+        let folders = library.folders.count
+        return TileGrid {
+            if all == 1 {
+                place(AllSourcesTile(library: library) { openStatistics(nil, "All sources") }
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("tile.all"), 0)
             }
-            SourceTile(library: library, state: library.lightroom, number: 1, openStatistics: openStatistics)
-                .accessibilityElement(children: .contain).accessibilityIdentifier("tile.lightroom")
-            ApplePhotosTile(library: library, openStatistics: openStatistics)
-                .accessibilityElement(children: .contain).accessibilityIdentifier("tile.applePhotos")
+            place(SourceTile(library: library, state: library.lightroom, number: 1, openStatistics: openStatistics)
+                .accessibilityElement(children: .contain).accessibilityIdentifier("tile.lightroom"), all)
+            place(ApplePhotosTile(library: library, openStatistics: openStatistics)
+                .accessibilityElement(children: .contain).accessibilityIdentifier("tile.applePhotos"), all + 1)
             ForEach(Array(library.folders.enumerated()), id: \.element.id) { index, folder in
-                SourceTile(library: library, state: folder, number: index + 3, openStatistics: openStatistics)
-                    .accessibilityElement(children: .contain).accessibilityIdentifier("tile.folder.\(index + 1)")
+                place(SourceTile(library: library, state: folder, number: index + 3, openStatistics: openStatistics)
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("tile.folder.\(index + 1)"), all + 2 + index)
             }
-            if library.sample.record != nil || library.sample.isScanning {
-                SampleTile(library: library, number: library.folders.count + 3, openStatistics: openStatistics)
-                    .accessibilityElement(children: .contain).accessibilityIdentifier("tile.sample")
+            if showsSample {
+                place(SampleTile(library: library, number: library.folders.count + 3, openStatistics: openStatistics)
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("tile.sample"), all + 2 + folders)
             }
-            AddFolderTile { library.chooseFolder() }
-                .accessibilityIdentifier("tile.addFolder")
+            place(AddFolderTile { library.chooseFolder() }
+                .accessibilityIdentifier("tile.addFolder"), all + 2 + folders + (showsSample ? 1 : 0))
             // On a first run, a way to look around before connecting anything.
-            if library.realSources.isEmpty && library.sample.record == nil && !library.sample.isScanning {
-                TrySampleTile { library.addSample() }
-                    .accessibilityIdentifier("tile.trySample")
+            if showsTrySample {
+                place(TrySampleTile { library.addSample() }
+                    .accessibilityIdentifier("tile.trySample"), all + 3 + folders)
             }
         }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { columns = TileGrid().columns($0).count }
     }
 }
 
@@ -117,7 +188,7 @@ struct TileGrid: Layout {
     var minimumWidth: CGFloat = 220
     var spacing: CGFloat = 16
 
-    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) {
+    func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) {
         let count = max(1, Int((width + spacing) / (minimumWidth + spacing)))
         return (count, (width - spacing * CGFloat(count - 1)) / CGFloat(count))
     }
@@ -169,6 +240,9 @@ private struct Tile<Actions: View>: View {
     var removeHelp = "Removes this folder's photos from Album Aster. Nothing in the folder changes."
     /// The source's photos (M15-04), in place of the large icon.
     var stack: TilePhotos.Stack? = nil
+    /// What a click anywhere on the tile does (M17-02): open a scanned source's
+    /// statistics, or what the main button does. `nil`: the tile does nothing.
+    var primary: (() -> Void)? = nil
     @ViewBuilder var actions: Actions
 
     @Environment(\.accentColors) private var accent
@@ -224,7 +298,50 @@ private struct Tile<Actions: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(filled ? Theme.panel : Color.clear)
         .overlay { if !filled { Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth) } }
-        .onHover { hovering = $0 }
+        .modifier(TileInteraction(primary: primary, hovering: $hovering))
+    }
+}
+
+/// A whole tile as one click target (M17-02). A click anywhere on it that is
+/// not on one of its own buttons does `primary`: the buttons' own gestures win
+/// over the tile's, so a click on one never also opens the tile. With hover
+/// (an accent border) and pressed (dimmed) states, the arrow keys' selection
+/// (an accent ring inside the border), and Return on the selected tile.
+struct TileInteraction: ViewModifier {
+    let primary: (() -> Void)?
+    @Binding var hovering: Bool
+
+    @Environment(\.accentColors) private var accent
+    @Environment(\.tileSelected) private var selected
+    @Environment(\.tileActivation) private var activation
+    @Environment(\.tilesHovered) private var shownHovered
+    @State private var pressed = false
+    @State private var size = CGSize.zero
+
+    func body(content: Content) -> some View {
+        let active = primary != nil
+        content
+            .overlay {
+                if active, hovering || shownHovered { Rectangle().stroke(accent.accent, lineWidth: 2) }
+            }
+            .overlay {
+                if selected { Rectangle().strokeBorder(accent.accent, lineWidth: 3).padding(5).accessibilityHidden(true) }
+            }
+            .opacity(pressed ? 0.8 : 1)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in pressed = CGRect(origin: .zero, size: size).contains(drag.location) }
+                    .onEnded { drag in
+                        pressed = false
+                        if CGRect(origin: .zero, size: size).contains(drag.location) { primary?() }
+                    },
+                including: active ? .all : .subviews
+            )
+            .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
+            .onChange(of: activation) { if selected { primary?() } }
+            .accessibilityAction { primary?() }
     }
 }
 
@@ -263,31 +380,32 @@ private struct SourceTile: View {
         switch state.phase {
         case .scanning(let progress):
             Tile(number: numberText, glyph: glyph, name: state.name, status: ScanActivity.scanningStatus(progress, kind: state.kind),
-                 progress: .some(progress?.fraction), stack: stack) {
+                 progress: .some(progress?.fraction), stack: stack, primary: openWhileScanning) {
                 ScanningButtons(cancel: { library.cancelScan(state.id) }, open: openWhileScanning)
             }
         case .failed(let message) where state.record == nil:
-            Tile(number: numberText, glyph: glyph, name: state.name, status: message) {
-                TileButton(state.url == nil ? "Choose library" : "Scan again", style: .accent) {
-                    state.url == nil ? library.chooseLightroomLibrary() : library.scan(state.id)
-                }
+            let retry = { state.url == nil ? library.chooseLightroomLibrary() : library.scan(state.id) }
+            Tile(number: numberText, glyph: glyph, name: state.name, status: message, primary: retry) {
+                TileButton(state.url == nil ? "Choose library" : "Scan again", style: .accent, action: retry)
             }
         default:
             if let record = state.record {
                 Tile(number: numberText, glyph: glyph, name: state.name, status: Self.scannedStatus(state), filled: true,
-                     remove: state.kind == .folder ? { library.removeFolder(state.id) } : nil, stack: stack) {
+                     remove: state.kind == .folder ? { library.removeFolder(state.id) } : nil, stack: stack,
+                     primary: { openStatistics(record.id, state.name) }) {
                     HStack(spacing: 8) {
                         TileButton("Rescan", style: .outlineDark) { library.scan(state.id) }
                         TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
                     }
                 }
             } else if state.kind == .lightroom {
-                Tile(number: numberText, glyph: glyph, name: state.name, status: "Not connected · pick your Lightroom library") {
+                Tile(number: numberText, glyph: glyph, name: state.name, status: "Not connected · pick your Lightroom library",
+                     primary: { library.chooseLightroomLibrary() }) {
                     TileButton("Choose library", style: .accent) { library.chooseLightroomLibrary() }
                 }
             } else {
                 Tile(number: numberText, glyph: glyph, name: state.name, status: "Folder · not scanned yet",
-                     remove: { library.removeFolder(state.id) }) {
+                     remove: { library.removeFolder(state.id) }, primary: { library.scan(state.id) }) {
                     TileButton("Scan", style: .accent) { library.scan(state.id) }
                 }
             }
@@ -329,16 +447,17 @@ private struct ApplePhotosTile: View {
         let coverage = pass.coverage
         let limited = library.photosAccess == .limited ? "Selected photos only · " : ""
         let stack = library.tilePhotos.stack(for: state.record?.id)
+        // M17-02: a click on a scanned tile opens its statistics.
+        let open = state.record.map { record in { openStatistics(record.id, state.name) } }
         switch state.phase {
         case .scanning(let progress):
             Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
                  status: limited + ScanActivity.applePhotosStatus(progress),
-                 progress: .some(progress?.fraction), stack: stack) {
-                ScanningButtons(cancel: { library.cancelScan(state.id) },
-                                open: state.record.map { record in { openStatistics(record.id, state.name) } })
+                 progress: .some(progress?.fraction), stack: stack, primary: open) {
+                ScanningButtons(cancel: { library.cancelScan(state.id) }, open: open)
             }
         case .failed(let message) where state.record == nil:
-            Tile(number: "02", glyph: .applePhotos, name: "Apple Photos", status: message) {
+            Tile(number: "02", glyph: .applePhotos, name: "Apple Photos", status: message, primary: { library.scanApplePhotos() }) {
                 TileButton("Scan again", style: .accent) { library.scanApplePhotos() }
             }
         default:
@@ -353,7 +472,7 @@ private struct ApplePhotosTile: View {
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
                          status: "\(state.photoCount.formatted()) photos · "
                             + (declined ? "access is off in System Settings" : "allow access to show photos here"),
-                         filled: true, stack: stack) {
+                         filled: true, stack: stack, primary: open) {
                         // As the iCloud details tile: the way back on its own line, so it reads whole at 220 points.
                         VStack(spacing: 8) {
                             if declined {
@@ -366,12 +485,12 @@ private struct ApplePhotosTile: View {
                     }
                 case _ where library.readingICloudDetails:
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                         status: ScanActivity.iCloudDetailsStatus, progress: .some(nil), stack: stack) {
+                         status: ScanActivity.iCloudDetailsStatus, progress: .some(nil), stack: stack, primary: open) {
                         ScanningButtons(cancel: { library.cancelICloudDetails() }, open: { openStatistics(record.id, state.name) })
                     }
                 case .running:
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                         status: limited + ScanActivity.camerasStatus, progress: .some(fraction), stack: stack) {
+                         status: limited + ScanActivity.camerasStatus, progress: .some(fraction), stack: stack, primary: open) {
                         HStack(spacing: 8) {
                             TileButton("Pause", style: .outline) { library.pauseHeaderPass() }
                             TileButton("Open", style: .paper) { openStatistics(record.id, state.name) }
@@ -380,7 +499,7 @@ private struct ApplePhotosTile: View {
                 case .paused where coverage.pending > 0:
                     Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
                          status: limited + "Cameras paused · \(coverage.read.formatted()) of \(coverage.photos.formatted()) read",
-                         progress: .some(fraction), stack: stack) {
+                         progress: .some(fraction), stack: stack, primary: open) {
                         HStack(spacing: 8) {
                             TileButton("Resume", style: .accent) { library.startHeaderPass(userAsked: true) }
                             TileButton("Open", style: .paper) { openStatistics(record.id, state.name) }
@@ -390,7 +509,7 @@ private struct ApplePhotosTile: View {
                     if library.needsICloudDetails {
                         // M9-02: most photos lack camera details because they are in iCloud; adding them is the next step.
                         Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                             status: limited + Self.iCloudStatus(coverage), filled: true, stack: stack) {
+                             status: limited + Self.iCloudStatus(coverage), filled: true, stack: stack, primary: open) {
                             VStack(spacing: 8) {
                                 AddICloudDetailsButton { library.choosePhotosLibraryFile() }
                                 HStack(spacing: 8) {
@@ -401,7 +520,7 @@ private struct ApplePhotosTile: View {
                         }
                     } else {
                         Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
-                             status: limited + Self.doneStatus(state, coverage), filled: true, stack: stack) {
+                             status: limited + Self.doneStatus(state, coverage), filled: true, stack: stack, primary: open) {
                             HStack(spacing: 8) {
                                 TileButton("Rescan", style: .outlineDark) { library.scanApplePhotos() }
                                 TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
@@ -413,7 +532,8 @@ private struct ApplePhotosTile: View {
                 let declined = library.photosAccess == .denied
                 Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
                      status: declined ? "Not connected · access is off. Turn it on in System Settings, then try again."
-                                      : "Not connected · your Mac asks before Album Aster reads it") {
+                                      : "Not connected · your Mac asks before Album Aster reads it",
+                     primary: declined ? { library.openPhotosSettings() } : { library.scanApplePhotos() }) {
                     if declined {
                         HStack(spacing: 8) {
                             TileButton("Settings", style: .accent) { library.openPhotosSettings() }
@@ -472,13 +592,13 @@ private struct SampleTile: View {
         let numberText = String(format: "%02d", number)
         switch state.phase {
         case .scanning(let progress):
+            let open = state.record.map { record in { openStatistics(record.id, state.name) } }
             Tile(number: numberText, glyph: .mirrorless, name: state.name, status: ScanActivity.sampleStatus,
-                 progress: .some(progress?.fraction)) {
-                ScanningButtons(cancel: { library.cancelScan(state.id) },
-                                open: state.record.map { record in { openStatistics(record.id, state.name) } })
+                 progress: .some(progress?.fraction), primary: open) {
+                ScanningButtons(cancel: { library.cancelScan(state.id) }, open: open)
             }
         case .failed(let message) where state.record == nil:
-            Tile(number: numberText, glyph: .mirrorless, name: state.name, status: message) {
+            Tile(number: numberText, glyph: .mirrorless, name: state.name, status: message, primary: { library.addSample() }) {
                 TileButton("Try again", style: .accent) { library.addSample() }
             }
         default:
@@ -486,7 +606,8 @@ private struct SampleTile: View {
                 Tile(number: numberText, glyph: .mirrorless, name: state.name,
                      status: "Sample data, not your photos · \(state.photoCount.formatted()) invented photos", filled: true,
                      remove: { library.removeSample() },
-                     removeHelp: "Removes the sample library from Album Aster.") {
+                     removeHelp: "Removes the sample library from Album Aster.",
+                     primary: { openStatistics(record.id, state.name) }) {
                     TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
                 }
             }
@@ -504,7 +625,7 @@ private struct AllSourcesTile: View {
         let photos = scanned.reduce(0) { $0 + $1.photoCount }
         Tile(number: "00", glyph: .allSources, name: "All sources",
              status: "\(photos.formatted()) photos in \(scanned.count) sources · duplicates count in each",
-             filled: true, stack: library.tilePhotos.allSourcesStack(scanned.compactMap { $0.record?.id })) {
+             filled: true, stack: library.tilePhotos.allSourcesStack(scanned.compactMap { $0.record?.id }), primary: open) {
             TileButton("Open", style: .ground, arrow: true, action: open)
         }
     }
@@ -513,6 +634,7 @@ private struct AllSourcesTile: View {
 /// On a first run: adds the invented sample library, to look around before connecting anything.
 private struct TrySampleTile: View {
     let add: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: add) {
@@ -529,14 +651,17 @@ private struct TrySampleTile: View {
             .overlay(Rectangle().stroke(Theme.dashedBorder, style: StrokeStyle(lineWidth: Theme.ruleWidth, dash: [6, 4])))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TilePressStyle())
         .foregroundStyle(Theme.ink)
+        // M17-02: the same hover, pressed and keyboard states as every other tile.
+        .modifier(TileInteraction(primary: add, hovering: $hovering))
     }
 }
 
 /// The last tile: adds a folder with the open dialog. Folders can also be dropped anywhere.
 private struct AddFolderTile: View {
     let add: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: add) {
@@ -550,12 +675,21 @@ private struct AddFolderTile: View {
             .overlay(Rectangle().stroke(Theme.dashedBorder, style: StrokeStyle(lineWidth: Theme.ruleWidth, dash: [6, 4])))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TilePressStyle())
         .foregroundStyle(Theme.ink)
+        // M17-02: the same hover, pressed and keyboard states as every other tile.
+        .modifier(TileInteraction(primary: add, hovering: $hovering))
     }
 }
 
 // MARK: buttons
+
+/// A tile that is one button (Add folder, Try the sample): dimmed while pressed, as every tile is (M17-02).
+private struct TilePressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.8 : 1)
+    }
+}
 
 struct TileButton: View {
     enum Style { case accent, ground, paper, outline, outlineDark }
@@ -660,4 +794,8 @@ extension EnvironmentValues {
     @Entry var tilesHovered = false
     /// "Photos on library tiles" is on: tiles keep room for a stack (M16-01).
     @Entry var tilesReserveStack = false
+    /// The arrow keys have selected this tile (M17-02).
+    @Entry var tileSelected = false
+    /// Changes each time Return is pressed on the grid; the selected tile then does what a click does.
+    @Entry var tileActivation = 0
 }

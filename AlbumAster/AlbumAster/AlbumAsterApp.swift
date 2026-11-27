@@ -219,6 +219,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M17: clicks and keys on the real window without XCUI (isolated runs only): made
+        // events sent to the app's own window, elements read from its own accessibility tree.
+        if arguments.contains("-checkClicksAndKeys"), LaunchEnvironment.isolated {
+            Task { @MainActor [library] in
+                let failures = await InteractionCheck.run(library: library)
+                FileHandle.standardError.write(Data("checkClicksAndKeys: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
+                exit(failures.isEmpty ? 0 : 1)
+            }
+            return
+        }
         // M15-03: pick tile photos for every scanned source, print what was read and how fast, then quit. Saves nothing.
         if arguments.contains("-timeTilePhotos") {
             let sources = library.realSources.map { ($0.record!.id, $0.kind, $0.url, $0.name) }

@@ -368,6 +368,35 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForExistence(timeout: 20), "no photos after turning the switch on")
     }
 
+    /// M17-02: a click anywhere on a scanned tile opens its statistics; a click on its
+    /// own button does only that; arrows move a selection and Return opens it.
+    @MainActor func testTileBodyOpensAndArrowsSelect() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-addSample", "-addInventedFolder"]
+        app.launch()
+        if app.buttons["back"].waitForExistence(timeout: 20) { app.buttons["back"].click() }
+        let folder = element("tile.folder.1")
+        XCTAssertTrue(folder.waitForExistence(timeout: 10), "no folder tile")
+        XCTAssertTrue(folder.buttons["Open"].waitForExistence(timeout: 20), "the folder is not scanned")
+        // The tile's body, right of the status line: no button there.
+        folder.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.68)).click()
+        XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 5), "a click on the tile's body did not open it")
+        app.buttons["back"].click()
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        // Its own Rescan button rescans, and nothing opens.
+        folder.buttons["Rescan"].click()
+        XCTAssertFalse(app.buttons["back"].waitForExistence(timeout: 2), "Rescan also opened the tile")
+        XCTAssertTrue(folder.buttons["Open"].waitForExistence(timeout: 20))
+        // Arrows: the first selects Lightroom, two more reach the folder; Return opens it.
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor { self.element("tile.lightroom").isSelected }, "the first arrow selected nothing")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor { folder.isSelected }, "the folder is not selected")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 5), "Return did not open the selected tile")
+    }
+
     /// M16-04: on the sample library, Share image opens a sheet with a preview; Copy
     /// puts a 2400 × 1800 PNG on the clipboard; Done closes it, and so does Escape.
     @MainActor func testShareImageCopiesA2400By1800PNG() {

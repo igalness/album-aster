@@ -530,10 +530,29 @@ enum ScreenRenderer {
         }
     }
 
-    /// Everything rendered for M17: the share cards again, with layout B of four (M17-00).
+    /// Everything rendered for M17: the share cards again, with layout B of four
+    /// (M17-00); the sources grid's hover and keyboard selection (M17-02).
     static func m17Screens() async -> [Screen] {
         guard let make = sampleModels("m17") else { return [] }
-        return await cardScreens(variants: true, model: make)
+        var screens = await cardScreens(variants: true, model: make)
+        screens += await gridStateScreens()
+        return screens
+    }
+
+    /// M17-02 at the smallest window, from the sample and invented photos: every tile
+    /// drawn as if the pointer were over it, and the arrow keys' selection on the folder.
+    static func gridStateScreens() async -> [Screen] {
+        let size = ContentView.minimumSize
+        let library = throwawayLibrary("m17-grid", sample: true)
+        library.addInventedFolder(named: "Invented trips")
+        await library.waitForScans()
+        await library.tilePhotos.waitForPicks()
+        return [
+            Screen(name: "grid-hover", size: size,
+                   view: AnyView(SourcesView(library: library, scrolls: false).environment(\.tilesHovered, true))),
+            Screen(name: "grid-selected", size: size,
+                   view: AnyView(SourcesView(library: library, scrolls: false, selection: .constant(2)))),
+        ]
     }
 
     /// The share cards at full size (M16-04). With `variants`, also M17-00's

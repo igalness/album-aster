@@ -32,7 +32,7 @@ out=${1:-../pm/m2-screens}
 mkdir -p "$out"
 xcodebuild -project AlbumAster/AlbumAster.xcodeproj -scheme AlbumAster -configuration Debug -derivedDataPath build build \
   | grep -E " error:|BUILD (SUCCEEDED|FAILED)"
-"build/Build/Products/Debug/Album Aster.app/Contents/MacOS/Album Aster" -renderScreens ${2:-} 2>/dev/null | python3 -c '
+"build/Build/Products/Debug/Album Aster.app/Contents/MacOS/Album Aster" -renderScreens ${2:-} 2>"${RENDER_LOG:-/dev/null}" | python3 -c '
 import base64, os, sys
 out, count = sys.argv[1], 0
 for line in sys.stdin:

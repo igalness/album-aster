@@ -199,16 +199,86 @@ private struct StatisticList: View {
 
     @Environment(\.accentColors) private var accent
 
+    /// M15-00: the column is laid out by `ListColumnLayout`, which ends the
+    /// list on a whole row with its rule, and steps the headline down at short
+    /// window heights so at least four whole rows always show.
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Photos by").font(Typography.serif(28)).padding(.bottom, 6)
-                // Never truncated: a long headline scales down to fit the column.
-                Text(statistic.headline).headlineText(96)
-                    .accessibilityIdentifier("statistics.headline")
-                    .foregroundStyle(accent.accent).lineLimit(1).minimumScaleFactor(0.4)
-                    .fixedSize(horizontal: false, vertical: true)
+        ListColumnLayout(atEnd: atEnd) {
+            // The headline in steps, largest first; the layout offers the height left after four rows.
+            ViewThatFits(in: .vertical) {
+                ForEach(Self.headlineSteps, id: \.headline) { step in
+                    header(step)
+                }
             }
+            // The note and the lens picker; the picker's label moves beside it when rows need the room.
+            ViewThatFits(in: .vertical) {
+                extras(compact: false)
+                extras(compact: true)
+            }
+            // The rows as they are when they fit; otherwise the only part of the screen that scrolls.
+            ViewThatFits(in: .vertical) {
+                rows
+                if scrolls {
+                    ScrollView(.vertical) { rows }
+                        .scrollIndicators(.automatic)
+                        // A new scroll view per statistic, so each one opens at the top.
+                        .id(statistic.id)
+                } else {
+                    rows.frame(minHeight: 0, maxHeight: .infinity, alignment: atEnd ? .bottom : .top).clipped()
+                }
+            }
+            // The rule above the totals: the last whole row's own rule, kept while the list scrolls.
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
+            VStack(spacing: 6) {
+                totalLine(model.lens == nil ? "Photos in this chart" : "Photos with this lens", summary.total)
+                if summary.unknown > 0 { totalLine(statistic.unknownLabel, summary.unknown) }
+                // M14-04: undated photos are outside every range.
+                if let undated = model.undatedOutside {
+                    Text(undated == 1 ? "1 undated photo is outside the range" : "\(undated.formatted()) undated photos are outside the range")
+                        .font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("statistics.undatedOutside")
+                }
+            }
+            // Each row once more, hidden, so the layout knows where whole rows end.
+            ForEach(summary.listRows) { row in
+                ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
+                        lensBrand: model.lensBrands[row.key], hovered: false)
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// "Photos by" and the headline at each step: the design's 96 points down
+    /// to 32 at the smallest window with the most above the list. The last two
+    /// set "Photos by" on the headline's line.
+    static let headlineSteps: [(serif: CGFloat, headline: CGFloat, inline: Bool)] =
+        [(28, 96, false), (26, 76, false), (24, 60, false), (22, 48, false), (22, 40, true), (20, 32, true)]
+
+    @ViewBuilder private func header(_ step: (serif: CGFloat, headline: CGFloat, inline: Bool)) -> some View {
+        // Never truncated: a long headline scales down to fit the column.
+        let headline = Text(statistic.headline).headlineText(step.headline)
+            .accessibilityIdentifier("statistics.headline")
+            .foregroundStyle(accent.accent).lineLimit(1).minimumScaleFactor(0.4)
+            .fixedSize(horizontal: false, vertical: true)
+        if step.inline {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Photos by").font(Typography.serif(step.serif)).fixedSize()
+                headline
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Photos by").font(Typography.serif(step.serif)).padding(.bottom, step.serif * 0.2)
+                headline
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func extras(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             if let note = model.headerNote(for: statistic) {
                 HStack(alignment: .center, spacing: 14) {
                     Text(note).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
@@ -223,33 +293,8 @@ private struct StatisticList: View {
                 }
             }
             if statistic.id == "focalLengths" {
-                LensPicker(model: model)
+                LensPicker(model: model, inline: compact)
             }
-            // The rows as they are when they fit; otherwise the only part of the screen that scrolls.
-            ViewThatFits(in: .vertical) {
-                rows
-                if scrolls {
-                    ScrollView(.vertical) { rows }
-                        .scrollIndicators(.automatic)
-                        // A new scroll view per statistic, so each one opens at the top.
-                        .id(statistic.id)
-                } else {
-                    rows.frame(minHeight: 0, maxHeight: .infinity, alignment: atEnd ? .bottom : .top).clipped()
-                }
-            }
-            .layoutPriority(1)
-            VStack(spacing: 6) {
-                totalLine(model.lens == nil ? "Photos in this chart" : "Photos with this lens", summary.total)
-                if summary.unknown > 0 { totalLine(statistic.unknownLabel, summary.unknown) }
-                // M14-04: undated photos are outside every range.
-                if let undated = model.undatedOutside {
-                    Text(undated == 1 ? "1 undated photo is outside the range" : "\(undated.formatted()) undated photos are outside the range")
-                        .font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("statistics.undatedOutside")
-                }
-            }
-            Spacer(minLength: 0)
         }
     }
 
@@ -280,6 +325,109 @@ private struct StatisticList: View {
         }
         .labelText(12.5, weight: .regular, tracking: 0.06)
         .foregroundStyle(Theme.inkSecondary)
+    }
+}
+
+/// The list column (M15-00): headline, the note and lens picker, the list and
+/// the totals, from the top, 10 points apart. Its subviews are, in order, the
+/// header (a `ViewThatFits` of headline steps), the extras, the list, the
+/// totals, then a hidden copy of every row for measuring.
+///
+/// - The header gets the height left once the extras, the totals and the first
+///   `minimumRows` whole rows are set aside, so a short window shows a smaller
+///   headline rather than fewer rows.
+/// - The list gets the height of as many whole rows as fit, from the top (or
+///   from the end, for a rendered list scrolled to its end), so its visible
+///   area never ends inside a row. The totals sit right under it.
+struct ListColumnLayout: Layout {
+    var atEnd = false
+    var minimumRows = 4
+    var spacing: CGFloat = 10
+
+    #if DEBUG
+    /// Whole rows the last layout showed, and of how many: for the rendered checks.
+    nonisolated(unsafe) static var lastVisibleRows = (shown: 0, of: 0)
+    #endif
+
+    struct Frames {
+        var header: CGFloat = 0, extras: CGFloat = 0, list: CGFloat = 0, totals: CGFloat = 0
+        var visibleRows = 0
+    }
+
+    func frames(width: CGFloat, height: CGFloat?, subviews: Subviews) -> Frames {
+        guard subviews.count >= 4 else { return Frames() }
+        let free = ProposedViewSize(width: width, height: nil)
+        var frames = Frames()
+        frames.extras = subviews[1].sizeThatFits(free).height
+        frames.totals = subviews[3].sizeThatFits(free).height
+        let rows = subviews.dropFirst(4).map { $0.sizeThatFits(free).height }
+        let allRows = rows.reduce(0, +)
+        let gaps = spacing * (frames.extras > 0 ? 3 : 2)
+        guard let height else {
+            frames.header = subviews[0].sizeThatFits(free).height
+            frames.list = allRows
+            frames.visibleRows = rows.count
+            return frames
+        }
+        let reserved = rows.prefix(minimumRows).reduce(0, +)
+        // The extras take their compact form only when the smallest headline would not leave room for the rows.
+        let smallestHeader = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: 0)).height
+        if frames.extras > 0 {
+            let room = height - frames.totals - gaps - reserved - smallestHeader
+            frames.extras = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: max(0, room))).height
+        }
+        let available = max(0, height - frames.extras - frames.totals - gaps)
+        frames.header = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: max(0, available - reserved))).height
+        let forList = max(0, available - frames.header)
+        if allRows <= forList + 0.5 {
+            frames.list = allRows
+            frames.visibleRows = rows.count
+        } else {
+            var shown: CGFloat = 0
+            for row in atEnd ? rows.reversed() : rows {
+                guard shown + row <= forList + 0.5 else { break }
+                shown += row
+                frames.visibleRows += 1
+            }
+            frames.list = frames.visibleRows > 0 ? shown : forList
+        }
+        return frames
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 430
+        if let height = proposal.height, height.isFinite { return CGSize(width: width, height: height) }
+        let frames = frames(width: width, height: nil, subviews: subviews)
+        let gaps = spacing * (frames.extras > 0 ? 3 : 2)
+        return CGSize(width: width, height: frames.header + frames.extras + frames.list + frames.totals + gaps)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count >= 4 else { return }
+        let frames = frames(width: bounds.width, height: bounds.height, subviews: subviews)
+        #if DEBUG
+        Self.lastVisibleRows = (frames.visibleRows, subviews.count - 4)
+        #endif
+        var y = bounds.minY
+        func place(_ index: Int, _ height: CGFloat) {
+            subviews[index].place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: bounds.width, height: height))
+            y += height
+        }
+        place(0, frames.header)
+        y += spacing
+        if frames.extras > 0 {
+            place(1, frames.extras)
+            y += spacing
+        } else {
+            subviews[1].place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: bounds.width, height: 0))
+        }
+        place(2, frames.list)
+        y += spacing
+        place(3, frames.totals)
+        // The hidden measuring rows take no room.
+        for probe in subviews.dropFirst(4) {
+            probe.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
     }
 }
 
@@ -487,10 +635,13 @@ private struct ChartSwitch: View {
 /// button opening a list, so it draws the same on screen and in a rendered image.
 struct LensPicker: View {
     let model: StatisticsModel
+    /// The label beside the button instead of above it, at short window heights (M15-00).
+    var inline = false
     @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let layout = inline ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+        layout {
             Text("Lens").labelText(12, weight: .regular, tracking: 0.12).foregroundStyle(Theme.inkSecondary)
             Button { open.toggle() } label: {
                 HStack {

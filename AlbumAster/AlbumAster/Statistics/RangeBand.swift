@@ -143,8 +143,10 @@ struct RangeBand: View {
     }
 
     /// "MAR 2019 – AUG 2021": open ends read as the oldest and newest photo's month.
+    /// The range the count was made for (M15-00), so the label's range and its
+    /// count always change together; the handles follow the pointer at once.
     private var rangeText: String {
-        guard let range = model.dateRange, let start = model.histogram.counts.keys.min(), let end = model.histogram.end else {
+        guard let range = model.countedRange, let start = model.histogram.counts.keys.min(), let end = model.histogram.end else {
             return "All time"
         }
         return "\((range.first ?? start).longLabel) – \((range.last ?? end).longLabel)"
@@ -154,7 +156,7 @@ struct RangeBand: View {
         HStack(spacing: 14) {
             Text("\(rangeText) · \(countText)")
                 .labelText(12, tracking: 0.12)
-                .foregroundStyle(model.dateRange == nil ? Theme.inkSecondary : Theme.ink)
+                .foregroundStyle(model.countedRange == nil ? Theme.inkSecondary : Theme.ink)
                 .contentTransition(.numericText())
                 .accessibilityIdentifier("range.label")
             if model.dateRange != nil {

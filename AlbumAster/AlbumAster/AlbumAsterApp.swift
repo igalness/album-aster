@@ -157,12 +157,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M15-00: after a handle is let go and after Reset, how long until the label and
+        // the chart showing agree on the new range, and until every statistic is current.
+        if arguments.contains("-timeRelease") {
+            Task { @MainActor [library] in
+                if arguments.contains("parts") {
+                    let store = library.store
+                    let parts = await Task.detached { StatisticsModel.timeLoadParts(store: store, sourceId: nil) }.value
+                    FileHandle.standardError.write(Data("Album Aster: load parts, All sources\n\(parts)\n".utf8))
+                    exit(0)
+                }
+                for (id, name) in [(nil, "All sources")] + library.scannedSources.map({ ($0.record?.id, $0.name) }) {
+                    let lines = await StatisticsModel.timeRelease(store: library.store, sourceId: id)
+                    FileHandle.standardError.write(Data("Album Aster: release \(name)\n\(lines)\n".utf8))
+                }
+                exit(0)
+            }
+            return
+        }
         // Rescan the remembered library at launch, to check the bookmark needs no dialog.
         if arguments.contains("-rescanLightroom") { library.scanLightroom() }
         guard ScreenRenderer.isRequested else { return }
         ScreenRenderer.run(accent: Appearance().colors) { [library] in
             // `-renderScreens m14` renders only the date range screens.
             if arguments.contains("m14") { return await ScreenRenderer.dateRangeScreens(library: library) }
+            // `-renderScreens m15` renders the M15 screens.
+            if arguments.contains("m15") { return await ScreenRenderer.m15Screens(library: library) }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

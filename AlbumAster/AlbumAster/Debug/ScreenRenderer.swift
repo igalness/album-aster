@@ -39,6 +39,8 @@ enum ScreenRenderer {
             let bitmap = NSBitmapImageRep(cgImage: image)
             guard let png = bitmap.representation(using: .png, properties: [:]) else { throw RenderError.noImage(screen.name) }
             FileHandle.standardOutput.write(Data("\(linePrefix) \(screen.name) \(png.base64EncodedString())\n".utf8))
+            FileHandle.standardError.write(Data("rendered \(screen.name): \(ListColumnLayout.lastVisibleRows.shown) of \(ListColumnLayout.lastVisibleRows.of) list rows\n".utf8))
+            ListColumnLayout.lastVisibleRows = (0, 0)
         }
     }
 
@@ -389,6 +391,48 @@ enum ScreenRenderer {
                 screens.append(screen("own-cameras-list-at-end-1280", await model(library.store, own.id, own.name, "cameras", range: nil),
                                       size: window, atEnd: true))
             }
+        }
+        return screens
+    }
+
+    /// Everything rendered for M15.
+    static func m15Screens(library: Library) async -> [Screen] {
+        await listFitScreens()
+    }
+
+    /// M15-00: the statistics screen at the smallest window with the most above
+    /// the list (a range, the iCloud note with its button, the undated line),
+    /// every statistic, on invented photos; and the list ending on whole rows.
+    /// Prints how many whole rows each one shows to standard error.
+    static func listFitScreens() async -> [Screen] {
+        let size = ContentView.minimumSize
+        let defaults = UserDefaults(suiteName: "render-m15-fit")!
+        defaults.removePersistentDomain(forName: "render-m15-fit")
+        let sample = throwawayLibrary("m15-sample", sample: true)
+        guard let sampleId = sample.sample.record?.id else { return [] }
+        // The sample with a few undated photos added, so the undated line shows too.
+        var screens: [Screen] = []
+        // Wide enough that every statistic has more rows than fit.
+        let range = DateRange(first: Month(key: "2016-06")!, last: Month(key: "2025-06")!)
+        let note = ApplePhotosHeaderPass.Coverage(read: 1_200, notLocal: 750)
+        for statistic in Statistic.standard {
+            let model = StatisticsModel(store: sample.store, sourceId: sampleId, sourceName: "Sample", isSample: true,
+                                        selected: statistic, defaults: defaults)
+            await model.load()
+            await model.applyRange(range)
+            model.simulateHeaderCoverage(note)
+            model.simulateUndated(127)
+            screens.append(Screen(name: String(format: "fit-%02d-%@-range-note", statistic.number, statistic.id), size: size,
+                                  view: AnyView(StatisticsView(model: model, addICloudDetails: {}, scrolls: false))))
+        }
+        for id in ["years", "cameras", "lenses"] {
+            let model = StatisticsModel(store: sample.store, sourceId: sampleId, sourceName: "Sample", isSample: true,
+                                        selected: Statistic.standard.first { $0.id == id }!, defaults: defaults)
+            await model.load()
+            await model.applyRange(nil)
+            screens.append(Screen(name: "fit-\(id)-all-time", size: size, view: AnyView(StatisticsView(model: model, scrolls: false))))
+            screens.append(Screen(name: "fit-\(id)-all-time-at-end", size: size,
+                                  view: AnyView(StatisticsView(model: model, scrolls: false, listAtEnd: true))))
         }
         return screens
     }

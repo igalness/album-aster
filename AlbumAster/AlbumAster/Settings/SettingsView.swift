@@ -100,7 +100,7 @@ struct SettingsView: View {
                 }
                 .frame(width: (470 - 20) / 3)
                 section("02 Tiles") {
-                    Toggle("Photos on library tiles", isOn: Binding(get: { tilePhotosOn }, set: setTilePhotos))
+                    Toggle("Photos on library tiles", isOn: Binding(get: { tilePhotosOn }, set: { setTilePhotos($0) }))
                         .toggleStyle(OptionSwitchStyle())
                         .help("Shows a few of each library's photos on its tile. Off shows the icons and deletes the saved photos.")
                         .accessibilityIdentifier("tilePhotos.switch")

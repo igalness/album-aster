@@ -159,6 +159,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M15-07: the UI test's flow without the UI (isolated runs only): the sample and a folder
+        // of invented photos; the folder gets a stack and the sample none; the switch off leaves
+        // nothing on disk; on again picks a new set. Prints PASS or FAIL, then quits.
+        if arguments.contains("-checkTilePhotos"), LaunchEnvironment.isolated {
+            Task { @MainActor [library] in
+                var failures: [String] = []
+                func check(_ ok: Bool, _ what: String) {
+                    FileHandle.standardError.write(Data("  \(ok ? "ok  " : "FAIL") \(what)\n".utf8))
+                    if !ok { failures.append(what) }
+                }
+                library.addSample()
+                library.addInventedFolder()
+                await library.waitForScans()
+                await library.tilePhotos.waitForPicks()
+                let tiles = library.tilePhotos
+                let folder = library.folders.first?.record?.id
+                check(folder.flatMap { tiles.stack(for: $0) }?.images.count == 3, "the folder tile has a stack of three")
+                check(folder.map { tiles.files.saved(for: $0).count } == 3, "three photos saved for the folder")
+                check(tiles.stack(for: library.sample.record?.id) == nil, "the sample keeps its icon")
+                check(tiles.files.sourceIds == folder.map { [$0] }, "only the folder has saved photos")
+                // The folder's disk goes away: a new pick reads nothing, and the saved set stays, with no notice.
+                if let state = library.folders.first, let url = state.url {
+                    let away = url.deletingLastPathComponent().appending(path: "away", directoryHint: .isDirectory)
+                    try? FileManager.default.moveItem(at: url, to: away)
+                    let before = tiles.stack(for: folder)?.id
+                    tiles.pick(state, store: library.store)
+                    await tiles.waitForPicks()
+                    check(tiles.stack(for: folder)?.id == before && before != nil, "folder gone: the saved stack stays")
+                    check(folder.map { tiles.files.saved(for: $0).count } == 3, "folder gone: the saved photos stay on disk")
+                    check(library.notices.isEmpty, "folder gone: no notice")
+                    try? FileManager.default.moveItem(at: away, to: url)
+                }
+                tiles.setEnabled(false, sources: library.realSources, store: library.store)
+                check(tiles.stack(for: folder) == nil, "switch off: the folder shows its icon")
+                check(tiles.files.isEmpty && !FileManager.default.fileExists(atPath: tiles.files.root.path), "switch off: no saved photo on disk")
+                check(LaunchEnvironment.defaults.object(forKey: TilePhotos.enabledKey) as? Bool == false, "switch off: remembered")
+                tiles.setEnabled(true, sources: library.realSources, store: library.store)
+                await tiles.waitForPicks()
+                check(folder.flatMap { tiles.stack(for: $0) }?.images.count == 3, "switch on: a stack again")
+                if let id = library.folders.first?.id { library.removeFolder(id) }
+                check(tiles.files.isEmpty, "removing the folder deletes its photos")
+                FileHandle.standardError.write(Data("checkTilePhotos: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
+                exit(failures.isEmpty ? 0 : 1)
+            }
+            return
+        }
         // M15-03: pick tile photos for every scanned source, print what was read and how fast, then quit. Saves nothing.
         if arguments.contains("-timeTilePhotos") {
             let sources = library.realSources.map { ($0.record!.id, $0.kind, $0.url, $0.name) }

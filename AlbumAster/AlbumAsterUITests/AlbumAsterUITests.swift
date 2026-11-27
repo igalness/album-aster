@@ -316,6 +316,41 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         return condition()
     }
 
+    /// M15-07: with the sample and a folder of invented photos, the folder's
+    /// tile shows a stack of photos and the sample keeps its icon. Turning
+    /// "Photos on library tiles" off in Settings brings the icon back and leaves
+    /// no saved photo on disk; turning it on again brings a stack back.
+    @MainActor func testFolderTileShowsPhotosAndTheSwitchRemovesThem() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-addSample", "-addInventedFolder"]
+        app.launch()
+        let folder = element("tile.folder.1")
+        XCTAssertTrue(folder.waitForExistence(timeout: 10), "no folder tile")
+        XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForExistence(timeout: 20), "the folder tile shows no photos")
+        XCTAssertTrue(element("tile.sample").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("tile.sample").descendants(matching: .any)["tilePhotos"].exists, "the sample shows photos")
+        let saved = element("debug.savedTilePhotos")
+        XCTAssertTrue(waitFor { Int(saved.value as? String ?? "") ?? 0 >= 2 }, "saved photos on disk: \(saved.value ?? "none")")
+
+        app.buttons["settings"].click()
+        let toggle = element("tilePhotos.switch")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "On")
+        toggle.click()
+        XCTAssertTrue(waitFor { toggle.value as? String == "Off" }, "the switch did not turn off")
+        app.buttons["back"].click()
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForNonExistence(timeout: 5), "photos still on the folder tile")
+        XCTAssertTrue(waitFor { saved.value as? String == "0" }, "saved photos left on disk: \(saved.value ?? "none")")
+
+        // And on again: a new set is picked.
+        app.buttons["settings"].click()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.click()
+        app.buttons["back"].click()
+        XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForExistence(timeout: 20), "no photos after turning the switch on")
+    }
+
     /// M6-04: add the sample, reset from Settings, land on the empty first run.
     @MainActor func testResetAfterSampleLandsOnEmptyFirstRun() {
         element("tile.trySample").click()

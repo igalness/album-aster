@@ -4,28 +4,43 @@ import SwiftUI
 /// What the statistics screen offers the keyboard and the View menu (M17-03).
 /// The screen publishes it while it shows and no sheet is up; each action is
 /// `nil` where it does not apply, and the menu item is then disabled.
+@MainActor
 struct StatisticsCommands {
+    /// Read when a command runs or the menu is drawn, never kept from earlier: the
+    /// published value can lag behind the screen (seen under XCUI, with a button focused).
+    let model: StatisticsModel
     let back: () -> Void
-    let selected: Statistic
-    let select: (Statistic) -> Void
-    /// Left and Right change statistic; not while a range handle has the keys or the lens list is open.
-    let arrowsFree: Bool
-    /// Pie and bars, where the statistic can be drawn both ways.
-    let toggleChart: (() -> Void)?
-    /// A date range is set.
-    let resetRange: (() -> Void)?
     /// One source, not the sample, and nothing scanning.
     let rescan: (() -> Void)?
-    /// The statistic has something to draw.
-    let copyShareImage: (() -> Void)?
-    let openShareSheet: (() -> Void)?
+    let copyShareImage: () -> Void
+    let openShareSheet: () -> Void
+
+    var selected: Statistic { model.selected }
+    func select(_ statistic: Statistic) { model.selected = statistic }
+
+    /// Left and Right change statistic; not while a range handle has the keys or the lens list is open.
+    var arrowsFree: Bool { !model.keysHeld }
 
     private var index: Int { Statistic.standard.firstIndex(of: selected) ?? 0 }
-
     /// The statistic before the one showing; `nil` at the first.
     var previous: Statistic? { index > 0 ? Statistic.standard[index - 1] : nil }
     /// The statistic after the one showing; `nil` at the last.
     var next: Statistic? { index + 1 < Statistic.standard.count ? Statistic.standard[index + 1] : nil }
+
+    /// Pie and bars, where the statistic can be drawn both ways.
+    var canToggleChart: Bool { selected.charts.contains(.pie) && selected.charts.contains(.bar) }
+    func toggleChart() {
+        let statistic = model.selected
+        let other: ChartStyle = model.chartStyle(for: statistic) == .pie ? .bar : .pie
+        if statistic.charts.contains(other) { model.setChartStyle(other, for: statistic) }
+    }
+
+    /// A date range is set.
+    var canResetRange: Bool { model.dateRange != nil }
+    func resetRange() { model.resetRange() }
+
+    /// The statistic has something to draw.
+    var canShare: Bool { model.canShare }
 }
 
 extension FocusedValues {
@@ -47,10 +62,10 @@ struct ViewCommands: Commands {
             Divider()
             // A menu item takes its key even while disabled, so the arrows are the menu's
             // only while they change statistic; otherwise they stay with the grid or a handle.
-            Button("Previous Statistic") { if let previous = commands?.previous { commands?.select(previous) } }
+            Button("Previous Statistic") { if commands?.arrowsFree == true, let previous = commands?.previous { commands?.select(previous) } }
                 .keyboardShortcut(arrowsFree ? KeyboardShortcut(.leftArrow, modifiers: []) : nil)
                 .disabled(!arrowsFree || commands?.previous == nil)
-            Button("Next Statistic") { if let next = commands?.next { commands?.select(next) } }
+            Button("Next Statistic") { if commands?.arrowsFree == true, let next = commands?.next { commands?.select(next) } }
                 .keyboardShortcut(arrowsFree ? KeyboardShortcut(.rightArrow, modifiers: []) : nil)
                 .disabled(!arrowsFree || commands?.next == nil)
             ForEach(Statistic.standard) { statistic in
@@ -59,22 +74,22 @@ struct ViewCommands: Commands {
                     .disabled(commands == nil)
             }
             Divider()
-            Button("Switch Pie and Bars") { commands?.toggleChart?() }
+            Button("Switch Pie and Bars") { commands?.toggleChart() }
                 .keyboardShortcut("e", modifiers: .command)
-                .disabled(commands?.toggleChart == nil)
-            Button("Reset Date Range") { commands?.resetRange?() }
+                .disabled(commands?.canToggleChart != true)
+            Button("Reset Date Range") { commands?.resetRange() }
                 .keyboardShortcut("0", modifiers: .command)
-                .disabled(commands?.resetRange == nil)
+                .disabled(commands?.canResetRange != true)
             Button("Rescan Source") { commands?.rescan?() }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(commands?.rescan == nil)
             Divider()
-            Button("Copy Share Image") { commands?.copyShareImage?() }
+            Button("Copy Share Image") { if commands?.canShare == true { commands?.copyShareImage() } }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(commands?.copyShareImage == nil)
-            Button("Share Image…") { commands?.openShareSheet?() }
+                .disabled(commands?.canShare != true)
+            Button("Share Image…") { if commands?.canShare == true { commands?.openShareSheet() } }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(commands?.openShareSheet == nil)
+                .disabled(commands?.canShare != true)
             Divider()
         }
     }

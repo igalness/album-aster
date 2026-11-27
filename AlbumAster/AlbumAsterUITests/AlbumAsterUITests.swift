@@ -324,15 +324,23 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// The tile photos an isolated run has saved, counted on disk (M17-01): the
     /// isolated run keeps them in its temporary folder, inside the app's sandbox
     /// container, one folder per source of numbered JPEGs. The runner is signed by
-    /// the same team, so it may read the container.
+    /// the same team, so it may read the container. The runner is sandboxed itself (its
+    /// home is its own container) with read access to any absolute path, so the path
+    /// starts at the account's real home.
     private static func savedTilePhotos() -> Int {
-        let root = FileManager.default.homeDirectoryForCurrentUser
+        let home = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
+        let root = URL(filePath: home, directoryHint: .isDirectory)
             .appending(path: "Library/Containers/com.igalness.albumaster/Data/tmp/isolated-tile-photos", directoryHint: .isDirectory)
         let sources = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { Int64($0) != nil }
         return sources.reduce(0) { count, source in
             count + ((try? FileManager.default.contentsOfDirectory(atPath: root.appending(path: source).path)) ?? [])
                 .filter { $0.hasSuffix(".jpg") }.count
         }
+    }
+
+    /// A switch's value: XCUI gives 1 or 0 for a SwiftUI toggle on macOS, not "On".
+    @MainActor private static func isOn(_ toggle: XCUIElement) -> Bool {
+        (toggle.value as? Int) == 1 || (toggle.value as? Bool) == true || (toggle.value as? String) == "On" || (toggle.value as? String) == "1"
     }
 
     @MainActor func testFolderTileShowsPhotosAndTheSwitchRemovesThem() {
@@ -352,9 +360,9 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["settings"].click()
         let toggle = element("tilePhotos.switch")
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        XCTAssertEqual(toggle.value as? String, "On")
+        XCTAssertTrue(Self.isOn(toggle), "the switch is not on: \(String(describing: toggle.value))")
         toggle.click()
-        XCTAssertTrue(waitFor { toggle.value as? String == "Off" }, "the switch did not turn off")
+        XCTAssertTrue(waitFor { !Self.isOn(toggle) }, "the switch did not turn off")
         app.buttons["back"].click()
         XCTAssertTrue(folder.waitForExistence(timeout: 5))
         XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForNonExistence(timeout: 5), "photos still on the folder tile")
@@ -377,16 +385,19 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         if app.buttons["back"].waitForExistence(timeout: 20) { app.buttons["back"].click() }
         let folder = element("tile.folder.1")
         XCTAssertTrue(folder.waitForExistence(timeout: 10), "no folder tile")
-        XCTAssertTrue(folder.buttons["Open"].waitForExistence(timeout: 20), "the folder is not scanned")
+        XCTAssertTrue(folder.button("Open").waitForExistence(timeout: 20), "the folder is not scanned")
+        // M11-01: the folder's first scan may also open its statistics by itself; back to the grid.
+        if app.buttons["back"].waitForExistence(timeout: 3) { app.buttons["back"].click() }
+        XCTAssertTrue(waitFor { !self.app.buttons["back"].exists && folder.exists })
         // The tile's body, right of the status line: no button there.
         folder.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.68)).click()
         XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 5), "a click on the tile's body did not open it")
         app.buttons["back"].click()
-        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitFor { !self.app.buttons["back"].exists && folder.button("Rescan").exists }, "not back on the grid")
         // Its own Rescan button rescans, and nothing opens.
-        folder.buttons["Rescan"].click()
+        folder.button("Rescan").click()
         XCTAssertFalse(app.buttons["back"].waitForExistence(timeout: 2), "Rescan also opened the tile")
-        XCTAssertTrue(folder.buttons["Open"].waitForExistence(timeout: 20))
+        XCTAssertTrue(folder.button("Open").waitForExistence(timeout: 20))
         // Arrows: the first selects Lightroom, two more reach the folder; Return opens it.
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(waitFor { self.element("tile.lightroom").isSelected }, "the first arrow selected nothing")
@@ -395,6 +406,11 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(waitFor { folder.isSelected }, "the folder is not selected")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 5), "Return did not open the selected tile")
+    }
+
+    @MainActor private func chooseInViewMenu(_ title: String) {
+        app.menuBars.menuBarItems["View"].click()
+        app.menuBars.menuItems[title].click()
     }
 
     /// M17-03: the statistics shortcuts. Command-number and the arrows change statistic,
@@ -416,8 +432,14 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(selected("countries"), "Right at the last statistic moved")
         app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(waitFor { selected("brands") })
+        // Past the 0.2 s cross-fade, so the switch read is Brands' own.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         let pie = app.buttons["chart.pie"].isSelected
-        app.typeKey("e", modifierFlags: .command)
+        // XCUI types a letter through the current keyboard layout, and this Mac's (Hebrew)
+        // has no key that types "e": Command-E and Shift-Command-S are chosen in the View
+        // menu here. scripts/check-clicks-and-keys.sh presses their keys by key code.
+        chooseInViewMenu("Switch Pie and Bars")
         XCTAssertTrue(waitFor { self.app.buttons["chart.pie"].isSelected != pie }, "Command-E did not switch")
         // A handle: press it (the upper one sits at the track's right end), then the arrows are its.
         app.typeKey("2", modifierFlags: .command)
@@ -431,7 +453,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(app.buttons["back"].exists, "the first Escape left the screen")
         app.typeKey("0", modifierFlags: .command)
         XCTAssertTrue(waitFor { Self.text(label).uppercased().hasPrefix("ALL TIME") }, "Command-0 did not reset")
-        app.typeKey("s", modifierFlags: [.command, .shift])
+        chooseInViewMenu("Share Image…")
         XCTAssertTrue(app.buttons["share.copy"].waitForExistence(timeout: 10), "Shift-Command-S did not open the sheet")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(app.buttons["share.copy"].waitForNonExistence(timeout: 5))

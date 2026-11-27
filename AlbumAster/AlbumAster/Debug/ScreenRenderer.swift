@@ -89,7 +89,8 @@ enum ScreenRenderer {
     }
 
     /// App Review screenshots (M6-07, M7-02): five statistics of the sample
-    /// library only, in the order Brands, Focal lengths, Cameras, Years, Countries, at 1440 × 900 points (2880 × 1800 pixels), in
+    /// library only, in the order Brands, Focal lengths, Cameras, Years, Countries,
+    /// then Cameras with a date range and the sources grid (M17-05), at 1440 × 900 points (2880 × 1800 pixels), in
     /// the default Cyan accent. Nothing of the user's own appears: a throwaway
     /// store with only the sample, and throwaway settings.
     static func storeScreens() async -> [Screen] {
@@ -108,6 +109,17 @@ enum ScreenRenderer {
             screens.append(Screen(name: "store/\(index + 1)-\(statisticId)", size: size,
                                   view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
         }
+        // 1.1.0 (M17-05): a date range on Cameras, and the sources grid with the sample.
+        if let cameras = Statistic.standard.first(where: { $0.id == "cameras" }) {
+            let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, isSample: true,
+                                        selected: cameras, defaults: defaults)
+            await model.load()
+            await model.applyRange(DateRange(first: Month(key: "2019-03")!, last: Month(key: "2021-08")!))
+            screens.append(Screen(name: "store/6-cameras-date-range", size: size,
+                                  view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
+        }
+        screens.append(Screen(name: "store/7-sources", size: size,
+                              view: AnyView(SourcesView(library: library, scrolls: false)), accent: cyan))
         return screens
     }
 
@@ -531,11 +543,13 @@ enum ScreenRenderer {
     }
 
     /// Everything rendered for M17: the share cards again, with layout B of four
-    /// (M17-00); the sources grid's hover and keyboard selection (M17-02).
+    /// (M17-00); the sources grid's hover and keyboard selection (M17-02); the
+    /// store screenshots, with a date range and the sources grid (M17-05).
     static func m17Screens() async -> [Screen] {
         guard let make = sampleModels("m17") else { return [] }
         var screens = await cardScreens(variants: true, model: make)
         screens += await gridStateScreens()
+        screens += await storeScreens()
         return screens
     }
 

@@ -602,6 +602,10 @@ private enum SourcesChecks {
     static func run(library: Library) async {
         // A click on the folder tile's body, away from its buttons, opens its statistics.
         let folder = C.element("tile.folder.1")
+        // VoiceOver reads the tile's texts as text and its buttons by their names.
+        let roles = folder.map { C.descendants($0).map { "\($0.axRole ?? "-") \($0.axLabel ?? "")" } } ?? []
+        C.check(roles.contains { $0.caseInsensitiveCompare("AXButton Rescan") == .orderedSame } && roles.contains("AXButton Open") && !roles.contains { $0.hasPrefix("AXButton") && $0.localizedCaseInsensitiveContains("invented trips") },
+                "the folder tile's texts are text, its buttons Rescan and Open \(roles)")
         await C.click(folder, x: 0.96, y: 0.68)
         C.check(await C.wait { C.exists("back") }, "a click on a scanned tile's body opens its statistics")
         C.check(C.containsText("Invented trips"), "the statistics are the folder's")

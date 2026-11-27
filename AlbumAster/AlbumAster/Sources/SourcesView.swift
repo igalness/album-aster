@@ -256,6 +256,7 @@ private struct Tile<Actions: View>: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(number).font(Typography.display(22))
+                        .accessibilityRemoveTraits(.isButton)
                     if let remove {
                         Button("Remove", action: remove)
                             .buttonStyle(.plain)
@@ -282,6 +283,8 @@ private struct Tile<Actions: View>: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(name).displayText(34).lineLimit(1).minimumScaleFactor(0.6).truncationMode(.middle)
                     .help(name)
+                    // The tile's click makes its texts look like buttons to VoiceOver; they are text (M17-02).
+                    .accessibilityRemoveTraits(.isButton)
                 if let progress {
                     ProgressBar(fraction: progress)
                 }
@@ -290,6 +293,7 @@ private struct Tile<Actions: View>: View {
                     .lineLimit(2, reservesSpace: true)
                     .truncationMode(.tail)
                     .help(status)
+                    .accessibilityRemoveTraits(.isButton)
             }
             actions.padding(.top, 10)
         }

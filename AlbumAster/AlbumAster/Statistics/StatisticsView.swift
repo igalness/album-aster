@@ -86,19 +86,12 @@ struct StatisticsView: View {
 
     /// What the keyboard and the View menu can do here (M17-03).
     private var commands: StatisticsCommands? {
-        let statistic = model.selected
-        let style = model.chartStyle(for: statistic)
-        let other: ChartStyle = style == .pie ? .bar : .pie
-        return StatisticsCommands(
+        StatisticsCommands(
+            model: model,
             back: back,
-            selected: statistic,
-            select: { model.selected = $0 },
-            arrowsFree: !model.keysHeld,
-            toggleChart: statistic.charts.contains(other) ? { model.setChartStyle(other, for: statistic) } : nil,
-            resetRange: model.dateRange != nil ? { model.resetRange() } : nil,
             rescan: rescan,
-            copyShareImage: model.canShare ? { ShareImage.make(model: model, accent: accent)?.copy() } : nil,
-            openShareSheet: model.canShare ? { openShareSheet() } : nil
+            copyShareImage: { [model, accent] in ShareImage.make(model: model, accent: accent)?.copy() },
+            openShareSheet: { openShareSheet() }
         )
     }
 

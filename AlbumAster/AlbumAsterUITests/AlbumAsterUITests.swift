@@ -324,6 +324,9 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-isolated", "-addSample", "-addInventedFolder"]
         app.launch()
+        // M11-01: the sample's first scan opens its statistics by itself once the folder's
+        // scan is done (M16-00: the first real run failed here); go back to the grid.
+        if app.buttons["back"].waitForExistence(timeout: 20) { app.buttons["back"].click() }
         let folder = element("tile.folder.1")
         XCTAssertTrue(folder.waitForExistence(timeout: 10), "no folder tile")
         XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForExistence(timeout: 20), "the folder tile shows no photos")

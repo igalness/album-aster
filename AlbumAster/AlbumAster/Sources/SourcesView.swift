@@ -164,7 +164,7 @@ private struct Tile<Actions: View>: View {
     var progress: Double?? = nil
     var filled = false
     var remove: (() -> Void)? = nil
-    var removeHelp = "Removes this folder's photos from Album Aster. Nothing on disk changes."
+    var removeHelp = "Removes this folder's photos from Album Aster. Nothing in the folder changes."
     /// The source's photos (M15-04), in place of the large icon.
     var stack: TilePhotos.Stack? = nil
     @ViewBuilder var actions: Actions

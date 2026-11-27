@@ -36,7 +36,8 @@ struct SettingsView: View {
     static let resetTitle = "Reset Album Aster?"
     static let resetMessage = """
         This removes everything Album Aster keeps on this Mac: all sources, all scan data, \
-        the saved permissions for your Lightroom library and folders, and your appearance choices.
+        the photos saved for the tiles, the saved permissions for your Lightroom library and folders, \
+        and your appearance choices.
 
         Nothing in any library or folder is touched. The macOS Photos permission stays; \
         you can change it in System Settings › Privacy & Security › Photos.
@@ -124,7 +125,7 @@ struct SettingsView: View {
     private var resetSection: some View {
         section("04 Reset") {
             HStack(alignment: .center, spacing: 24) {
-                Text("Removes all sources, scan data, saved folder and library permissions and appearance choices. Nothing in your libraries or folders is touched.")
+                Text("Removes all sources, scan data, tile photos, saved folder and library permissions and appearance choices. Nothing in your libraries or folders is touched.")
                     .font(Typography.body(13)).foregroundStyle(Theme.inkSecondary).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)

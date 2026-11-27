@@ -270,7 +270,7 @@ final class Library {
     func chooseLightroomLibrary() {
         let (panel, delegate) = Self.libraryPanel(
             title: "Choose your Lightroom library",
-            message: "Pick \u{201C}\(LibraryPick.lightroomLibraryName)\u{201D}. Album Aster only reads it.",
+            message: "Pick \u{201C}\(LibraryPick.lightroomLibraryName)\u{201D}. Album Aster reads it and never changes it.",
             matches: LibraryPick.isLightroomLibrary,
             wrongPick: { Notice.wrongPick(.notALightroomLibrary(name: $0.lastPathComponent)).message })
         let preselected = Self.userPictures.appending(path: LibraryPick.lightroomLibraryName, directoryHint: .isDirectory)
@@ -698,7 +698,7 @@ final class Library {
     func choosePhotosLibraryFile(then continuation: (@MainActor () -> Void)? = nil) {
         let (panel, delegate) = Self.libraryPanel(
             title: "Choose your Photos library",
-            message: "Pick \u{201C}\(LibraryPick.photosLibraryName)\u{201D} to read camera details for photos stored in iCloud. Album Aster only reads it.",
+            message: "Pick \u{201C}\(LibraryPick.photosLibraryName)\u{201D} to read camera details for photos stored in iCloud. Album Aster reads it and never changes it.",
             matches: LibraryPick.isPhotosLibrary,
             wrongPick: { Notice.wrongPick(.notAPhotosLibrary(name: $0.lastPathComponent)).message })
         let preselected = Self.userPictures.appending(path: LibraryPick.photosLibraryName, directoryHint: .isDirectory)

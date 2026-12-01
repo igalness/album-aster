@@ -48,6 +48,11 @@ public struct Statistics: Sendable {
                 return GroupCount(key: key, value: row["value"] ?? 0, isUnknown: key == dimension.unknownKey)
             }
         }
+        return Self.fixedOrder(groups, dimension)
+    }
+
+    /// Buckets such as focal ranges in their fixed order; any other dimension as given.
+    static func fixedOrder(_ groups: [GroupCount], _ dimension: Dimension) -> [GroupCount] {
         guard case .fixed(let order) = dimension.ordering else { return groups }
         let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
         return groups.enumerated().sorted { a, b in

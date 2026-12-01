@@ -28,7 +28,8 @@ struct StatisticsCommands {
     var next: Statistic? { index + 1 < Statistic.standard.count ? Statistic.standard[index + 1] : nil }
 
     /// Pie and bars, where the statistic can be drawn both ways.
-    var canToggleChart: Bool { selected.charts.contains(.pie) && selected.charts.contains(.bar) }
+    /// Not while a split is on: the chart is bars then (M19-04).
+    var canToggleChart: Bool { selected.charts.contains(.pie) && selected.charts.contains(.bar) && model.split(for: selected) == nil }
     func toggleChart() {
         let statistic = model.selected
         let other: ChartStyle = model.chartStyle(for: statistic) == .pie ? .bar : .pie

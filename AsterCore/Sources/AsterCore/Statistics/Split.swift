@@ -64,10 +64,12 @@ extension Statistic {
 
 /// The photos of one bar with one split value: `splitKey` `nil` for photos with none.
 public struct SplitCount: Sendable, Hashable {
-    /// The statistic's group key, as `Statistics.groupedCounts` gives it.
+    /// The statistic's group key, as `Statistics.groupedCounts` gives it, the unknown key included.
     public let key: String
     public let splitKey: String?
     public let value: Int
+    /// Photos with no value for the statistic: a totals line, never a bar or a segment.
+    public let isUnknown: Bool
 }
 
 /// The split dimension's values over a chart's photos, largest first, ignoring the
@@ -78,30 +80,61 @@ public struct SeriesOrder: Sendable, Hashable {
     public let values: [GroupCount]
     /// Photos with no value for the split.
     public let unknown: Int
+
+    public init(values: [GroupCount], unknown: Int) {
+        self.values = values
+        self.unknown = unknown
+    }
 }
 
 extension Statistics {
     /// The split query (M19-03), beside `groupedCounts`: the same conditions from the
     /// same `FilterSet` (sources, media kinds, lens, date range) and the statistic
     /// dimension's `inclusion`, grouped by the statistic's key and the split's key.
-    /// Photos with no value for the statistic are left out: they are a totals line, not a bar.
+    /// Photos with no value for the statistic come under its unknown key, as in
+    /// `groupedCounts`, so the bars can be had from these counts alone (`groups(from:)`).
     public func splitCounts(_ dimension: Dimension, by split: Dimension, measure: Measure = .itemCount,
                             filters: FilterSet = FilterSet()) throws -> [SplitCount] {
         var (conditions, arguments) = sqlConditions(filters, [.sources, .mediaKinds, .lens, .dateRange])
         if let inclusion = dimension.inclusion { conditions.append("(\(inclusion))") }
         let sql = """
-            SELECT \(dimension.keyExpression) AS key, \(split.keyExpression) AS split, \(measure.aggregate) AS value
+            SELECT COALESCE(\(dimension.keyExpression), ?) AS key, \(split.keyExpression) AS split, \(measure.aggregate) AS value
             FROM media_item m
             WHERE \(conditions.joined(separator: " AND "))
             GROUP BY key, split
-            HAVING key IS NOT NULL
             """
+        let all: [any DatabaseValueConvertible] = [dimension.unknownKey] + arguments
         return try store.writer.read { db in
-            try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)).map { row in
-                SplitCount(key: row["key"], splitKey: row["split"], value: row["value"] ?? 0)
+            try Row.fetchAll(db, sql: sql, arguments: StatementArguments(all)).map { row in
+                let key: String = row["key"]
+                return SplitCount(key: key, splitKey: row["split"], value: row["value"] ?? 0, isUnknown: key == dimension.unknownKey)
             }
         }
     }
+
+    /// The statistic's groups, exactly as `groupedCounts` gives them, added up from its
+    /// split counts (M19-04): while a range handle moves on a split chart, one query
+    /// gives both the bars and their segments.
+    public static func groups(from counts: [SplitCount], dimension: Dimension) -> [GroupCount] {
+        var values: [String: Int] = [:]
+        for count in counts { values[count.key, default: 0] += count.value }
+        let unknown = values.removeValue(forKey: dimension.unknownKey)
+        var known = values.map { GroupCount(key: $0.key, value: Double($0.value), isUnknown: false) }
+        switch dimension.ordering {
+        case .countDescending: known.sort { $0.value != $1.value ? $0.value > $1.value : Self.textOrder($0.key, $1.key) }
+        case .keyAscending, .fixed: known.sort { Self.textOrder($0.key, $1.key) }
+        case .numericAscending:
+            known.sort { a, b in
+                let x = Double(a.key) ?? 0, y = Double(b.key) ?? 0
+                return x != y ? x < y : Self.textOrder(a.key, b.key)
+            }
+        }
+        let groups = known + (unknown.map { [GroupCount(key: dimension.unknownKey, value: Double($0), isUnknown: true)] } ?? [])
+        return Self.fixedOrder(groups, dimension)
+    }
+
+    /// SQLite's text order: by bytes.
+    private static func textOrder(_ a: String, _ b: String) -> Bool { Array(a.utf8).lexicographicallyPrecedes(b.utf8) }
 
     /// The series order query (M19-03): the split dimension's values, largest first,
     /// over the photos of the chart (the same sources, media kinds and lens, the
@@ -205,13 +238,13 @@ public struct SplitSummary: Sendable, Hashable {
         if order.values.count > Self.namedLimit { ids.append(Self.otherId) }
         if order.unknown > 0 { ids.append(Self.unknownId) }
         // A value or unknown the order missed (a scan between the two queries) still has a place.
-        for count in counts where !ids.contains(seriesId(count.splitKey)) { ids.append(seriesId(count.splitKey)) }
+        for count in counts where !count.isUnknown && !ids.contains(seriesId(count.splitKey)) { ids.append(seriesId(count.splitKey)) }
 
         var chartCells: [String: [String: Int]] = [:]
         var listCells: [String: [String?: Int]] = [:]
         var totals: [String: Int] = [:]
         let mapping = Self.mapping(timeline: timeline, chartKeys: chartKeys, listKeys: listKeys)
-        for count in counts {
+        for count in counts where !count.isUnknown {
             guard let row = mapping.chart(count.key) else { continue }
             let id = seriesId(count.splitKey)
             chartCells[row, default: [:]][id, default: 0] += count.value

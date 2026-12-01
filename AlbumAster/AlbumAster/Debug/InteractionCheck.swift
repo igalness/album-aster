@@ -71,6 +71,7 @@ enum InteractionCheck {
         check(await wait { exists("tile.folder.1") && !exists("back") }, "the sources grid shows the folder")
         await SourcesChecks.run(library: library)
         await StatisticsChecks.run(library: library)
+        await SplitChecks.run()
         await CarriedOverChecks.lensPicker()
         await CarriedOverChecks.dropFolder(library: library)
         await CarriedOverChecks.setCustomAccent()
@@ -148,6 +149,13 @@ enum InteractionCheck {
     }
 
     static func isSelected(_ identifier: String) -> Bool { element(identifier)?.axSelected ?? false }
+
+    /// Whether an element is enabled, as VoiceOver reads it.
+    static func isEnabled(_ node: AXNode) -> Bool {
+        if node.responds(to: NSSelectorFromString("isAccessibilityEnabled")), let enabled = node.value(forKey: "accessibilityEnabled") as? Bool { return enabled }
+        if node.responds(to: NSSelectorFromString("accessibilityAttributeValue:")), let enabled = node.accessibilityAttributeValue(.enabled) as? Bool { return enabled }
+        return true
+    }
 
     // MARK: events
 
@@ -289,6 +297,71 @@ enum InteractionCheck {
             event?.post(tap: .cghidEventTap)
         }
         await settle(200)
+    }
+}
+
+/// M19-04 on the sample: Split by on Cameras shows the legend and bars, None brings
+/// the 1.1.0 chart back; on Brands with the pie, a split draws bars and None the pie
+/// again; Escape closes the list before the screen goes back; Focal lengths has none.
+@MainActor
+enum SplitChecks {
+    typealias C = InteractionCheck
+
+    /// Opens the Split by list and picks `option` ("split.lensName", "split.none").
+    static func pick(_ option: String) async {
+        await C.press("statistics.split")
+        guard await C.wait(timeout: 3, { C.descendants(ofWindowsNamed: "Popover").contains { $0.axIdentifier == option } }),
+              let item = C.descendants(ofWindowsNamed: "Popover").first(where: { $0.axIdentifier == option }) else {
+            return C.check(false, "the Split by list offers \(option)")
+        }
+        await C.click(item)
+        _ = await C.wait { C.descendants(ofWindowsNamed: "Popover").isEmpty }
+        await C.settle(400)
+    }
+
+    static var splitLabel: String { C.element("statistics.split").flatMap { $0.axLabel } ?? "" }
+
+    static func run() async {
+        guard let sample = C.element("tile.sample") else { return C.check(false, "a sample tile for the split") }
+        await C.click(sample, x: 0.96, y: 0.68)
+        guard await C.wait({ C.exists("back") }) else { return C.check(false, "the sample's statistics open") }
+        await C.settle(400)
+        await C.key(.character("2"), .command)
+        _ = await C.wait(timeout: 2) { C.isSelected("statistic.cameras") }
+        C.check(C.exists("statistics.split") && !C.exists("statistics.legend"), "Cameras has Split by, and no legend with no split")
+        await pick("split.lensName")
+        C.check(await C.wait { C.exists("statistics.legend") }, "Split by Lens: the legend shows")
+        C.check(splitLabel == "Split by Lens", "the control reads Split by Lens (\(splitLabel))")
+        C.check(C.containsText("Other lenses") && C.containsText("Unknown lens"), "the legend names Other lenses and Unknown lens")
+        C.check(C.containsText("Bar chart of photos by camera, split by lens"), "the bars are split by lens")
+        C.check(C.element("chart.pie").map { !C.isEnabled($0) } ?? false, "with a split, Pie is disabled")
+        // Escape closes the open list first; the screen stays.
+        await C.press("statistics.split")
+        _ = await C.wait(timeout: 3) { !C.descendants(ofWindowsNamed: "Popover").isEmpty }
+        await C.key(.escape)
+        C.check(await C.wait { C.descendants(ofWindowsNamed: "Popover").isEmpty } && C.exists("back"), "Escape closes the Split by list, and the screen stays")
+        await pick("split.none")
+        C.check(await C.wait { !C.exists("statistics.legend") && !C.containsText(", split by lens") }, "None: the legend goes, the 1.1.0 chart is back")
+        C.check(C.element("chart.pie").map(C.isEnabled) ?? false, "None: Pie is enabled again")
+
+        // Brands with the pie: a split draws bars, None draws the pie again.
+        await C.key(.character("1"), .command)
+        _ = await C.wait(timeout: 2) { C.isSelected("statistic.brands") }
+        if !C.isSelected("chart.pie") { await C.press("chart.pie") }
+        C.check(await C.wait { C.isSelected("chart.pie") && C.containsText("Donut chart") }, "Brands shows the pie")
+        await pick("split.country")
+        C.check(await C.wait { C.isSelected("chart.bar") && C.containsText("Bar chart") && C.exists("statistics.legend") },
+                "a split on the pie draws bars with the legend")
+        await pick("split.none")
+        C.check(await C.wait { C.isSelected("chart.pie") && C.containsText("Donut chart") }, "None draws the pie again")
+
+        // Focal lengths has no Split by.
+        await C.key(.character("6"), .command)
+        _ = await C.wait(timeout: 2) { C.isSelected("statistic.focalLengths") }
+        C.check(!C.exists("statistics.split"), "Focal lengths has no Split by control")
+        await C.press("back")
+        _ = await C.wait { !C.exists("back") }
+        await C.settle(400)
     }
 }
 

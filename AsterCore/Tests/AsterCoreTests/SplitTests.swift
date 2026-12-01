@@ -221,9 +221,9 @@ private func directCount(_ statistic: Statistic, split: Split, value: String?, s
                     continue
                 }
                 // The keys of the bars folded into this row, as the chart folds them.
-                let keys = Set(counts.map(\.key)).filter { drawn.split.listRow(for: $0) == row.key }
+                let keys = Set(counts.filter { !$0.isUnknown }.map(\.key)).filter { drawn.split.listRow(for: $0) == row.key }
                 var byValue: [String: Int] = [:]
-                for count in counts where keys.contains(count.key) {
+                for count in counts where keys.contains(count.key) && !count.isUnknown {
                     if let value = count.splitKey { byValue[value, default: 0] += count.value }
                 }
                 if let largest = byValue.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }) {
@@ -245,8 +245,19 @@ private func directCount(_ statistic: Statistic, split: Split, value: String?, s
             let plain = try statistics.groupedCounts(drawn.dimension, filters: filters).filter { !$0.isUnknown }
             let counts = try statistics.splitCounts(drawn.dimension, by: split.dimension, filters: filters)
             var summed: [String: Int] = [:]
-            for count in counts { summed[count.key, default: 0] += count.value }
+            for count in counts where !count.isUnknown { summed[count.key, default: 0] += count.value }
             #expect(summed == Dictionary(uniqueKeysWithValues: plain.map { ($0.key, Int($0.value)) }), "\(what)")
+        }
+    }
+
+    /// M19-04: while a handle moves, the bars come from the split counts: exactly
+    /// `groupedCounts`, in its order, with its unknown group.
+    @Test func theBarsCanBeHadFromTheSplitCounts() throws {
+        try everyPair { what, statistic, split, filters, drawn in
+            let statistics = Statistics(store: store)
+            let plain = try statistics.groupedCounts(drawn.dimension, measure: statistic.measure, filters: filters)
+            let counts = try statistics.splitCounts(drawn.dimension, by: split.dimension, measure: statistic.measure, filters: filters)
+            #expect(Statistics.groups(from: counts, dimension: drawn.dimension) == plain, "\(what)")
         }
     }
 

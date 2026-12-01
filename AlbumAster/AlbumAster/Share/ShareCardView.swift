@@ -150,7 +150,8 @@ extension ShareCardView {
     @MainActor init?(model: StatisticsModel, accent: AccentColors, layoutOverride: Layout? = nil) {
         guard let card = model.shareCard(), let summary = model.summary(for: model.selected) else { return nil }
         let statistic = model.shown(model.selected)
-        let style = model.chartStyle(for: model.selected)
+        // As drawn on screen: bars while a split is on (M19-04; the split itself is on the card from M20).
+        let style = model.shownStyle(for: model.selected)
         // The screen's colours: the same palette over the same rows.
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
         let colors = palette.colors(for: summary.chartRows, style: style)

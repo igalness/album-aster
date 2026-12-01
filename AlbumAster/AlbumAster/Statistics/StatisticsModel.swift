@@ -33,8 +33,10 @@ final class StatisticsModel {
     var handleFocused = false
     /// The lens list is open (M17-03): the first Escape closes it.
     var lensListOpen = false
+    /// The Split by list is open (M19-04): the first Escape closes it, like the lens list.
+    var splitListOpen = false
     /// Something on the screen holds the keys, so Left and Right do not change statistic.
-    var keysHeld: Bool { handleFocused || lensListOpen }
+    var keysHeld: Bool { handleFocused || lensListOpen || splitListOpen }
 
     /// The source, lens and date range every count is made with. For All
     /// sources the source IDs are refreshed at every load, as sources come and go.
@@ -52,6 +54,89 @@ final class StatisticsModel {
 
     /// The date range (M14-03); `nil` is all time.
     var dateRange: DateRange? { filters.dateRange }
+
+    /// M19-04: the split chosen for each statistic, by statistic id and split id. Held
+    /// beside the one `FilterSet`, not in it: a split narrows nothing, it only divides
+    /// each bar. Years and Years by month are one statistic and share one split.
+    private(set) var splitChoice: [String: String] = [:]
+    /// Each split statistic's split counts and series order, as last counted with its groups.
+    private var splitCounted: [String: SplitCounted] = [:]
+
+    /// What one split was counted from: by which split and dimension, so a count for
+    /// another split or for Years by year never lands under Years by month.
+    struct SplitCounted: Sendable {
+        let split: String
+        let dimension: String
+        let counts: [SplitCount]
+        let order: SeriesOrder
+    }
+
+    /// The split chosen for `statistic`, if it allows one.
+    func split(for statistic: Statistic) -> Split? {
+        guard let id = splitChoice[statistic.id] else { return nil }
+        return statistic.splits.first { $0.id == id }
+    }
+
+    /// Chooses a split for `statistic`, or none, and counts it.
+    func setSplit(_ split: Split?, for statistic: Statistic) {
+        splitListOpen = false
+        guard split == nil || statistic.splits.contains(split!) else { return }
+        guard splitChoice[statistic.id] != split?.id else { return }
+        splitChoice[statistic.id] = split?.id
+        splitCounted[statistic.id] = nil
+        revision += 1
+        if split != nil { Task { await countSplit(of: statistic) } }
+    }
+
+    /// Chooses a split and waits until it is counted: for rendering and checks.
+    func applySplit(_ split: Split?, for statistic: Statistic) async {
+        setSplit(split, for: statistic)
+        await countSplit(of: statistic)
+    }
+
+    /// The splits chosen, as splits, for counting off the main thread.
+    private var chosenSplits: [String: Split] {
+        Dictionary(uniqueKeysWithValues: Statistic.standard.compactMap { statistic in split(for: statistic).map { (statistic.id, $0) } })
+    }
+
+    /// Counts the chosen split of `statistic` for the filters as they are.
+    private func countSplit(of statistic: Statistic) async {
+        guard let split = split(for: statistic) else { return }
+        let mine = serial
+        let store = store, filters = filters, histogram = histogram
+        let counted = await Task.detached(priority: .userInitiated) {
+            Self.countSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: Statistics(store: store))
+        }.value
+        guard mine == serial, filters == self.filters, splitChoice[statistic.id] == split.id else { return }
+        withAnimation(Self.change) { splitCounted[statistic.id] = counted }
+    }
+
+    /// A statistic's groups and, with a split, its split counts. With a split the bars
+    /// are added up from the split counts (`Statistics.groups(from:)`, the same numbers
+    /// as `groupedCounts`), so a re-count while a handle moves is one query, not two.
+    nonisolated static func countWithSplit(_ statistic: Statistic, split: Split?, filters: FilterSet, histogram: MonthHistogram,
+                                           statistics: Statistics, order: SeriesOrder? = nil)
+        -> ((groups: [GroupCount], dimension: String), SplitCounted?) {
+        guard let split else { return (count(statistic, filters: filters, histogram: histogram, statistics: statistics), nil) }
+        let counted = countSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: statistics, order: order)
+        var unlensed = filters
+        if statistic.id != "focalLengths" { unlensed.lens = nil }
+        let dimension = dimension(of: statistic, filters: unlensed, histogram: histogram)
+        return ((Statistics.groups(from: counted.counts, dimension: dimension), dimension.id), counted)
+    }
+
+    /// The split query and, unless one is given (the range moved, and the order
+    /// ignores the range), the series order, by the dimension the statistic is counted by.
+    nonisolated static func countSplit(_ statistic: Statistic, split: Split, filters: FilterSet, histogram: MonthHistogram,
+                                       statistics: Statistics, order: SeriesOrder? = nil) -> SplitCounted {
+        var filters = filters
+        if statistic.id != "focalLengths" { filters.lens = nil }
+        let dimension = dimension(of: statistic, filters: filters, histogram: histogram)
+        let counts = (try? statistics.splitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters)) ?? []
+        let order = order ?? (try? statistics.seriesOrder(statistic.dimension, by: split.dimension, filters: filters))
+            ?? SeriesOrder(values: [], unknown: 0)
+        return SplitCounted(split: split.id, dimension: dimension.id, counts: counts, order: order)
+    }
     /// The range as last chosen and remembered for this source (M14-05), open
     /// ends kept open. Each load clamps it to the track as it is then.
     private var chosenRange: DateRange?
@@ -219,6 +304,7 @@ final class StatisticsModel {
         filters.sourceIds = ids
         let filters = filters, chosen = chosenRange
         let first = selected
+        let firstSplit = split(for: first), splits = chosenSplits
         let firstLoad = groups.isEmpty
         let generation = rangeGeneration
         // M15-00: the statistic on screen and the band's count first, so the chart and
@@ -234,6 +320,7 @@ final class StatisticsModel {
             ranged.dateRange = chosen?.clamped(to: histogram)
             let photoCount = Self.photoCount(store: store, filters: ranged)
             return Quick(histogram: histogram, counted: Self.count(first, filters: ranged, histogram: histogram, statistics: statistics),
+                         split: firstSplit.map { Self.countSplit(first, split: $0, filters: ranged, histogram: histogram, statistics: statistics) },
                          brandOrder: allBrands, range: ranged.dateRange, photoCount: photoCount,
                          rangeCount: Self.rangeCount(store: store, filters: ranged, photoCount: photoCount))
         }.value
@@ -245,6 +332,7 @@ final class StatisticsModel {
             if self.lens == filters.lens || first.id != "focalLengths" {
                 groups[first.id] = quick.counted.groups
                 countedBy[first.id] = quick.counted.dimension
+                if splitChoice[first.id] == quick.split?.split { splitCounted[first.id] = quick.split }
                 staleForRange.remove(first.id)
             }
             photoCount = quick.photoCount
@@ -252,7 +340,7 @@ final class StatisticsModel {
             countedRange = quick.range
         }
         let rangeOnly = rangeOnly && !firstLoad
-        let kept = Loaded(groups: [:], countedBy: [:], allLenses: lenses, lensBrands: lensBrands, photoCount: 0, rangeCount: 0,
+        let kept = Loaded(groups: [:], countedBy: [:], splits: [:], allLenses: lenses, lensBrands: lensBrands, photoCount: 0, rangeCount: 0,
                           brandOrder: brandOrder, sourceCount: sourceCount, coverage: headerCoverage, lensCropFactor: nil,
                           histogram: histogram, range: nil)
         let result = await Task.detached(priority: .userInitiated) { () -> Loaded in
@@ -264,11 +352,15 @@ final class StatisticsModel {
             filters.dateRange = chosen?.clamped(to: histogram)
             var groups: [String: [GroupCount]] = [:]
             var countedBy: [String: String] = [:]
+            var splitCounts: [String: SplitCounted] = [:]
             // The statistic showing was counted a moment ago, for the same range.
             for statistic in Statistic.standard where !(rangeOnly && statistic.id == first.id) {
                 let counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
                 groups[statistic.id] = counted.groups
                 countedBy[statistic.id] = counted.dimension
+                if let split = splits[statistic.id] {
+                    splitCounts[statistic.id] = Self.countSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: statistics)
+                }
             }
             var crop: Double?
             if let lens = filters.lens {
@@ -282,6 +374,7 @@ final class StatisticsModel {
                 var loaded = kept
                 loaded.groups = groups
                 loaded.countedBy = countedBy
+                loaded.splits = splitCounts
                 loaded.lensCropFactor = crop
                 loaded.photoCount = photoCount
                 loaded.rangeCount = Self.rangeCount(store: store, filters: filters, photoCount: photoCount)
@@ -292,7 +385,7 @@ final class StatisticsModel {
             // The lens picker lists every lens of the source, whatever the range (M14-04).
             let allLenses = filters.dateRange == nil ? groups["lenses"] ?? []
                 : (try? statistics.groupedCounts(.lensName, filters: unranged)) ?? []
-            return Loaded(groups: groups, countedBy: countedBy, allLenses: allLenses,
+            return Loaded(groups: groups, countedBy: countedBy, splits: splitCounts, allLenses: allLenses,
                           // Colours hold still whatever the range: a lens keeps its brand's colour.
                           lensBrands: (try? statistics.lensBrands(filters: unranged)) ?? [:],
                           photoCount: photoCount,
@@ -305,10 +398,14 @@ final class StatisticsModel {
         guard mine == serial, generation == rangeGeneration else { return }
         var loaded = result.groups
         var loadedBy = result.countedBy
+        var loadedSplits = result.splits
         if rangeOnly {
             loaded[first.id] = groups[first.id]
             loadedBy[first.id] = countedBy[first.id]
+            loadedSplits[first.id] = splitCounted[first.id]
         }
+        // A split chosen or changed while counting is counted on its own.
+        for (id, counted) in loadedSplits where splitChoice[id] != counted.split { loadedSplits[id] = nil }
         // The lens changed while counting: its own reload has the right focal lengths.
         if self.lens != filters.lens {
             loaded["focalLengths"] = groups["focalLengths"]
@@ -317,6 +414,7 @@ final class StatisticsModel {
         withAnimation(firstLoad ? nil : Self.change) {
             groups = loaded
             countedBy = loadedBy
+            splitCounted = loadedSplits
             lensBrands = result.lensBrands
             photoCount = result.photoCount
             rangeCount = result.rangeCount
@@ -335,6 +433,7 @@ final class StatisticsModel {
     private struct Quick: Sendable {
         var histogram: MonthHistogram
         var counted: (groups: [GroupCount], dimension: String)
+        var split: SplitCounted?
         var brandOrder: [String]?
         var range: DateRange?
         var photoCount: Int
@@ -344,6 +443,7 @@ final class StatisticsModel {
     private struct Loaded: Sendable {
         var groups: [String: [GroupCount]]
         var countedBy: [String: String]
+        var splits: [String: SplitCounted]
         var allLenses: [GroupCount]
         var lensBrands: [String: String]
         var photoCount: Int
@@ -437,15 +537,21 @@ final class StatisticsModel {
         let myLive = liveSerial
         let store = store, statistic = selected, filters = filters, histogram = histogram, photoCount = photoCount
         let generation = rangeGeneration
+        // M19-04: a split re-counts with its bars; its series order ignores the range, so it is kept.
+        let split = split(for: statistic)
+        let order = splitCounted[statistic.id].flatMap { $0.split == split?.id ? $0.order : nil }
         let start = ContinuousClock.now
-        let result = await Task.detached(priority: .userInitiated) { () -> ((groups: [GroupCount], dimension: String), Int) in
-            let counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: Statistics(store: store))
-            return (counted, Self.rangeCount(store: store, filters: filters, photoCount: photoCount))
+        let result = await Task.detached(priority: .userInitiated) { () -> ((groups: [GroupCount], dimension: String), Int, SplitCounted?) in
+            let statistics = Statistics(store: store)
+            let (counted, splitCounted) = Self.countWithSplit(statistic, split: split, filters: filters, histogram: histogram,
+                                                              statistics: statistics, order: order)
+            return (counted, Self.rangeCount(store: store, filters: filters, photoCount: photoCount), splitCounted)
         }.value
         lastRecount = ContinuousClock.now - start
         guard mine == serial, myLive == liveSerial, filters == self.filters, generation == rangeGeneration else { return }
         groups[statistic.id] = result.0.groups
         countedBy[statistic.id] = result.0.dimension
+        splitCounted[statistic.id] = splitChoice[statistic.id] == result.2?.split ? result.2 : nil
         staleForRange.remove(statistic.id)
         rangeCount = result.1
         countedRange = filters.dateRange
@@ -478,6 +584,35 @@ final class StatisticsModel {
         _ = try? statistics.monthHistogram(filters: filters)
         lines.append("histogram: \(ContinuousClock.now - start)")
         return lines.joined(separator: "\n")
+    }
+
+    /// M19-04: one re-count while a handle moves on a split chart (the statistic, its
+    /// split counts with the series order kept, as while dragging, and the band's count),
+    /// for every allowed pair over the same two-year range as `timeRecounts`. Median of `runs`,
+    /// slowest pair first.
+    nonisolated static func timeSplitRecounts(store: MediaStore, sourceId: Int64?, months: Int = 24, runs: Int = 7) -> String {
+        var filters = FilterSet(sourceIds: sources(store: store, sourceId: sourceId))
+        let statistics = Statistics(store: store)
+        guard let histogram = try? statistics.monthHistogram(filters: filters), let end = histogram.end else { return "no dated photos" }
+        let photos = photoCount(store: store, filters: filters)
+        filters.dateRange = DateRange(first: end.advanced(by: -(months + 11)), last: end.advanced(by: -12))
+        var timed: [(String, Duration)] = []
+        for statistic in Statistic.standard {
+            for split in statistic.splits {
+                let order = countSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: statistics).order
+                var times: [Duration] = []
+                for _ in 0..<runs {
+                    let start = ContinuousClock.now
+                    _ = countWithSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: statistics, order: order)
+                    _ = rangeCount(store: store, filters: filters, photoCount: photos)
+                    times.append(ContinuousClock.now - start)
+                }
+                times.sort()
+                timed.append(("\(statistic.id) by \(split.id)", times[runs / 2]))
+            }
+        }
+        let lines = timed.sorted { $0.1 > $1.1 }.map { "\($0.0): median \($0.1)" }
+        return (["range \(filters.dateRange!.first!.key) to \(filters.dateRange!.last!.key), \(photos) photos"] + lines).joined(separator: "\n")
     }
 
     /// M15-00: for each statistic, let a handle go on a two-year range, then
@@ -591,7 +726,7 @@ final class StatisticsModel {
         let mine = serial
         liveSerial += 1
         let myLive = liveSerial
-        let store = store, sourceId = sourceId, statistic = selected
+        let store = store, sourceId = sourceId, statistic = selected, split = split(for: selected)
         var filters = filters
         filters.sourceIds = await Task.detached { Self.sources(store: store, sourceId: sourceId) }.value
         let asked = filters, chosen = chosenRange, generation = rangeGeneration
@@ -602,8 +737,9 @@ final class StatisticsModel {
             var filters = filters
             filters.dateRange = chosen?.clamped(to: histogram)
             let counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
+            let splitCounted = split.map { Self.countSplit(statistic, split: $0, filters: filters, histogram: histogram, statistics: statistics) }
             let photoCount = Self.photoCount(store: store, filters: filters)
-            return Refreshed(range: filters.dateRange, counted: counted, photoCount: photoCount,
+            return Refreshed(range: filters.dateRange, counted: counted, split: splitCounted, photoCount: photoCount,
                              rangeCount: Self.rangeCount(store: store, filters: filters, photoCount: photoCount),
                              coverage: Self.coverage(store: store, sourceId: sourceId),
                              sourceCount: ((try? store.sources()) ?? []).count, histogram: histogram)
@@ -615,6 +751,7 @@ final class StatisticsModel {
         withAnimation(Self.change) {
             groups[statistic.id] = result.counted.groups
             countedBy[statistic.id] = result.counted.dimension
+            splitCounted[statistic.id] = splitChoice[statistic.id] == result.split?.split ? result.split : nil
             photoCount = result.photoCount
             rangeCount = result.rangeCount
             countedRange = result.range
@@ -627,6 +764,7 @@ final class StatisticsModel {
     private struct Refreshed: Sendable {
         var range: DateRange?
         var counted: (groups: [GroupCount], dimension: String)
+        var split: SplitCounted?
         var photoCount: Int
         var rangeCount: Int
         var coverage: ApplePhotosHeaderPass.Coverage?
@@ -671,13 +809,30 @@ final class StatisticsModel {
     /// Bumped when a stored choice changes, so views re-read it.
     private(set) var revision = 0
 
+    /// The style the statistic is drawn in: bars while a split is on (a pie cannot
+    /// show one), else the remembered choice, which a split never overwrites (M19-04).
+    func shownStyle(for statistic: Statistic) -> ChartStyle {
+        split(for: statistic) != nil ? .bar : chartStyle(for: statistic)
+    }
+
     /// The statistic as it is drawn: Years becomes Month for a short range.
     func shown(_ statistic: Statistic) -> Statistic {
         if statistic.fillsYearGaps, countedBy[statistic.id] == Dimension.month.id { return statistic.byMonth() }
         return statistic
     }
 
-    func summary(for statistic: Statistic) -> StatisticSummary? {
+    func summary(for statistic: Statistic) -> StatisticSummary? { summarised(statistic)?.1 }
+
+    /// The statistic's split numbers, lined up with its bars (M19-04); `nil` with no
+    /// split, or until the split is counted for the bars showing.
+    func splitSummary(for statistic: Statistic) -> SplitSummary? {
+        guard let split = split(for: statistic), let counted = splitCounted[statistic.id], counted.split == split.id,
+              counted.dimension == countedBy[statistic.id], let (summarisedBy, summary) = summarised(statistic) else { return nil }
+        return SplitSummary(statistic: summarisedBy, summary: summary, counts: counted.counts, order: counted.order, split: split)
+    }
+
+    /// The summary, and the statistic as it was summarised.
+    private func summarised(_ statistic: Statistic) -> (Statistic, StatisticSummary)? {
         _ = revision
         guard let groups = groups[statistic.id] else { return nil }
         let shown = shown(statistic)
@@ -689,7 +844,7 @@ final class StatisticsModel {
         // Summarised by the dimension actually counted: with all lenses, focal
         // lengths are 35mm equivalents and their long tail folds (M6-06).
         let counted = shown.dimension.id == Dimension.month.id ? shown : shown.withDimension(statistic.dimension(lens: lens))
-        return StatisticSummary(groups: groups, statistic: counted, chart: chartStyle(for: statistic), timeAxis: timeAxis)
+        return (counted, StatisticSummary(groups: groups, statistic: counted, chart: shownStyle(for: statistic), timeAxis: timeAxis))
     }
 
     var isLoaded: Bool { !groups.isEmpty }

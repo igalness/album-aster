@@ -69,6 +69,7 @@ struct StatisticsView: View {
         .onKeyPress(.escape) {
             if model.keysHeld {
                 model.lensListOpen = false
+                model.splitListOpen = false
                 screenFocused = true
             } else {
                 back()
@@ -135,16 +136,19 @@ struct StatisticsView: View {
     private func content(_ summary: StatisticSummary) -> some View {
         // Years with a short range is drawn by month (M14-02).
         let statistic = model.shown(model.selected)
-        let style = model.chartStyle(for: model.selected)
+        // Bars while a split is on; the remembered style comes back without it (M19-04).
+        let style = model.shownStyle(for: model.selected)
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
         let colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
+        let split = model.splitSummary(for: model.selected)
         return HStack(alignment: .top, spacing: 32) {
             StatisticList(model: model, statistic: statistic, summary: summary, colors: colors,
                           addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd)
                 .frame(width: 430)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             ChartPanel(model: model, statistic: statistic, style: style, summary: summary, colors: colors,
+                       split: split, splitColors: palette.splitColors(split),
                        share: model.canShare ? { openShareSheet() } : nil)
                 .frame(minHeight: 0, maxHeight: .infinity)
         }
@@ -558,6 +562,9 @@ private struct ChartPanel: View {
     let style: ChartStyle
     let summary: StatisticSummary
     let colors: [String: Color]
+    /// The split's numbers and segment colours (M19-04); `nil` with no split.
+    var split: SplitSummary?
+    var splitColors: [String: Color] = [:]
     /// Opens the Share image sheet; `nil` while there is nothing to draw (M16-03).
     var share: (() -> Void)?
 
@@ -566,9 +573,15 @@ private struct ChartPanel: View {
             HStack(spacing: 12) {
                 readout
                 Spacer()
+                // M19-04: beside Share image and the switch; not on Focal lengths, which has no split.
+                if !model.selected.splits.isEmpty { SplitPicker(model: model, statistic: model.selected) }
                 ShareImageButton(action: share)
-                ChartSwitch(statistic: statistic, style: style) { model.setChartStyle($0, for: statistic) }
+                ChartSwitch(statistic: statistic, style: style, splitOn: model.split(for: model.selected) != nil) {
+                    model.setChartStyle($0, for: statistic)
+                }
             }
+            // The legend under the top controls, at most two lines (M19-04).
+            if let split, summary.total > 0 { SplitLegend(split: split, colors: splitColors) }
             chart.frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(alignment: .bottom) {
                 Text(String(format: "%02d", statistic.number)).font(Typography.display(44))
@@ -580,7 +593,17 @@ private struct ChartPanel: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.panel)
+        // Rendered screenshots: the Split by list open, over the legend and the chart.
+        .overlayPreferenceValue(SplitButtonBounds.self) { anchor in
+            if drawnOpen, let anchor {
+                GeometryReader { geometry in
+                    SplitPicker.drawnOpen(model: model, statistic: model.selected, under: geometry[anchor])
+                }
+            }
+        }
     }
+
+    @Environment(\.splitListDrawnOpen) private var drawnOpen
 
     @ViewBuilder private var chart: some View {
         if summary.total == 0 {
@@ -609,7 +632,8 @@ private struct ChartPanel: View {
                 listKeys: Set(summary.listRows.filter { !$0.isOther }.map(\.key)),
                 hoveredKey: Binding(get: { model.hoveredKey }, set: { model.hoveredKey = $0 }),
                 lensCropFactor: model.lensCropFactor,
-                lensPicked: statistic.id == "focalLengths" && model.lens != nil
+                lensPicked: statistic.id == "focalLengths" && model.lens != nil,
+                split: style == .bar ? split : nil, splitColors: splitColors
             ))
         }
     }
@@ -691,6 +715,8 @@ private struct ShareImageButton: View {
 private struct ChartSwitch: View {
     let statistic: Statistic
     let style: ChartStyle
+    /// A split is on: the chart is bars and Pie is disabled (M19-04).
+    var splitOn = false
     let pick: (ChartStyle) -> Void
 
     var body: some View {
@@ -703,7 +729,7 @@ private struct ChartSwitch: View {
 
     @ViewBuilder private func option(_ option: ChartStyle, _ title: String) -> some View {
         let on = option == style
-        let allowed = statistic.charts.contains(option)
+        let allowed = statistic.charts.contains(option) && !(splitOn && option == .pie)
         Button { pick(option) } label: {
             Text(title).labelText(12, tracking: 0.1)
                 .foregroundStyle(on ? Theme.ink : allowed ? Theme.panelInk : Theme.switchInactive)
@@ -789,6 +815,184 @@ struct LensPicker: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// "Split by" on the chart panel (M19-04), drawn like Share image, opening a list in
+/// the style of the lens picker: None, then the dimensions this statistic can be
+/// split by. It reads "Split by Lens" with a split on. The list's open state is the
+/// model's, so the screen's Escape closes it before going back.
+struct SplitPicker: View {
+    let model: StatisticsModel
+    let statistic: Statistic
+    @FocusState private var listFocused: Bool
+
+    var body: some View {
+        let split = model.split(for: statistic)
+        Button { model.splitListOpen.toggle() } label: {
+            HStack(spacing: 8) {
+                Text(split.map { "Split by \($0.name)" } ?? "Split by").labelText(12, tracking: 0.1)
+                Text("▾").font(Typography.body(12)).accessibilityHidden(true)
+            }
+            .foregroundStyle(Theme.panelInk)
+            .padding(.horizontal, 14)
+            .frame(minHeight: Theme.minHitTarget)
+            .overlay(Rectangle().stroke(Theme.panelInk, lineWidth: Theme.ruleWidth))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Divide each bar by a second dimension")
+        .accessibilityLabel(split.map { "Split by \($0.name)" } ?? "Split by: none")
+        .accessibilityIdentifier("statistics.split")
+        .popover(isPresented: Binding(get: { model.splitListOpen }, set: { model.splitListOpen = $0 }), arrowEdge: .bottom) { list }
+        // Where the panel draws the list open in a rendered screenshot.
+        .anchorPreference(key: SplitButtonBounds.self, value: .bounds) { $0 }
+    }
+
+    private var list: some View {
+        options
+        // The open list has the keys; Escape closes it, and the next Escape is the screen's.
+        .focusable(interactions: .edit)
+        .focusEffectDisabled()
+        .focused($listFocused)
+        .onAppear { listFocused = true }
+        .onKeyPress(.escape) {
+            model.splitListOpen = false
+            return .handled
+        }
+    }
+
+    /// None, then the statistic's splits.
+    var options: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            option(nil, "None")
+            ForEach(statistic.splits) { split in option(split, split.name) }
+        }
+        .frame(width: 220)
+        .padding(.vertical, 6)
+        .background(Theme.ground)
+    }
+
+    /// Rendered screenshots: the list as the popover shows it, under the button at `bounds`.
+    static func drawnOpen(model: StatisticsModel, statistic: Statistic, under bounds: CGRect) -> some View {
+        SplitPicker(model: model, statistic: statistic).options
+            .overlay(Rectangle().stroke(Theme.rule, lineWidth: 1))
+            .shadow(radius: 8)
+            .fixedSize()
+            .offset(x: bounds.minX, y: bounds.maxY + 8)
+    }
+
+    private func option(_ split: Split?, _ title: String) -> some View {
+        let on = model.split(for: statistic) == split
+        return Button { model.setSplit(split, for: statistic) } label: {
+            HStack {
+                Text(title).font(Typography.body(13, weight: on ? .semibold : .regular))
+                Spacer()
+            }
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(on ? Theme.rule : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier("split.\(split?.id ?? "none")")
+    }
+}
+
+extension EnvironmentValues {
+    /// Rendered screenshots: the Split by list shown open (M19-05), as a popover cannot be.
+    @Entry var splitListDrawnOpen = false
+}
+
+/// The Split by button's bounds, for drawing its list open in a rendered screenshot.
+struct SplitButtonBounds: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+/// The legend of a split chart (M19-04): the split's name, then a swatch and a name
+/// for each segment kind in stack order, on at most two lines. Names are shortened
+/// with the rule bar labels use, more if two lines need it. A named series with no
+/// photos in the current range is dimmed. Drawn from the split summary alone, so the
+/// share card can draw it too.
+struct SplitLegend: View {
+    let split: SplitSummary
+    let colors: [String: Color]
+    var fontSize: CGFloat = 11
+
+    /// Two lines of items.
+    private var twoLines: CGFloat { (fontSize + 5) * 2 + 6 }
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            ForEach([22, 16, 12, 8], id: \.self) { limit in
+                FlowLayout(spacing: 14, lineSpacing: 6) {
+                    Text(split.split.name).labelText(fontSize, tracking: 0.14)
+                    ForEach(split.series) { series in
+                        HStack(spacing: 6) {
+                            Rectangle().fill(colors[series.id] ?? Theme.panelInk).frame(width: 10, height: 10)
+                            Text(SplitLegend.short(series.label, limit: limit)).labelText(fontSize, weight: .regular, tracking: 0.08)
+                                .lineLimit(1).fixedSize()
+                        }
+                        .opacity(series.total == 0 ? 0.4 : 1)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: twoLines, alignment: .topLeading)
+        .foregroundStyle(Theme.panelInk)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("statistics.legend")
+    }
+
+    /// The bar labels' rule: a long name cut with an ellipsis.
+    static func short(_ name: String, limit: Int) -> String {
+        name.count <= limit ? name : String(name.prefix(limit - 1)) + "…"
+    }
+}
+
+/// Items left to right, wrapping onto new lines.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 12
+    var lineSpacing: CGFloat = 6
+
+    private func lines(width: CGFloat, subviews: Subviews) -> [[(index: Int, size: CGSize)]] {
+        var lines: [[(index: Int, size: CGSize)]] = [[]]
+        var x: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + spacing + size.width > width {
+                lines.append([])
+                x = 0
+            }
+            x += (x > 0 ? spacing : 0) + size.width
+            lines[lines.count - 1].append((index, size))
+        }
+        return lines
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let lines = lines(width: width, subviews: subviews)
+        let height = lines.map { $0.map(\.size.height).max() ?? 0 }.reduce(0, +) + lineSpacing * CGFloat(max(lines.count - 1, 0))
+        let widest = lines.map { $0.map(\.size.width).reduce(0, +) + spacing * CGFloat(max($0.count - 1, 0)) }.max() ?? 0
+        return CGSize(width: proposal.width ?? widest, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in lines(width: bounds.width, subviews: subviews) {
+            let height = line.map(\.size.height).max() ?? 0
+            var x = bounds.minX
+            for item in line {
+                subviews[item.index].place(at: CGPoint(x: x, y: y + (height - item.size.height) / 2), proposal: ProposedViewSize(item.size))
+                x += item.size.width + spacing
+            }
+            y += height + lineSpacing
+        }
     }
 }
 

@@ -54,6 +54,23 @@ struct ChartPalette {
         }
     }
 
+    /// M19-04: a split's segment colours, by series id. Named series go by rank within
+    /// the split (the accent, then #111111, #3D6BE6 and #9DB4F2), "Other" is the mid
+    /// grey and "Unknown" the palest; all six are existing tokens. A brand split
+    /// knowingly sets aside a brand's own colour (spec-1.2.0, "Choices for Igal").
+    func splitColors(_ split: SplitSummary?) -> [String: Color] {
+        guard let split else { return [:] }
+        return Dictionary(uniqueKeysWithValues: split.series.map { ($0.id, Self.splitColor($0.kind, accent: accent).color) })
+    }
+
+    static func splitColor(_ kind: SplitSummary.Series.Kind, accent: AccentColors) -> RGB {
+        switch kind {
+        case .named(let rank): [accent.rgb, neutrals[0], neutrals[1], neutrals[4]][min(rank, 3)]
+        case .other: neutrals[2]
+        case .unknown: neutrals[5]
+        }
+    }
+
     private func color(rank: Int, series: Int) -> RGB {
         if statistic.dimension.id == Dimension.brand.id {
             // Each brand is one series: the four brand colours, then the partners.

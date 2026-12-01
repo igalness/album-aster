@@ -20,6 +20,35 @@ struct ChartInput {
     /// Focal lengths: the value axis reaches this much above the tallest bar, so the counts written over
     /// the tallest bars clear the primes' labels in the share card's shorter panel (M16-02).
     var headroom = 1.0
+    /// M19-04: a split chart's numbers, lined up with `rows`, and each series' colour; bars only.
+    var split: SplitSummary?
+    var splitColors: [String: Color] = [:]
+
+    /// One stacked segment of a bar, from `start` to `end` on the value axis.
+    struct Piece: Identifiable {
+        let id: String
+        let start: Double
+        let end: Double
+        let color: Color
+    }
+
+    /// A split bar's segments in stack order, from the axis out, with a thin gap of
+    /// `gap` (in values) between neighbours so two dark ones never merge; empty ones left out.
+    func pieces(_ row: SummaryRow, gap: Double) -> [Piece] {
+        guard let split else { return [] }
+        let segments = split.segments(for: row).filter { $0.value > 0 }
+        var start = 0.0
+        return segments.enumerated().map { index, segment in
+            let end = start + Double(segment.value)
+            defer { start = end }
+            var from = start, to = end
+            // Never so much that a thin segment disappears.
+            let half = min(gap / 2, (end - start) / 4)
+            if index > 0 { from += half }
+            if index < segments.count - 1 { to -= half }
+            return Piece(id: segment.series, start: from, end: to, color: splitColors[segment.series] ?? Theme.panelInk)
+        }
+    }
 
     /// Whether `key` is lit by the current hover (everything is lit with no hover).
     func isLit(_ key: String) -> Bool {
@@ -156,7 +185,8 @@ private struct BarChartView: View {
                         }
                 }
             }
-            .accessibilityLabel("Bar chart of photos by \(input.statistic.headline.lowercased())")
+            .accessibilityLabel("Bar chart of photos by \(input.statistic.headline.lowercased())"
+                                + (input.split.map { ", split by \($0.split.name.lowercased())" } ?? ""))
     }
 
     @ViewBuilder private var chart: some View {
@@ -165,13 +195,34 @@ private struct BarChartView: View {
             // short for a name above each bar, the names move beside the bars.
             GeometryReader { geometry in
                 let row = (geometry.size.height - 24) / CGFloat(max(input.rows.count, 1))
-                horizontalChart(rowHeight: row, namesBeside: row < Self.rowForNameAbove)
+                let beside = row < Self.rowForNameAbove
+                let plot = Double(geometry.size.width - (beside ? namesWidth + 8 : 0)) - 40
+                horizontalChart(rowHeight: row, namesBeside: beside, gap: Self.gapPoints * Double(axis.upper) / max(plot, 1))
             }
         } else {
+            GeometryReader { geometry in
+                verticalChart(gap: Self.gapPoints * Double(axis.upper) / max(Double(geometry.size.height) - 30, 1))
+            }
+        }
+    }
+
+    /// The panel-coloured gap between a split bar's segments, in points (M19-04).
+    static let gapPoints = 2.0
+
+    private func verticalChart(gap: Double) -> some View {
             Chart(input.rows) { row in
-                BarMark(x: .value(input.statistic.headline, row.key), y: .value("Photos", row.value), width: .ratio(0.72))
-                    .foregroundStyle(input.color(row))
-                    .opacity(input.isLit(row.key) ? 1 : 0.3)
+                if input.split != nil {
+                    ForEach(input.pieces(row, gap: gap)) { piece in
+                        BarMark(x: .value(input.statistic.headline, row.key), yStart: .value("Photos", piece.start),
+                                yEnd: .value("Photos", piece.end), width: .ratio(0.72))
+                            .foregroundStyle(piece.color)
+                            .opacity(input.isLit(row.key) ? 1 : 0.3)
+                    }
+                } else {
+                    BarMark(x: .value(input.statistic.headline, row.key), y: .value("Photos", row.value), width: .ratio(0.72))
+                        .foregroundStyle(input.color(row))
+                        .opacity(input.isLit(row.key) ? 1 : 0.3)
+                }
             }
             .chartXScale(domain: keys)
             .chartXAxis {
@@ -185,18 +236,26 @@ private struct BarChartView: View {
             }
             .chartYScale(domain: 0...axis.upper)
             .chartYAxis { valueAxis }
-        }
     }
 
     /// The row height below which a bar's name moves from above it to beside it.
     static let rowForNameAbove: CGFloat = 34
 
-    private func horizontalChart(rowHeight: CGFloat, namesBeside: Bool) -> some View {
+    private func horizontalChart(rowHeight: CGFloat, namesBeside: Bool, gap: Double) -> some View {
         Chart(input.rows) { row in
-            BarMark(x: .value("Photos", row.value), y: .value(input.statistic.headline, row.key),
-                    height: .ratio(0.72))
-                .foregroundStyle(input.color(row))
-                .opacity(input.isLit(row.key) ? 1 : 0.3)
+            if input.split != nil {
+                ForEach(input.pieces(row, gap: gap)) { piece in
+                    BarMark(xStart: .value("Photos", piece.start), xEnd: .value("Photos", piece.end),
+                            y: .value(input.statistic.headline, row.key), height: .ratio(0.72))
+                        .foregroundStyle(piece.color)
+                        .opacity(input.isLit(row.key) ? 1 : 0.3)
+                }
+            } else {
+                BarMark(x: .value("Photos", row.value), y: .value(input.statistic.headline, row.key),
+                        height: .ratio(0.72))
+                    .foregroundStyle(input.color(row))
+                    .opacity(input.isLit(row.key) ? 1 : 0.3)
+            }
         }
         .chartYScale(domain: keys)
         .chartYAxis {

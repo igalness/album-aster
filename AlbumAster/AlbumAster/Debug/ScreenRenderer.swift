@@ -557,7 +557,77 @@ enum ScreenRenderer {
     /// (M19-02: Years and Years by month in the tall panel).
     static func m19Screens() async -> [Screen] {
         guard let make = sampleModels("m19") else { return [] }
-        return await cardScreens(model: make)
+        return await cardScreens(model: make) + splitScreens(make)
+    }
+
+    /// M19-04/05: split charts of the sample, at 2880 × 1800 and at the smallest window;
+    /// the Split by list open; and every allowed pair with a date range at the smallest
+    /// window, to see the whole chart and the legend fit there.
+    static func splitScreens(_ make: (String, DateRange?, ChartStyle?) async -> StatisticsModel) async -> [Screen] {
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let sizes = [("", CGSize(width: 1440, height: 900)), ("minimum-window/", ContentView.minimumSize)]
+        let short = DateRange(first: Month(key: "2022-01")!, last: Month(key: "2023-06")!)
+        let long = DateRange(first: Month(key: "2019-03")!, last: Month(key: "2021-08")!)
+        let shots: [(name: String, statistic: String, split: String?, range: DateRange?)] = [
+            ("split-1-cameras-by-lens", "cameras", "lensName", nil),
+            ("split-2-years-by-camera", "years", "camera", nil),
+            ("split-3-month-by-camera", "years", "camera", short),
+            ("split-4-countries-by-camera", "countries", "camera", nil),
+            ("split-5-focalRanges-by-lens", "focalRanges", "lensName", nil),
+            ("split-6-brands-by-country", "brands", "country", nil),
+            ("split-7-cameras-by-country", "cameras", "country", nil),
+            ("split-8-cameras-no-split", "cameras", nil, nil),
+        ]
+        var screens: [Screen] = []
+        func model(_ statisticId: String, _ splitId: String?, _ range: DateRange?) async -> StatisticsModel {
+            let model = await make(statisticId, range, nil)
+            let statistic = model.selected
+            await model.applySplit(splitId.flatMap(Split.init(id:)), for: statistic)
+            if let split = model.splitSummary(for: statistic) {
+                let line = split.series.map { "\($0.label) \($0.total)" }.joined(separator: ", ")
+                FileHandle.standardError.write(Data("split \(statisticId) by \(splitId ?? "-"): \(line)\n".utf8))
+            }
+            return model
+        }
+        for shot in shots {
+            let shown = await model(shot.statistic, shot.split, shot.range)
+            for (folder, size) in sizes {
+                screens.append(Screen(name: folder + shot.name, size: size, view: AnyView(StatisticsView(model: shown, scrolls: false)), accent: cyan))
+            }
+        }
+        let open = await model("cameras", "lensName", nil)
+        for (folder, size) in sizes {
+            screens.append(Screen(name: folder + "split-9-list-open", size: size,
+                                  view: AnyView(StatisticsView(model: open, scrolls: false).environment(\.splitListDrawnOpen, true)), accent: cyan))
+        }
+        // The fold on a big library: twelve cameras and "Smaller items", fifteen lenses, twelve
+        // countries, with the legend and a range, from the invented store of about 88,000 photos.
+        if let store = try? MediaStore.inMemory(), (try? LargeInventedSource.addAll(to: store)) != nil {
+            let defaults = UserDefaults(suiteName: "render-m19-large")!
+            defaults.removePersistentDomain(forName: "render-m19-large")
+            let range = DateRange(first: Month(key: "2018-01")!, last: Month(key: "2021-12")!)
+            for (statisticId, splitId, ranged) in [("cameras", "lensName", true), ("cameras", "country", false), ("lenses", "camera", true),
+                                                   ("countries", "camera", true), ("years", "country", false)] {
+                let statistic = Statistic.standard.first { $0.id == statisticId }!
+                let shown = StatisticsModel(store: store, sourceId: nil, sourceName: "All sources", selected: statistic, defaults: defaults)
+                await shown.load()
+                await shown.applyRange(ranged ? range : nil)
+                await shown.applySplit(Split(id: splitId), for: statistic)
+                for (folder, size) in sizes {
+                    screens.append(Screen(name: folder + "large/\(statisticId)-by-\(splitId)\(ranged ? "-range" : "")", size: size,
+                                          view: AnyView(StatisticsView(model: shown, scrolls: false)), accent: cyan))
+                }
+            }
+        }
+        // Every allowed pair with a range, at the smallest window.
+        for statistic in Statistic.standard {
+            for split in statistic.splits {
+                let shown = await model(statistic.id, split.id, long)
+                screens.append(Screen(name: "minimum-window/range/\(statistic.id)-by-\(split.id)", size: ContentView.minimumSize,
+                                      view: AnyView(StatisticsView(model: shown, scrolls: false)), accent: cyan))
+            }
+        }
+        return screens
     }
 
     /// M17-02 at the smallest window, from the sample and invented photos: every tile

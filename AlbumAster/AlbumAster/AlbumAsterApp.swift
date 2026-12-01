@@ -126,6 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("-addSample") { library.addSample() }
         // M15-07: add a folder of invented photos at launch (isolated runs only).
         if arguments.contains("-addInventedFolder"), LaunchEnvironment.isolated { library.addInventedFolder() }
+        // M19-01: a scanned Lightroom tile from the core's synthetic fixture (isolated runs only).
+        if arguments.contains("-addFixtureLightroom"), LaunchEnvironment.isolated { library.addFixtureLightroom() }
         // Scan Apple Photos at launch (pass one, then pass two).
         if arguments.contains("-scanApplePhotos") { library.scanApplePhotos() }
         // Show an error state without causing it, e.g. -simulate photos-denied.

@@ -157,6 +157,7 @@ enum InteractionCheck {
     /// gestures ignore NSEvents made in the app, though its buttons take them.
     static func click(_ point: NSPoint) async {
         guard let screen = NSScreen.screens.first, let window else { return }
+        await regainFront()
         // Only ever a click on one of this app's own windows (the main one, a popover, a sheet), in front.
         let front = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
         guard NSApp.isActive, NSApp.windows.contains(where: { $0.windowNumber == front && $0.isVisible }) else {
@@ -175,9 +176,20 @@ enum InteractionCheck {
         await settle(200)
     }
 
+    /// M19: another app can come to the front mid-run (on this Mac, the app the session
+    /// runs in). The app cannot take the front back itself, so it asks the script, which
+    /// opens it again, and waits; nothing is clicked or typed until it is in front.
+    static func regainFront() async {
+        guard !NSApp.isActive else { return }
+        FileHandle.standardError.write(Data("checkClicksAndKeys: waiting to be made active\n".utf8))
+        _ = await wait(timeout: 15) { NSApp.isActive && window?.isKeyWindow == true }
+        await settle(300)
+    }
+
     /// A press at `start`, a drag to `end` in steps, and a release there.
     static func drag(from start: NSPoint, to end: NSPoint) async {
         guard let screen = NSScreen.screens.first, let window else { return }
+        await regainFront()
         guard NSApp.isActive, NSWindow.windowNumber(at: start, belowWindowWithWindowNumber: 0) == window.windowNumber,
               NSWindow.windowNumber(at: end, belowWindowWithWindowNumber: 0) == window.windowNumber else {
             return check(false, "the window is in front where the drag goes")
@@ -247,6 +259,7 @@ enum InteractionCheck {
     /// A key press, as the keyboard makes it: real key events, posted only while
     /// this app is active, so they can only ever reach this app.
     static func key(_ key: Key, _ modifiers: NSEvent.ModifierFlags = []) async {
+        await regainFront()
         guard NSApp.isActive else { return check(false, "the app is active for a key press") }
         var flags = CGEventFlags()
         if modifiers.contains(.command) { flags.insert(.maskCommand) }
@@ -327,12 +340,61 @@ enum CarriedOverChecks {
 
     /// A folder dragged onto the window and dropped is added and scanned. A real
     /// AppKit drag: started in the app's own window, moved and released by posted mouse events.
+    /// M19-01: with a scanned Lightroom tile (the core's synthetic fixture), no drop changes
+    /// that tile: not a folder, not an alias of a folder (which is a folder once resolved),
+    /// and not a file that is neither, whose message is a notice above the grid instead.
     static func dropFolder(library: Library) async {
-        guard let window = C.window, let content = window.contentView else { return }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "dropped-\(UUID().uuidString)/Dropped trips", directoryHint: .isDirectory)
+        let base = FileManager.default.temporaryDirectory.appending(path: "dropped-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let folder = base.appending(path: "Dropped trips", directoryHint: .isDirectory)
         guard (try? InventedPhotos.write(into: folder)) != nil else { return C.check(false, "a folder to drop") }
+        library.addFixtureLightroom()
+        await library.waitForScans()
+        // Its first scan may open its statistics by itself (M11-01); back to the grid.
+        if await C.wait(timeout: 2, { C.exists("back") }) { await C.press("back") }
+        _ = await C.wait { !C.exists("back") }
+        let lightroom = library.lightroom
+        C.check(lightroom.record != nil && lightroom.photoCount > 0 && lightroom.phase == .idle,
+                "the Lightroom tile is scanned (\(lightroom.photoCount) photos)")
+
         let before = library.folders.count
-        // From the empty band right of "Choose a", to the middle of the grid.
+        await drag(folder)
+        C.check(await C.wait { library.folders.count == before + 1 }, "a folder dropped on the window is added")
+        C.check(library.folders.last?.url?.standardizedFileURL == folder.standardizedFileURL, "it is the folder dropped")
+        await library.waitForScans()
+        C.check(library.folders.last?.record != nil && library.folders.last?.photoCount == 12, "and scanned: 12 photos")
+        // M11-01: its first scan opens its statistics by itself; back to the grid.
+        if await C.wait(timeout: 2, { C.exists("back") }) { await C.press("back") }
+        _ = await C.wait { !C.exists("back") }
+        C.check(library.lightroom == lightroom, "dropping a folder leaves the Lightroom tile as it was (\(library.lightroom.phase))")
+        if let id = library.folders.last?.id { library.removeFolder(id) }
+
+        // A Finder alias of a folder: the drop is a folder once the alias is resolved.
+        let alias = base.appending(path: "Alias of trips")
+        if let data = try? folder.bookmarkData(options: .suitableForBookmarkFile) { try? URL.writeBookmarkData(data, to: alias) }
+        C.check(FileManager.default.fileExists(atPath: alias.path), "an alias of the folder to drop")
+        await drag(alias)
+        C.check(await C.wait { library.folders.count == before + 1 }, "an alias of a folder dropped on the window adds the folder")
+        await library.waitForScans()
+        if await C.wait(timeout: 2, { C.exists("back") }) { await C.press("back") }
+        _ = await C.wait { !C.exists("back") }
+        C.check(library.lightroom == lightroom, "dropping an alias of a folder leaves the Lightroom tile as it was (\(library.lightroom.phase))")
+        if library.folders.count == before + 1, let id = library.folders.last?.id { library.removeFolder(id) }
+
+        // A file that is neither a library nor a folder: a message, and every tile as it was.
+        let file = base.appending(path: "Notes.txt")
+        try? Data("Not photos".utf8).write(to: file)
+        let notices = library.notices.count
+        await drag(file)
+        C.check(await C.wait { library.notices.count == notices + 1 }, "dropping a file that is neither shows a message")
+        C.check(library.notices.first?.message == "Drop a Lightroom library or a folder of photos.", "the message says what to drop")
+        C.check(library.lightroom == lightroom, "dropping a file leaves the Lightroom tile as it was (\(library.lightroom.phase))")
+        C.check(library.folders.count == before, "and adds nothing")
+        if let notice = library.notices.first { library.dismiss(notice) }
+    }
+
+    /// Drags `url` from the empty band right of "Choose a" to the middle of the grid, and drops it.
+    private static func drag(_ url: URL) async {
+        guard let window = C.window, let content = window.contentView else { return }
         let start = NSPoint(x: window.frame.maxX - 120, y: window.frame.maxY - 140)
         let end = NSPoint(x: window.frame.midX, y: window.frame.midY - 80)
         let source = DragSource()
@@ -340,7 +402,7 @@ enum CarriedOverChecks {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
-            let item = NSDraggingItem(pasteboardWriter: folder as NSURL)
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
             let at = content.convert(event.locationInWindow, from: nil)
             item.setDraggingFrame(NSRect(x: at.x - 16, y: at.y - 16, width: 32, height: 32),
                                   contents: NSImage(systemSymbolName: "folder", accessibilityDescription: nil))
@@ -349,14 +411,7 @@ enum CarriedOverChecks {
         }
         await C.drag(from: start, to: end)
         if let monitor { NSEvent.removeMonitor(monitor) }
-        C.check(await C.wait { library.folders.count == before + 1 }, "a folder dropped on the window is added")
-        C.check(library.folders.last?.url?.standardizedFileURL == folder.standardizedFileURL, "it is the folder dropped")
-        await library.waitForScans()
-        C.check(library.folders.last?.record != nil && library.folders.last?.photoCount == 12, "and scanned: 12 photos")
-        // M11-01: its first scan opens its statistics by itself; back to the grid.
-        if await C.wait(timeout: 2, { C.exists("back") }) { await C.press("back") }
-        _ = await C.wait { !C.exists("back") }
-        if let id = library.folders.last?.id { library.removeFolder(id) }
+        await C.settle(300)
     }
 
     private final class DragSource: NSObject, NSDraggingSource {

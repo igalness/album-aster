@@ -97,6 +97,13 @@ struct Notice: Identifiable, Equatable {
         }
     }
 
+    /// M19-01: something dropped on the window or opened with the app that is neither
+    /// a library nor a folder. Nothing was changed, and no tile shows it.
+    static var notALibraryOrFolder: Notice {
+        Notice(id: wrongPickId, title: "Not a library or folder",
+               message: "Drop a Lightroom library or a folder of photos.")
+    }
+
     /// The Photos library file was linked but its camera details could not be added.
     static func photosDatabase(_ message: String) -> Notice {
         Notice(id: "photos-database", title: "Camera details not added", message: message)

@@ -298,16 +298,29 @@ final class Library {
     /// Takes something the user picked, dropped or opened with the app: a
     /// Lightroom library or a folder. Keeps a read-only bookmark so later
     /// launches need no dialog, and scans it.
+    ///
+    /// M19-01: a drop that is a folder only once resolved (a Finder alias or a
+    /// symbolic link to one) is that folder. Anything that is neither a library
+    /// nor a folder gets a message above the grid and changes no tile: it used
+    /// to fail the Lightroom tile, whatever that tile had scanned.
     func open(_ url: URL) {
+        let url = (try? URL(resolvingAliasFileAt: url)) ?? url
         if LibraryPick.isPhotosLibrary(url), Self.readsPhotosLibraryDatabase {
             openPhotosLibrary(url)
         } else if LibraryPick.isLightroomLibrary(url) {
             openLightroom(url)
-        } else if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+        } else if Self.isFolder(url) {
             addFolder(url)
         } else {
-            lightroom.phase = .failed("Drop a Lightroom library or a folder of photos.")
+            post(.notALibraryOrFolder)
         }
+    }
+
+    /// A folder, by its resource values or, failing those, by the file system.
+    private static func isFolder(_ url: URL) -> Bool {
+        if let isDirectory = try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory { return isDirectory }
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     /// Checks the pick first: a wrong one gets a message and changes nothing,
@@ -512,7 +525,7 @@ final class Library {
                 switch kind {
                 case .lightroom:
                     try ScanPhases.$recorder.withValue(phases) {
-                        try store.importSource(LightroomSource(library: url, workingDirectory: workingDirectory), liveCommitInterval: live, progress: report)
+                        _ = try store.importSource(LightroomSource(library: url, workingDirectory: workingDirectory), liveCommitInterval: live, progress: report)
                     }
                 case .applePhotos, .sample:
                     return
@@ -1061,6 +1074,15 @@ final class Library {
         let id = Self.folderId(folder)
         folders.append(SourceState(id: id, kind: .folder, url: folder))
         scan(id)
+    }
+
+    /// M19-01: the synthetic Lightroom library of the core's tests, written into the
+    /// temporary folder and opened as the Lightroom library (isolated runs only), so
+    /// the Lightroom tile can be scanned, rescanned and dropped on without anyone's library.
+    func addFixtureLightroom() {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "fixture-\(UUID().uuidString)", directoryHint: .isDirectory)
+        guard let url = try? FixtureLightroom.write(into: folder) else { return }
+        open(url)
     }
 
     /// Waits until no scan is running, for rendered screens.

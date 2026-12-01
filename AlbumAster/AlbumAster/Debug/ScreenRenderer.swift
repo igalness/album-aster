@@ -527,11 +527,14 @@ enum ScreenRenderer {
     /// Statistics models of the sample library on a throwaway store and
     /// defaults, for a statistic, a range and a chart style.
     static func sampleModels(_ name: String) -> ((String, DateRange?, ChartStyle?) async -> StatisticsModel)? {
-        let defaults = UserDefaults(suiteName: "render-\(name)")!
-        defaults.removePersistentDomain(forName: "render-\(name)")
         let sample = throwawayLibrary("\(name)-sample", sample: true)
         guard let sampleId = sample.sample.record?.id else { return nil }
+        var made = 0
         return { id, range, style in
+            // Defaults of its own for each model (M20-04): a split is remembered in them, and
+            // a screen is drawn after every model is made, so they must not share one.
+            made += 1
+            let defaults = freshDefaults("render-\(name)-\(made)")
             let statistic = Statistic.standard.first { $0.id == id }!
             if let style { defaults.set(style.rawValue, forKey: "chartStyle.\(id)") } else { defaults.removeObject(forKey: "chartStyle.\(id)") }
             let model = StatisticsModel(store: sample.store, sourceId: sampleId, sourceName: "Sample", isSample: true,
@@ -540,6 +543,13 @@ enum ScreenRenderer {
             await model.applyRange(range)
             return model
         }
+    }
+
+    /// Throwaway defaults, emptied.
+    static func freshDefaults(_ suite: String) -> UserDefaults {
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
     }
 
     /// Everything rendered for M17: the share cards again, with layout B of four
@@ -558,6 +568,92 @@ enum ScreenRenderer {
     static func m19Screens() async -> [Screen] {
         guard let make = sampleModels("m19") else { return [] }
         return await cardScreens(model: make) + splitScreens(make)
+    }
+
+    /// Everything rendered for M20: the M19 split screens again (now with each bar's own,
+    /// shared series that follow the range, the list's strip and "mostly" line), hover,
+    /// the nothing-to-split note, and the split share cards beside their plain ones.
+    static func m20Screens() async -> [Screen] {
+        guard let make = sampleModels("m20") else { return [] }
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let sizes = [("", CGSize(width: 1440, height: 900)), ("minimum-window/", ContentView.minimumSize)]
+        var screens = await splitScreens(make)
+        // M20-02: a segment hovered, with each rule, and a legend item.
+        func hovered(_ name: String, _ statisticId: String, _ splitId: String, row: (StatisticsModel) -> String?,
+                     segment: (SplitSummary, String) -> HoveredSegment?) async {
+            let model = await make(statisticId, nil, nil)
+            await model.applySplit(Split(id: splitId), for: model.selected)
+            guard let split = model.splitSummary(for: model.selected) else { return }
+            let key = row(model)
+            model.hoveredKey = key
+            model.hoveredSegment = segment(split, key ?? "")
+            for (folder, size) in sizes {
+                screens.append(Screen(name: folder + name, size: size, view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
+            }
+        }
+        let secondRow: (StatisticsModel) -> String? = { $0.summary(for: $0.selected)?.chartRows.dropFirst().first?.key }
+        await hovered("hover-1-years-by-camera-segment", "years", "camera", row: { $0.summary(for: $0.selected)?.chartRows.last?.key }) { split, _ in
+            split.series.first.map { HoveredSegment(series: $0.id, row: nil) }
+        }
+        await hovered("hover-2-cameras-by-lens-segment", "cameras", "lensName", row: secondRow) { split, row in
+            HoveredSegment(series: SplitSummary.rankId(0), row: row)
+        }
+        await hovered("hover-3-cameras-by-lens-legend-second", "cameras", "lensName", row: { _ in nil }) { _, _ in
+            HoveredSegment(series: SplitSummary.rankId(1), row: nil)
+        }
+        await hovered("hover-4-countries-by-camera-legend", "countries", "camera", row: { _ in nil }) { split, _ in
+            split.series.dropFirst().first.map { HoveredSegment(series: $0.id, row: nil) }
+        }
+        // M20-05: nothing to split. Invented photos have no place, so Cameras by Country is all Unknown.
+        let nowhere = throwawayLibrary("m20-nowhere", sample: false)
+        nowhere.addInventedFolder(named: "Invented trips")
+        await nowhere.waitForScans()
+        if let id = nowhere.scannedSources.first?.record?.id {
+            let cameras = Statistic.standard.first { $0.id == "cameras" }!
+            let model = StatisticsModel(store: nowhere.store, sourceId: id, sourceName: "Invented trips", selected: cameras,
+                                        defaults: freshDefaults("render-m20-nowhere"))
+            await model.load()
+            await model.applySplit(Split(id: "country"), for: cameras)
+            for (folder, size) in sizes {
+                screens.append(Screen(name: folder + "edge-1-nothing-to-split", size: size,
+                                      view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
+            }
+        }
+        // M20-05: an empty range with a split on.
+        let empty = await make("cameras", DateRange(first: Month(key: "1990-01")!, last: Month(key: "1990-12")!), nil)
+        await empty.applySplit(Split(id: "lensName"), for: empty.selected)
+        for (folder, size) in sizes {
+            screens.append(Screen(name: folder + "edge-2-empty-range-split", size: size,
+                                  view: AnyView(StatisticsView(model: empty, scrolls: false)), accent: cyan))
+        }
+        screens += await splitCardScreens(make)
+        return screens
+    }
+
+    /// M20-06: the split share cards, each beside its plain card.
+    static func splitCardScreens(_ make: (String, DateRange?, ChartStyle?) async -> StatisticsModel) async -> [Screen] {
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let short = DateRange(first: Month(key: "2022-01")!, last: Month(key: "2023-06")!)
+        let cards: [(name: String, statistic: String, split: String, range: DateRange?)] = [
+            ("cameras-by-lens", "cameras", "lensName", nil),
+            ("brands-by-camera", "brands", "camera", nil),
+            ("years-by-camera", "years", "camera", nil),
+            ("month-by-camera", "years", "camera", short),
+            ("countries-by-camera", "countries", "camera", nil),
+            ("cameras-by-country", "cameras", "country", nil),
+        ]
+        var screens: [Screen] = []
+        for card in cards {
+            for split in [nil, card.split] {
+                let model = await make(card.statistic, card.range, split == nil ? nil : nil)
+                await model.applySplit(split.flatMap(Split.init(id:)), for: model.selected)
+                guard let view = ShareCardView(model: model, accent: cyan) else { continue }
+                let file = "cards/split-\(card.name)\(split == nil ? "-plain" : "")"
+                FileHandle.standardError.write(Data("card \(file): \(view.card.context) · \(view.card.rows.count) rows · chart total \(view.card.total)\n".utf8))
+                screens.append(Screen(name: file, size: ShareCardView.size, view: AnyView(view), accent: cyan, scale: ShareCardView.scale))
+            }
+        }
+        return screens
     }
 
     /// M19-04/05: split charts of the sample, at 2880 × 1800 and at the smallest window;
@@ -603,12 +699,13 @@ enum ScreenRenderer {
         // The fold on a big library: twelve cameras and "Smaller items", fifteen lenses, twelve
         // countries, with the legend and a range, from the invented store of about 88,000 photos.
         if let store = try? MediaStore.inMemory(), (try? LargeInventedSource.addAll(to: store)) != nil {
-            let defaults = UserDefaults(suiteName: "render-m19-large")!
-            defaults.removePersistentDomain(forName: "render-m19-large")
             let range = DateRange(first: Month(key: "2018-01")!, last: Month(key: "2021-12")!)
+            // M20-00b: Brands by Camera and Cameras by Lens, each bar's own, are the review of that rule.
             for (statisticId, splitId, ranged) in [("cameras", "lensName", true), ("cameras", "country", false), ("lenses", "camera", true),
-                                                   ("countries", "camera", true), ("years", "country", false)] {
+                                                   ("countries", "camera", true), ("years", "country", false),
+                                                   ("brands", "camera", false), ("cameras", "lensName", false)] {
                 let statistic = Statistic.standard.first { $0.id == statisticId }!
+                let defaults = freshDefaults("render-large-\(statisticId)-\(splitId)-\(ranged)")
                 let shown = StatisticsModel(store: store, sourceId: nil, sourceName: "All sources", selected: statistic, defaults: defaults)
                 await shown.load()
                 await shown.applyRange(ranged ? range : nil)

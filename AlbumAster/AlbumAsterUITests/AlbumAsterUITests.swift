@@ -224,6 +224,117 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].click()
     }
 
+    /// M20-07: a text anywhere in the window, in a label or a value, within `timeout`.
+    @MainActor private func textShown(_ text: String, timeout: TimeInterval = 5) -> Bool {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch.waitForExistence(timeout: timeout)
+            || app.staticTexts.matching(NSPredicate(format: "value CONTAINS[c] %@", text)).firstMatch.waitForExistence(timeout: 1)
+    }
+
+    /// M20-07: picks a split in the Split by list.
+    @MainActor private func pickSplit(_ option: String) {
+        element("statistics.split").click()
+        let item = app.descendants(matching: .any)["split.\(option)"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "the Split by list offers \(option)")
+        item.click()
+    }
+
+    /// M20-07: opens the sample's statistics on a statistic.
+    @MainActor private func openSample(_ statistic: String) {
+        element("tile.trySample").click()
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
+        app.buttons["statistic.\(statistic)"].click()
+        XCTAssertTrue(element("statistics.split").waitForExistence(timeout: 5))
+    }
+
+    /// M20-01: with a split on, each row's second line is its "mostly" line; None takes it
+    /// away and the brand and device class line is back. (The strip is decoration, hidden
+    /// from accessibility, so this test cannot see it; the core test of list segments and the
+    /// renders cover it.)
+    @MainActor func testMostlyLineComesAndGoesWithTheSplit() {
+        openSample("cameras")
+        XCTAssertFalse(textShown("Mostly ", timeout: 1), "a mostly line with no split")
+        XCTAssertTrue(textShown("Fujifilm · mirrorless"), "the brand and device class line with no split")
+        pickSplit("country")
+        XCTAssertTrue(textShown("Mostly Portugal"), "no mostly line with a split")
+        XCTAssertFalse(textShown("Fujifilm · mirrorless", timeout: 1), "the brand line stays with a split")
+        pickSplit("none")
+        XCTAssertTrue(textShown("Fujifilm · mirrorless"), "None does not bring the brand line back")
+        XCTAssertFalse(textShown("Mostly ", timeout: 1), "the mostly line stays with None")
+        app.buttons["back"].click()
+    }
+
+    /// M20-03: View › Split By changes the chart. XCUI does not expose a menu item's tick
+    /// (neither selected nor a value), so the tick is checked in the app by
+    /// scripts/check-clicks-and-keys.sh, which reads the menu item's state.
+    @MainActor func testSplitBySubmenu() {
+        openSample("cameras")
+        func choose(_ title: String) {
+            app.menuBars.menuBarItems["View"].click()
+            let submenu = app.menuBars.menuItems["Split By"]
+            XCTAssertTrue(submenu.waitForExistence(timeout: 5), "no Split By in the View menu")
+            submenu.hover()
+            let item = submenu.menuItems[title]
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "Split By has no \(title)")
+            item.click()
+        }
+        choose("Lens")
+        XCTAssertTrue(element("statistics.legend").waitForExistence(timeout: 5), "View › Split By › Lens does not split the chart")
+        XCTAssertTrue(textShown("split by lens"))
+        choose("None")
+        XCTAssertTrue(element("statistics.legend").waitForNonExistence(timeout: 5), "View › Split By › None leaves the split")
+    }
+
+    /// M20-04: a split is remembered for its statistic across a relaunch; another statistic
+    /// stays plain; Reset forgets it.
+    @MainActor func testSplitSurvivesRelaunchAndResetClearsIt() {
+        openSample("cameras")
+        pickSplit("lensName")
+        XCTAssertTrue(element("statistics.legend").waitForExistence(timeout: 5))
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments = ["-isolated", "-keepIsolated"]
+        app.launch()
+        let open = element("tile.sample").button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "the sample is not kept")
+        open.click()
+        app.buttons["statistic.cameras"].click()
+        XCTAssertTrue(element("statistics.legend").waitForExistence(timeout: 10), "the split was not kept across a relaunch")
+        XCTAssertTrue(textShown("split by lens"))
+        app.buttons["statistic.countries"].click()
+        XCTAssertTrue(element("statistics.legend").waitForNonExistence(timeout: 5), "another statistic took the split")
+        app.buttons["back"].click()
+        app.buttons["settings"].click()
+        XCTAssertTrue(app.staticTexts["settings.title"].waitForExistence(timeout: 5))
+        app.buttons["reset"].click()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Reset'")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "no confirmation")
+        confirm.click()
+        XCTAssertTrue(element("tile.trySample").waitForExistence(timeout: 10), "not back on the first run")
+        openSample("cameras")
+        XCTAssertTrue(element("statistics.legend").waitForNonExistence(timeout: 5), "Reset did not forget the split")
+        app.buttons["back"].click()
+    }
+
+    /// M20-05: a folder of invented photos has no places: split by Country, the note says
+    /// so and Remove split takes the split away.
+    @MainActor func testNothingToSplitNote() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-addInventedFolder"]
+        app.launch()
+        // M11-01: the folder's first scan opens its statistics by itself.
+        XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 30), "the folder's statistics did not open")
+        app.buttons["statistic.cameras"].click()
+        XCTAssertTrue(element("statistics.split").waitForExistence(timeout: 5))
+        pickSplit("country")
+        XCTAssertTrue(element("statistics.nothingToSplit").waitForExistence(timeout: 5) || textShown("None of these photos has a country"),
+                      "no note when nothing has a country")
+        let remove = element("statistics.removeSplit")
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "no Remove split")
+        remove.click()
+        XCTAssertTrue(element("statistics.legend").waitForNonExistence(timeout: 5), "Remove split leaves the split")
+        XCTAssertFalse(remove.exists)
+    }
+
     /// M6-01, M6-02: the sample opens, is labelled, and every statistic shows.
     /// M11-01: its first scan opens the statistics by itself.
     @MainActor func testSampleShowsEightLabelledStatistics() {

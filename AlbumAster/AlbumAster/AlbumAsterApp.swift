@@ -324,6 +324,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m17") { return await ScreenRenderer.m17Screens() }
             // `-renderScreens m19` renders the M19 screens: every share card, and the split charts.
             if arguments.contains("m19") { return await ScreenRenderer.m19Screens() }
+            // `-renderScreens m20` renders the M20 screens: the split charts, hover, edge cases and split cards.
+            if arguments.contains("m20") { return await ScreenRenderer.m20Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

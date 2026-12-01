@@ -549,7 +549,8 @@ struct ListRow: View {
     /// "mostly" line or, while one of its bar's segments is hovered, that segment's numbers.
     struct SplitLine {
         let strip: [(color: Color, value: Int)]
-        let text: String?
+        /// The value's name ("Mostly XF 23mm F2"), cut if it must be, and its numbers ("· 61%"), never cut.
+        let text: (name: String, numbers: String)?
 
         /// - Parameters:
         ///   - hovered: the segment of this row's bar under the pointer, if any.
@@ -557,10 +558,10 @@ struct ListRow: View {
              segments: [SplitSummary.Segment]? = nil, mostly: SplitSummary.Mostly? = nil) {
             strip = (segments ?? split.listSegments(for: row)).filter { $0.value > 0 }.map { (colors[$0.series] ?? Theme.ink, $0.value) }
             if let hovered {
-                text = "\(hovered.label) · \(hovered.value.formatted()) · \(Self.percent(hovered.value, of: row.value))"
+                text = (hovered.label, "· \(hovered.value.formatted()) · \(Self.percent(hovered.value, of: row.value))")
             } else if let mostly = mostly ?? split.mostly[row.key] {
-                text = mostly.key == nil ? "\(mostly.label) · 100%"
-                    : "Mostly \(mostly.label) · \(Self.percent(mostly.value, of: row.value))"
+                text = mostly.key == nil ? (mostly.label, "· 100%")
+                    : ("Mostly \(mostly.label)", "· \(Self.percent(mostly.value, of: row.value))")
             } else {
                 text = nil
             }
@@ -582,8 +583,14 @@ struct ListRow: View {
                 if let split {
                     // M20-01: the "mostly" line takes the place of the brand and device class.
                     if let text = split.text {
-                        Text(text).labelText(11, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary).lineLimit(1)
-                            .accessibilityIdentifier("statistics.mostly")
+                        // A long name is cut; its numbers always show.
+                        HStack(spacing: 4) {
+                            Text(text.name).lineLimit(1).truncationMode(.tail)
+                            Text(text.numbers).lineLimit(1).fixedSize()
+                        }
+                        .labelText(11, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("statistics.mostly")
                     }
                 } else if let subtitle {
                     Text(subtitle).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary).lineLimit(1)

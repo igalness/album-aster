@@ -418,11 +418,16 @@ public struct SplitSummary: Sendable, Hashable {
 
     /// A list row's segments, for its strip (M20-01): its bar's, or for a list row the
     /// chart draws as several bars (the timelines' "Smaller items"), their sums by series.
-    public func listSegments(for row: SummaryRow) -> [Segment] {
-        if let own = segments[row.key] { return own }
+    public func listSegments(for row: SummaryRow) -> [Segment] { listSegments(combining: [row.key]) }
+
+    /// The strip of several list rows taken together (M20-06), such as the rows a share
+    /// card folds into "Smaller items": their segments summed by series.
+    public func listSegments(combining listRowKeys: [String]) -> [Segment] {
+        if listRowKeys.count == 1, let own = segments[listRowKeys[0]] { return own }
         let mapping = Self.mapping(timeline: timeline, chartKeys: chartKeys, listKeys: listKeys)
+        let wanted = Set(listRowKeys)
         var values: [String: Int] = [:]
-        for (bar, segments) in segments where mapping.list(bar) == row.key {
+        for (bar, segments) in segments where wanted.contains(mapping.list(bar)) {
             for segment in segments { values[segment.series, default: 0] += segment.value }
         }
         return series.map { series in

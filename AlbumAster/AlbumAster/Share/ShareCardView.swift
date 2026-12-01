@@ -20,6 +20,10 @@ struct ShareCardView: View {
     let colors: [String: Color]
     var lensBrands: [String: String] = [:]
     var lensCropFactor: Double?
+    /// M20-06: a split card's numbers and segment colours, as on screen.
+    var split: SplitSummary?
+    var splitColors: [String: Color] = [:]
+    var splitTextColors: [String: Color] = [:]
     /// Review renders only: another layout than the card's own (M17-00).
     var layoutOverride: Layout?
 
@@ -75,10 +79,19 @@ struct ShareCardView: View {
         VStack(spacing: 0) {
             ForEach(card.rows) { row in
                 ListRow(statistic: statistic, row: row, color: colors[row.key] ?? ChartPalette.other.color,
-                        lensBrand: lensBrands[row.key], hovered: false)
+                        lensBrand: lensBrands[row.key], hovered: false, split: splitLine(row))
             }
         }
         .overlay(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
+    }
+
+    /// A row's strip and "mostly" line (M20-06). The card's own "Smaller items" takes
+    /// them from the rows it folds (`mostly(combining:)`).
+    private func splitLine(_ row: SummaryRow) -> ListRow.SplitLine? {
+        guard let split else { return nil }
+        let keys = row.isOther && !card.foldedKeys.isEmpty ? card.foldedKeys : [row.key]
+        return ListRow.SplitLine(row: row, split: split, colors: splitColors,
+                                 segments: split.listSegments(combining: keys), mostly: split.mostly(combining: keys))
     }
 
     private var panel: some View {
@@ -90,6 +103,9 @@ struct ShareCardView: View {
                 }
             } else if statistic.id == "focalLengths" {
                 legend
+            } else if let split {
+                // M20-06: the legend, by the same rule as the screen.
+                SplitLegend(split: split, colors: splitColors)
             }
             chart.frame(maxWidth: .infinity, maxHeight: .infinity)
             Text(ChartCaption.text(statistic: statistic, style: style, chartRows: card.chartRows, lensPicked: card.lens != nil))
@@ -125,7 +141,8 @@ struct ShareCardView: View {
                 lensCropFactor: lensCropFactor,
                 lensPicked: card.lens != nil,
                 axisLabels: 7,
-                headroom: card.lens != nil ? 1.25 : 1
+                headroom: card.lens != nil ? 1.25 : 1,
+                split: style == .bar ? split : nil, splitColors: splitColors, splitTextColors: splitTextColors
             ))
             // Room for the classic primes' labels, which stack upwards where they crowd.
             .padding(.top, statistic.id == "focalLengths" ? 22 : 0)
@@ -150,14 +167,17 @@ extension ShareCardView {
     @MainActor init?(model: StatisticsModel, accent: AccentColors, layoutOverride: Layout? = nil) {
         guard let card = model.shareCard(), let summary = model.summary(for: model.selected) else { return nil }
         let statistic = model.shown(model.selected)
-        // As drawn on screen: bars while a split is on (M19-04; the split itself is on the card from M20).
+        // As drawn on screen: bars while a split is on (M19-04), with the split (M20-06).
         let style = model.shownStyle(for: model.selected)
+        let split = model.splitSummary(for: model.selected)
         // The screen's colours: the same palette over the same rows.
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
         let colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
         self.init(card: card, statistic: statistic, style: style, colors: colors,
-                  lensBrands: model.lensBrands, lensCropFactor: model.lensCropFactor, layoutOverride: layoutOverride)
+                  lensBrands: model.lensBrands, lensCropFactor: model.lensCropFactor,
+                  split: split, splitColors: palette.splitColors(split), splitTextColors: palette.splitTextColors(split),
+                  layoutOverride: layoutOverride)
     }
 
     /// The card as a 2400 × 1800 PNG.

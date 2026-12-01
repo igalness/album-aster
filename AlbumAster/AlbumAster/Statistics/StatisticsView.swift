@@ -554,8 +554,8 @@ struct ListRow: View {
         /// - Parameters:
         ///   - hovered: the segment of this row's bar under the pointer, if any.
         init(row: SummaryRow, split: SplitSummary, colors: [String: Color], hovered: SplitSummary.Segment? = nil,
-             mostly: SplitSummary.Mostly? = nil) {
-            strip = split.listSegments(for: row).filter { $0.value > 0 }.map { (colors[$0.series] ?? Theme.ink, $0.value) }
+             segments: [SplitSummary.Segment]? = nil, mostly: SplitSummary.Mostly? = nil) {
+            strip = (segments ?? split.listSegments(for: row)).filter { $0.value > 0 }.map { (colors[$0.series] ?? Theme.ink, $0.value) }
             if let hovered {
                 text = "\(hovered.label) · \(hovered.value.formatted()) · \(Self.percent(hovered.value, of: row.value))"
             } else if let mostly = mostly ?? split.mostly[row.key] {

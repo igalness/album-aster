@@ -90,6 +90,58 @@ enum ShareImageCheck {
         let empty = await model(sampleId, "Sample", sample: true, phones,
                                 range: DateRange(first: Month(key: "2016-01")!, last: Month(key: "2016-12")!))
         check(!empty.canShare && empty.shareCard() == nil, "an empty statistic has no share image")
+        // M20-06: split cards. Every allowed pair, all time and a range: the context line names the
+        // split, the card draws the screen's split, its segments add up to their bars and the bars to
+        // the count in the context line; Years keeps the tall panel; the folder's split cards name nothing.
+        var splitCards = 0
+        for range in ranges.prefix(2) {
+            for statistic in Statistic.standard {
+                for split in statistic.splits {
+                    let what = "\(statistic.id) by \(split.id) \(range == nil ? "all time" : "range")"
+                    let shown = await model(sampleId, "Sample", sample: true, statistic, range: range)
+                    await shown.applySplit(split, for: statistic)
+                    defer { shown.setSplit(nil, for: statistic) }
+                    guard let card = shown.shareCard() else { continue }
+                    guard let view = ShareCardView(model: shown, accent: accent), let drawn = view.split else {
+                        check(false, "\(what): the card draws the split")
+                        continue
+                    }
+                    var same = card.context.hasSuffix(" · Split by \(split.name)")
+                        && card.context.contains("\(card.total.formatted()) photos")
+                        && card.chartRows.reduce(0) { $0 + $1.value } == card.total
+                        && card.chartRows.allSatisfy { drawn.segments(for: $0).reduce(0) { $0 + $1.value } == $0.value }
+                        && drawn == shown.splitSummary(for: statistic)
+                        && card.layout == (statistic.id == "years" ? .tallPanel : .standard)
+                    for row in card.rows {
+                        let keys = row.isOther && !card.foldedKeys.isEmpty ? card.foldedKeys : [row.key]
+                        same = same && drawn.listSegments(combining: keys).reduce(0) { $0 + $1.value } == row.value
+                    }
+                    if !same { check(false, "\(what): the split card's numbers agree (\(card.context))") }
+                    splitCards += 1
+                }
+            }
+        }
+        check(splitCards >= 40, "every split card's numbers agree with the screen and each other (\(splitCards) cards)")
+        let splitYears = await model(sampleId, "Sample", sample: true, Statistic.standard.first { $0.id == "years" }!, range: ranges[2])
+        await splitYears.applySplit(Split(id: "camera"), for: splitYears.selected)
+        let splitSheet = ShareImage.make(model: splitYears, accent: accent)?.png
+        check(splitSheet.map(pixelSize) == CGSize(width: 2400, height: 1800)
+              && splitSheet == ShareCardView(model: splitYears, accent: accent, layoutOverride: .tallPanel)?.png(accent: accent),
+              "a split Month card is a 2400 × 1800 PNG in the tall panel")
+        splitYears.setSplit(nil, for: splitYears.selected)
+        ShareImage.cleanUp()
+        var splitNamed: [String] = []
+        for statistic in Statistic.standard {
+            for split in statistic.splits {
+                let shown = await model(folderId, folder.name, sample: false, statistic, range: nil)
+                await shown.applySplit(split, for: statistic)
+                for text in shown.shareCard()?.texts ?? [] where text.contains("Invented trips") || text.contains("/") {
+                    splitNamed.append("\(statistic.id) by \(split.id): \(text)")
+                }
+                shown.setSplit(nil, for: statistic)
+            }
+        }
+        check(splitNamed.isEmpty, "no split card of the folder names it or a path \(splitNamed)")
         // The image, the clipboard and the file.
         let cameras = await model(sampleId, "Sample", sample: true, Statistic.standard.first { $0.id == "cameras" }!, range: nil)
         guard let image = ShareImage.make(model: cameras, accent: accent) else {

@@ -43,6 +43,9 @@ public struct ShareCard: Sendable, Hashable {
     public let total: Int
     /// The card's layout, from the statistic (M19-02).
     public let layout: Layout
+    /// The list rows folded into the card's own "Smaller items" (M20-06), for its strip
+    /// and "mostly" line; none when the card folds nothing.
+    public let foldedKeys: [String]
 
     /// - Parameters:
     ///   - statistic: the statistic as drawn (Years by month for a short range).
@@ -50,18 +53,22 @@ public struct ShareCard: Sendable, Hashable {
     ///   - span: the months covered, from `span(of:in:)`; `nil` when nothing is dated.
     ///   - isRange: a range is set, so the span reads as months rather than years.
     ///   - isPartial: a first scan is still filling the numbers in.
+    ///   - split: the split on, named last in the context line: "SPLIT BY LENS" (M20-06).
     public init(statistic: Statistic, summary: StatisticSummary, span: ClosedRange<Month>?,
-                isRange: Bool, isSample: Bool, isPartial: Bool = false, lens: String? = nil) {
+                isRange: Bool, isSample: Bool, isPartial: Bool = false, lens: String? = nil, split: Split? = nil) {
         headline = statistic.headline
         var parts: [String] = []
         if isSample { parts.append("Sample library") }
         let count = summary.total
         parts.append("\(count.formatted()) \(count == 1 ? "photo" : "photos")\(isPartial ? " so far" : "")")
         if let span { parts.append(Self.timeText(span, months: isRange)) }
+        if let split { parts.append("Split by \(split.name)") }
         context = parts.joined(separator: " · ")
         self.lens = lens
         rows = statistic.fillsYearGaps ? Self.largest(of: summary.listRows)
             : Self.rows(from: summary.listRows, total: summary.total)
+        foldedKeys = !statistic.fillsYearGaps && summary.listRows.count > Self.rowLimit + 1
+            ? summary.listRows.dropFirst(Self.rowLimit).map(\.key) : []
         chartRows = summary.chartRows
         total = summary.total
         layout = Layout(for: statistic)

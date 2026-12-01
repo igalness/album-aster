@@ -249,3 +249,62 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
         }
     }
 }
+
+/// M20-06: the split on the share image. The context line names it, the rows carry
+/// their strip and "mostly" line, and every number agrees with every other.
+@Suite struct SplitShareCardTests {
+    @Test(arguments: [nil, DateRange(first: month("2019-03"), last: month("2021-08")),
+                      DateRange(first: month("2022-01"), last: month("2023-06"))])
+    func everyNumberAgrees(range: DateRange?) throws {
+        let store = try MediaStore.inMemory()
+        let sampleId = try store.importSource(SampleSource()).sourceId
+        let filters = FilterSet(sourceIds: [sampleId], dateRange: range)
+        let statistics = Statistics(store: store)
+        let histogram = try statistics.monthHistogram(filters: filters)
+        for statistic in Statistic.standard {
+            for split in statistic.splits {
+                let what = "\(statistic.id) by \(split.id)"
+                let (shown, summary) = try screenSummary(statistic, chart: .bar, store: store, filters: filters)
+                let dimension = shown.dimension.id == Dimension.month.id ? Dimension.month : statistic.dimension(lens: nil)
+                let counts = try statistics.splitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters)
+                let order = try statistics.seriesOrder(statistic.dimension, by: split.dimension, filters: filters)
+                let counted = shown.dimension.id == Dimension.month.id ? shown : shown.withDimension(dimension)
+                let splitSummary = SplitSummary(statistic: counted, summary: summary, counts: counts, order: order, split: split)
+                let card = ShareCard(statistic: shown, summary: summary, span: ShareCard.span(of: range, in: histogram),
+                                     isRange: range != nil, isSample: true, split: split)
+                #expect(card.context.hasSuffix(" · Split by \(split.name)"), "\(what): \(card.context)")
+                #expect(card.texts.contains { $0.contains("Split by \(split.name)") })
+                // The bars add up to the count in the context line, and each bar's segments to the bar.
+                #expect(card.chartRows.reduce(0) { $0 + $1.value } == card.total, "\(what)")
+                #expect(card.context.contains(card.total.formatted()), "\(what)")
+                for row in card.chartRows {
+                    #expect(splitSummary.segments(for: row).reduce(0) { $0 + $1.value } == row.value, "\(what): \(row.label)")
+                }
+                // Each row's strip adds up to its count; the fold's is the sum of what it folds.
+                for row in card.rows {
+                    let keys = row.key == SummaryRow.otherKey && !card.foldedKeys.isEmpty ? card.foldedKeys : [row.key]
+                    let strip = splitSummary.listSegments(combining: keys)
+                    #expect(strip.reduce(0) { $0 + $1.value } == row.value, "\(what): \(row.label)")
+                    let mostly = splitSummary.mostly(combining: keys)
+                    #expect(row.value == 0 || mostly != nil, "\(what): \(row.label)")
+                    if let mostly { #expect(mostly.value <= row.value, "\(what): \(row.label)") }
+                }
+                // The folded keys are the list rows the card does not show on their own.
+                let folds = !statistic.fillsYearGaps && summary.listRows.count > ShareCard.rowLimit + 1
+                #expect(card.foldedKeys == (folds ? summary.listRows.dropFirst(ShareCard.rowLimit).map(\.key) : []), "\(what)")
+            }
+        }
+    }
+
+    /// A card with no split says nothing of one.
+    @Test func noSplitNoMention() throws {
+        let store = try MediaStore.inMemory()
+        let sampleId = try store.importSource(SampleSource()).sourceId
+        let filters = FilterSet(sourceIds: [sampleId])
+        let histogram = try Statistics(store: store).monthHistogram(filters: filters)
+        let (shown, summary) = try screenSummary(Statistic.standard[1], chart: .bar, store: store, filters: filters)
+        let card = ShareCard(statistic: shown, summary: summary, span: ShareCard.span(of: nil, in: histogram), isRange: false, isSample: true)
+        #expect(!card.context.contains("Split"))
+    }
+}
+

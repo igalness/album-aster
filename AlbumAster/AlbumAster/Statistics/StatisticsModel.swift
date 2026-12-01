@@ -884,7 +884,9 @@ final class StatisticsModel {
         return ShareCard(statistic: shown(selected), summary: summary,
                          span: ShareCard.span(of: countedRange, in: histogram), isRange: countedRange != nil,
                          isSample: isSample, isPartial: isPartial,
-                         lens: selected.id == "focalLengths" ? lens : nil)
+                         lens: selected.id == "focalLengths" ? lens : nil,
+                         // M20-06: a split card names its split, once it is counted for the bars showing.
+                         split: splitSummary(for: selected)?.split)
     }
 
     /// The Share image button works: the statistic showing has something to draw.

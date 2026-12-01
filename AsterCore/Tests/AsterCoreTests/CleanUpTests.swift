@@ -259,3 +259,53 @@ private func counts(_ groups: [GroupCount]) -> [String: Int] {
         }
     }
 }
+
+// MARK: speed (M19-01)
+
+/// Phone cameras re-counted in about 116 ms on a phone-heavy range, against 15
+/// to 30 ms for the other statistics (M14): the phone rule ran in full on every
+/// phone photo. Its inputs repeat heavily, so it is worked out once per input.
+@Suite struct PhoneCameraSpeedTests {
+    @Test func phoneCameraIsWorkedOutOncePerDistinctInput() throws {
+        // A model no other test uses, so the count is this test's alone.
+        let model = "iPhone 13 Speedtest"
+        let lenses: [(String, Double)] = [
+            ("\(model) back dual wide camera 5.1mm f/1.6", 5.1),
+            ("\(model) back dual wide camera 1.54mm f/2.4", 1.54),
+            ("\(model) front camera 2.71mm f/2.2", 2.71),
+        ]
+        let items = (0..<600).map { index -> MediaItem in
+            var item = MediaItem(sourceItemId: "p\(index)", kind: .photo)
+            item.makeRaw = "Apple"
+            item.modelRaw = model
+            (item.lens, item.focalLength) = lenses[index % lenses.count]
+            return item
+        }
+        let store = try MediaStore.inMemory()
+        try store.importSource(ListSource(location: "speed", items: items))
+        let statistics = Statistics(store: store)
+        let first = try statistics.groupedCounts(.phoneCamera)
+        let again = try statistics.groupedCounts(.phoneCamera)
+        #expect(first == again)
+        #expect(Dictionary(uniqueKeysWithValues: first.map { ($0.key, Int($0.value)) })
+            == ["backMain": 200, "backUltraWide": 200, "front": 200])
+        // 1,200 rows counted, three distinct inputs: the rule ran three times.
+        #expect(CleanUpFunctions.phoneCameraWorkedOut(model: model) == 3)
+    }
+
+    @Test func rememberedAnswerIsTheRulesAnswer() {
+        let cases: [(String?, String?, String?, Double?)] = [
+            ("Apple", "iPhone 12 Pro", "iPhone 12 Pro back triple camera 6mm f/2", 6),
+            ("Apple", "iPhone 15 Pro", "iPhone 15 Pro back triple camera 6.86mm f/1.78", 6.86),
+            ("Apple", "iPhone 15 Pro", nil, 6.86),
+            ("Canon", "Canon EOS R6", "RF24-105mm F4 L IS USM", 50),
+            (nil, nil, nil, nil),
+        ]
+        for (make, model, lens, focal) in cases {
+            for _ in 0..<2 {
+                #expect(CleanUpFunctions.phoneCamera(make: make, model: model, lens: lens, focalLength: focal)
+                    == CleanUp.phoneCamera(make: make, model: model, lens: lens, focalLength: focal))
+            }
+        }
+    }
+}

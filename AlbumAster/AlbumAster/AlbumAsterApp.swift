@@ -162,6 +162,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M19-01: the same re-count timing on an invented store the size of a large real one
+        // (about 88,000 photos over three sources), never anyone's own photos. Isolated runs only;
+        // with -keepIsolated the invented store is made once and reused.
+        if arguments.contains("-timeLargeStore"), LaunchEnvironment.isolated {
+            Task.detached { [store = library.store] in
+                let start = ContinuousClock.now
+                try? LargeInventedSource.addAll(to: store)
+                let photos = ((try? store.sources()) ?? []).reduce(0) { $0 + ((try? store.itemCount(inSource: $1.id, kind: .photo)) ?? 0) }
+                FileHandle.standardError.write(Data("Album Aster: invented store, \(photos) photos, ready in \(ContinuousClock.now - start)\n".utf8))
+                FileHandle.standardError.write(Data("Album Aster: re-count All sources\n\(StatisticsModel.timeRecounts(store: store, sourceId: nil))\n".utf8))
+                exit(0)
+            }
+            return
+        }
         // M15-07: the UI test's flow without the UI (isolated runs only): the sample and a folder
         // of invented photos; the folder gets a stack and the sample none; the switch off leaves
         // nothing on disk; on again picks a new set. Prints PASS or FAIL, then quits.

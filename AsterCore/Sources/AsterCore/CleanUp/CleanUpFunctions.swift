@@ -44,6 +44,31 @@ enum CleanUpFunctions {
     }
     private static func double(_ value: DatabaseValue) -> Double? { Double.fromDatabaseValue(value) }
 
+    /// One phone photo's inputs to the phone camera rule.
+    private struct PhoneInput: Hashable { let make: String?, model: String?, lens: String?, focalLength: Double? }
+    private static let phoneCameraCache = Mutex<[PhoneInput: PhoneCamera?]>([:])
+    /// How often the rule itself ran, per model: for checking it runs once per input.
+    private static let phoneCameraRuns = Mutex<[String: Int]>([:])
+
+    /// Which camera of a phone took the photo (`CleanUp.phoneCamera`), worked
+    /// out once per distinct input (M19-01). A library has a few hundred
+    /// distinct inputs and tens of thousands of phone photos; the rule in full
+    /// on every row made Phone cameras four times slower to re-count than the
+    /// other statistics.
+    static func phoneCamera(make: String?, model: String?, lens: String?, focalLength: Double?) -> PhoneCamera? {
+        let input = PhoneInput(make: make, model: model, lens: lens, focalLength: focalLength)
+        if let hit = phoneCameraCache.withLock({ $0[input] }) { return hit }
+        // Not a phone: no need to read the lens. The make and model are worked out once already.
+        let camera = info(make: make, model: model).deviceClass.isPhone
+            ? CleanUp.phoneCamera(make: make, model: model, lens: lens, focalLength: focalLength) : nil
+        phoneCameraCache.withLock { $0[input] = .some(camera) }
+        phoneCameraRuns.withLock { $0[model ?? "", default: 0] += 1 }
+        return camera
+    }
+
+    /// How often the phone camera rule ran for `model` (tests).
+    static func phoneCameraWorkedOut(model: String) -> Int { phoneCameraRuns.withLock { $0[model] ?? 0 } }
+
     static let all: [DatabaseFunction] = [
         DatabaseFunction("aster_brand", argumentCount: 2, pure: true) { v in
             info(make: string(v[0]), model: string(v[1])).brand
@@ -72,7 +97,7 @@ enum CleanUpFunctions {
             lensName(string(v[0]))
         },
         DatabaseFunction("aster_phone_camera", argumentCount: 4, pure: true) { v in
-            CleanUp.phoneCamera(make: string(v[0]), model: string(v[1]), lens: string(v[2]), focalLength: double(v[3]))?.rawValue
+            phoneCamera(make: string(v[0]), model: string(v[1]), lens: string(v[2]), focalLength: double(v[3]))?.rawValue
         },
     ]
 

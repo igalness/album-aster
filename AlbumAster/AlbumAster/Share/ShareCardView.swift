@@ -20,17 +20,13 @@ struct ShareCardView: View {
     let colors: [String: Color]
     var lensBrands: [String: String] = [:]
     var lensCropFactor: Double?
-    var layout: Layout = .standard
+    /// Review renders only: another layout than the card's own (M17-00).
+    var layoutOverride: Layout?
 
-    /// Where the chart panel sits (M17-00). The app ships `.standard`; `.tallPanel`
-    /// is rendered beside it for Igal to choose from.
-    enum Layout {
-        /// The headline across the top, the list and the panel side by side under it.
-        case standard
-        /// The panel runs the card's full height on the right, from the top
-        /// margin to the footer rule; the headline and the list share the left.
-        case tallPanel
-    }
+    typealias Layout = ShareCard.Layout
+    /// The card's layout, chosen from the statistic in the core (M19-02): the tall
+    /// panel for Years and Years by month, the standard layout for every other card.
+    var layout: Layout { layoutOverride ?? card.layout }
 
     @Environment(\.accentColors) private var accent
 
@@ -151,7 +147,7 @@ struct ShareCardView: View {
 extension ShareCardView {
     /// The card of the statistic showing on `model`, in the screen's colours;
     /// `nil` when the statistic has nothing to draw.
-    @MainActor init?(model: StatisticsModel, accent: AccentColors, layout: Layout = .standard) {
+    @MainActor init?(model: StatisticsModel, accent: AccentColors, layoutOverride: Layout? = nil) {
         guard let card = model.shareCard(), let summary = model.summary(for: model.selected) else { return nil }
         let statistic = model.shown(model.selected)
         let style = model.chartStyle(for: model.selected)
@@ -160,7 +156,7 @@ extension ShareCardView {
         let colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
         self.init(card: card, statistic: statistic, style: style, colors: colors,
-                  lensBrands: model.lensBrands, lensCropFactor: model.lensCropFactor, layout: layout)
+                  lensBrands: model.lensBrands, lensCropFactor: model.lensCropFactor, layoutOverride: layoutOverride)
     }
 
     /// The card as a 2400 × 1800 PNG.

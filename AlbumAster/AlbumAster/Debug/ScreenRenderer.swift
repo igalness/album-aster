@@ -553,6 +553,13 @@ enum ScreenRenderer {
         return screens
     }
 
+    /// Everything rendered for M19: every share card in the layout the app gives it
+    /// (M19-02: Years and Years by month in the tall panel).
+    static func m19Screens() async -> [Screen] {
+        guard let make = sampleModels("m19") else { return [] }
+        return await cardScreens(model: make)
+    }
+
     /// M17-02 at the smallest window, from the sample and invented photos: every tile
     /// drawn as if the pointer were over it, and the arrow keys' selection on the folder.
     static func gridStateScreens() async -> [Screen] {
@@ -578,8 +585,9 @@ enum ScreenRenderer {
         let cyan = AccentColors(rgb: AccentChoice.default.rgb)
         var screens: [Screen] = []
         func card(_ name: String, _ model: StatisticsModel, accent: AccentColors = cyan, b: Bool = false) {
-            for layout in b && variants ? [ShareCardView.Layout.standard, .tallPanel] : [.standard] {
-                guard let view = ShareCardView(model: model, accent: accent, layout: layout) else { continue }
+            // M19-02: with no variants each card in the layout the app gives it; with them (M17), both.
+            for layout in b && variants ? [ShareCardView.Layout.standard, .tallPanel] : [nil] {
+                guard let view = ShareCardView(model: model, accent: accent, layoutOverride: layout) else { continue }
                 let card = view.card
                 let file = layout == .tallPanel ? "\(name)-b" : name
                 FileHandle.standardError.write(Data("card \(file): \(card.context) · \(card.rows.count) rows · chart total \(card.total)\n".utf8))

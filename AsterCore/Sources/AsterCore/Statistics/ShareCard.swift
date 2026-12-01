@@ -10,6 +10,21 @@ public struct ShareCard: Sendable, Hashable {
     /// Rows of the list on the card before the rest fold into "Smaller items".
     public static let rowLimit = 6
 
+    /// Where the card's chart panel sits (M17-00, chosen per statistic in M19-02).
+    public enum Layout: Sendable, Hashable {
+        /// The headline across the top, the list and the panel side by side under it.
+        case standard
+        /// The panel runs the card's full height on the right; the headline and the
+        /// list share the left. A timeline's bars get about half again the height.
+        case tallPanel
+
+        /// The one place a card's layout is chosen: the timelines (Years, and Years
+        /// by month) take the tall panel, every other statistic the standard layout.
+        public init(for statistic: Statistic) {
+            self = statistic.fillsYearGaps ? .tallPanel : .standard
+        }
+    }
+
     /// The statistic's headline as on screen, under "Photos by": "Camera", or "Month" for Years by month.
     public let headline: String
     /// The photo count and the time covered: "4,212 photos · MAR 2019 – AUG 2021",
@@ -26,6 +41,8 @@ public struct ShareCard: Sendable, Hashable {
     public let chartRows: [SummaryRow]
     /// Photos in the chart: the pie's centre and what the shares are of.
     public let total: Int
+    /// The card's layout, from the statistic (M19-02).
+    public let layout: Layout
 
     /// - Parameters:
     ///   - statistic: the statistic as drawn (Years by month for a short range).
@@ -47,6 +64,7 @@ public struct ShareCard: Sendable, Hashable {
             : Self.rows(from: summary.listRows, total: summary.total)
         chartRows = summary.chartRows
         total = summary.total
+        layout = Layout(for: statistic)
     }
 
     /// The list's rows for the card: the first `rowLimit`, then one "Smaller

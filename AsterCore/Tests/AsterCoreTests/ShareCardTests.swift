@@ -218,3 +218,34 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
         #expect(card.total == summary.total && card.total > 0)
     }
 }
+
+/// M19-02: the card's layout is chosen from the statistic, in one place: the
+/// tall chart panel (layout B) for the timelines, Years and Years by month;
+/// the standard layout for every other card.
+@Suite struct ShareCardLayoutTests {
+    @Test(arguments: [nil, DateRange(first: month("2019-03"), last: month("2021-08")),
+                      DateRange(first: month("2022-01"), last: month("2023-06"))])
+    func timelinesUseTheTallPanel(range: DateRange?) throws {
+        let store = try MediaStore.inMemory()
+        let sampleId = try store.importSource(SampleSource()).sourceId
+        let filters = FilterSet(sourceIds: [sampleId], dateRange: range)
+        var seen: Set<String> = []
+        for statistic in Statistic.standard {
+            for chart in statistic.charts {
+                let (shown, summary) = try screenSummary(statistic, chart: chart, store: store, filters: filters)
+                let card = ShareCard(statistic: shown, summary: summary, span: nil, isRange: range != nil, isSample: true)
+                let timeline = statistic.id == "years"
+                #expect(card.layout == (timeline ? .tallPanel : .standard), "\(shown.headline) \(chart)")
+                seen.insert(shown.headline)
+            }
+        }
+        // The short range draws Years by month, headed "Month".
+        #expect(seen.contains(range == nil ? "Year" : range!.last == month("2023-06") ? "Month" : "Year"))
+    }
+
+    @Test func theLayoutIsTheStatistics() {
+        for statistic in Statistic.standard + [Statistic.standard.first { $0.id == "years" }!.byMonth()] {
+            #expect(ShareCard.Layout(for: statistic) == (statistic.fillsYearGaps ? .tallPanel : .standard), "\(statistic.headline)")
+        }
+    }
+}

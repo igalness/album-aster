@@ -3,6 +3,10 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m19" it renders every share card in the layout the app gives it
+# (<output folder>/cards/; Years and Month in the tall panel, M19-02), and the
+# split charts at 2880 x 1800 and at the minimum window, from the sample.
+#
 # With "m17" it renders the share cards again (M17-00), with layout B of four
 # of them as card-…-b.png, and the store screenshots.
 #

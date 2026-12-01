@@ -57,6 +57,8 @@ enum ShareImageCheck {
                     same = same && card.rows.reduce(0) { $0 + $1.value } == summary.total
                     for (index, row) in card.rows.enumerated() where !row.isOther { same = same && row == summary.listRows[index] }
                 }
+                // M19-02: Years and Years by month take the tall panel, every other card the standard layout.
+                same = same && card.layout == (statistic.id == "years" ? .tallPanel : .standard)
                 // The count is the chart's total, what the shares are of (M17-00).
                 same = same && card.context.hasPrefix("Sample library · \(summary.total.formatted()) photos")
                 if !same { check(false, "\(what): the card's numbers are the screen's (\(card.context))") }
@@ -64,6 +66,16 @@ enum ShareImageCheck {
             }
         }
         check(compared == 24, "the card's numbers are the screen's for 8 statistics × 3 ranges (\(compared) compared)")
+        // M19-02: the sheet's image (its preview, Copy, Share and drag-out all hand out these
+        // bytes) is the card in its own layout: Years by month in the tall panel, Cameras standard.
+        for (id, range, layout) in [("years", ranges[2], ShareCard.Layout.tallPanel), ("years", nil, .tallPanel), ("cameras", nil, .standard)] {
+            let shown = await model(sampleId, "Sample", sample: true, Statistic.standard.first { $0.id == id }!, range: range)
+            let sheet = ShareImage.make(model: shown, accent: accent)?.png
+            let expected = ShareCardView(model: shown, accent: accent, layoutOverride: layout)?.png(accent: accent)
+            let other = ShareCardView(model: shown, accent: accent, layoutOverride: layout == .tallPanel ? .standard : .tallPanel)?.png(accent: accent)
+            check(sheet != nil && sheet == expected && sheet != other, "the share image of \(shown.shown(shown.selected).headline) is drawn in \(layout)")
+        }
+        ShareImage.cleanUp()
         // A folder can be called anything: its card never names it or its path.
         var named: [String] = []
         for statistic in Statistic.standard {

@@ -62,10 +62,10 @@ public struct Statistics: Sendable {
     }
 
     /// The parts of a `FilterSet` a query honours.
-    private enum Part { case sources, mediaKinds, lens, dateRange }
+    enum Part { case sources, mediaKinds, lens, dateRange }
 
     /// SQL conditions over `media_item m` for `parts` of `filters`, with their arguments.
-    private func sqlConditions(_ filters: FilterSet, _ parts: Set<Part>) -> ([String], [any DatabaseValueConvertible]) {
+    func sqlConditions(_ filters: FilterSet, _ parts: Set<Part>) -> ([String], [any DatabaseValueConvertible]) {
         var conditions: [String] = []
         var arguments: [any DatabaseValueConvertible] = []
         if parts.contains(.sources), let sourceIds = filters.sourceIds {

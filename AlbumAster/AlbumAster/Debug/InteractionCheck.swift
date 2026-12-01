@@ -332,7 +332,8 @@ enum SplitChecks {
         await pick("split.lensName")
         C.check(await C.wait { C.exists("statistics.legend") }, "Split by Lens: the legend shows")
         C.check(splitLabel == "Split by Lens", "the control reads Split by Lens (\(splitLabel))")
-        C.check(C.containsText("Other lenses") && C.containsText("Unknown lens"), "the legend names Other lenses and Unknown lens")
+        // M20-00b: Cameras by Lens takes each bar's own: the legend names ranks, then the leftovers.
+        C.check(C.containsText("Most used") && C.containsText("Unknown lens"), "the legend names Most used and Unknown lens")
         C.check(C.containsText("Bar chart of photos by camera, split by lens"), "the bars are split by lens")
         C.check(C.element("chart.pie").map { !C.isEnabled($0) } ?? false, "with a split, Pie is disabled")
         // Escape closes the open list first; the screen stays.
@@ -355,13 +356,52 @@ enum SplitChecks {
         await pick("split.none")
         C.check(await C.wait { C.isSelected("chart.pie") && C.containsText("Donut chart") }, "None draws the pie again")
 
+        // M20-03: View › Split By, on the real window.
+        await C.key(.character("2"), .command)
+        _ = await C.wait(timeout: 2) { C.isSelected("statistic.cameras") }
+        C.check(splitMenuTitles() == ["None", "Lens", "Country"], "View › Split By lists None, Lens, Country on Cameras (\(splitMenuTitles()))")
+        C.check(splitMenuEnabled() && ticked() == "None", "View › Split By is enabled, None ticked (\(ticked() ?? "-"))")
+        chooseInMenu("Lens")
+        C.check(await C.wait { C.exists("statistics.legend") && C.containsText("split by lens") }, "View › Split By › Lens splits the chart")
+        C.check(await C.wait(timeout: 2) { ticked() == "Lens" }, "View › Split By ticks Lens (\(ticked() ?? "-"))")
+        chooseInMenu("None")
+        C.check(await C.wait { !C.exists("statistics.legend") }, "View › Split By › None removes the split")
+        C.check(splitMenuKeys().isEmpty, "View › Split By has no key equivalents \(splitMenuKeys())")
+
         // Focal lengths has no Split by.
         await C.key(.character("6"), .command)
         _ = await C.wait(timeout: 2) { C.isSelected("statistic.focalLengths") }
         C.check(!C.exists("statistics.split"), "Focal lengths has no Split by control")
+        C.check(!splitMenuEnabled(), "View › Split By is disabled on Focal lengths")
         await C.press("back")
         _ = await C.wait { !C.exists("back") }
         await C.settle(400)
+        C.check(!splitMenuEnabled(), "View › Split By is disabled on the grid")
+    }
+
+    /// M20-03: the View menu's Split By submenu, brought up to date as opening it would.
+    static func splitMenu() -> NSMenuItem? {
+        StatisticsChecks.refreshViewMenu()
+        let item = StatisticsChecks.menuItem("Split By")
+        if let submenu = item?.submenu {
+            submenu.delegate?.menuNeedsUpdate?(submenu)
+            submenu.update()
+        }
+        return item
+    }
+    /// Usable: AppKit keeps an item with a submenu enabled, so it counts as disabled when every item in it is.
+    static func splitMenuEnabled() -> Bool {
+        guard let item = splitMenu(), item.isEnabled else { return false }
+        return item.submenu?.items.contains(where: \.isEnabled) ?? false
+    }
+    static func splitMenuTitles() -> [String] { (splitMenu()?.submenu?.items ?? []).map(\.title) }
+    static func splitMenuKeys() -> [String] { (splitMenu()?.submenu?.items ?? []).map(\.keyEquivalent).filter { !$0.isEmpty } }
+    static func ticked() -> String? { splitMenu()?.submenu?.items.first { $0.state == .on }?.title }
+    static func chooseInMenu(_ title: String) {
+        guard let menu = splitMenu()?.submenu, let index = menu.items.firstIndex(where: { $0.title == title }) else {
+            return C.check(false, "View › Split By has \(title)")
+        }
+        menu.performActionForItem(at: index)
     }
 }
 

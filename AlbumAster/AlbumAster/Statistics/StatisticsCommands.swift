@@ -36,6 +36,12 @@ struct StatisticsCommands {
         if statistic.charts.contains(other) { model.setChartStyle(other, for: statistic) }
     }
 
+    /// M20-03: the splits the statistic showing allows (none on Focal lengths), the one
+    /// chosen, and choosing one.
+    var splits: [Split] { selected.splits }
+    var split: Split? { model.split(for: selected) }
+    func setSplit(_ split: Split?) { model.setSplit(split, for: selected) }
+
     /// A date range is set.
     var canResetRange: Bool { model.dateRange != nil }
     func resetRange() { model.resetRange() }
@@ -78,6 +84,15 @@ struct ViewCommands: Commands {
             Button("Switch Pie and Bars") { commands?.toggleChart() }
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(commands?.canToggleChart != true)
+            // M20-03: None and the statistic's splits, the current one ticked. No key
+            // equivalent. Disabled with the other items, and on Focal lengths.
+            // AppKit enables an item with a submenu whenever it updates the menu, so the
+            // items inside are disabled too: on the grid and on Focal lengths only None shows, greyed.
+            Menu("Split By") {
+                splitItem("None", nil)
+                ForEach(commands?.splits ?? []) { split in splitItem(split.name, split) }
+            }
+            .disabled(commands?.splits.isEmpty != false)
             Button("Reset Date Range") { commands?.resetRange() }
                 .keyboardShortcut("0", modifiers: .command)
                 .disabled(commands?.canResetRange != true)
@@ -93,5 +108,10 @@ struct ViewCommands: Commands {
                 .disabled(commands?.canShare != true)
             Divider()
         }
+    }
+
+    private func splitItem(_ title: String, _ split: Split?) -> some View {
+        Toggle(title, isOn: Binding(get: { commands != nil && commands?.split == split }, set: { if $0 { commands?.setSplit(split) } }))
+            .disabled(commands?.splits.isEmpty != false)
     }
 }

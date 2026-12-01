@@ -30,6 +30,8 @@ final class StatisticsModel {
     }
     /// The key under the pointer, in the list or the chart.
     var hoveredKey: String?
+    /// The split segment or legend item under the pointer (M20-02).
+    var hoveredSegment: HoveredSegment?
     /// A range handle has keyboard focus (M17-03): the arrows and the first Escape are its.
     var handleFocused = false
     /// The lens list is open (M17-03): the first Escape closes it.

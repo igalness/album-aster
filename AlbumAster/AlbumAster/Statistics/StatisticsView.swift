@@ -55,7 +55,10 @@ struct StatisticsView: View {
         .foregroundStyle(Theme.ink)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.selected)
         .task { await model.loadIfNeeded() }
-        .onChange(of: model.selected) { model.hoveredKey = nil }
+        .onChange(of: model.selected) {
+            model.hoveredKey = nil
+            model.hoveredSegment = nil
+        }
         .sheet(item: $share) { image in
             ShareImageSheet(share: image) { share = nil }
         }
@@ -368,16 +371,23 @@ private struct StatisticList: View {
                 ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
                         lensBrand: model.lensBrands[row.key], hovered: isHovered(row), split: splitLine(row, hover: true))
                     .onHover { inside in
+                        // A list row lights its whole bar (M20-02).
+                        model.hoveredSegment = nil
                         if inside { model.hoveredKey = row.key } else if model.hoveredKey == row.key { model.hoveredKey = nil }
                     }
             }
         }
     }
 
-    /// A row's strip and second line with a split on (M20-01).
+    /// A row's strip and second line with a split on (M20-01). While a segment of the
+    /// row's own bar is hovered, the line gives that segment's numbers (M20-02).
     private func splitLine(_ row: SummaryRow, hover: Bool) -> ListRow.SplitLine? {
         guard let split else { return nil }
-        return ListRow.SplitLine(row: row, split: split, colors: splitColors)
+        var hovered: SplitSummary.Segment?
+        if hover, let segment = model.hoveredSegment, model.hoveredKey == row.key {
+            hovered = split.segments(for: row).first { $0.series == segment.series && $0.value > 0 }
+        }
+        return ListRow.SplitLine(row: row, split: split, colors: splitColors, hovered: hovered)
     }
 
     /// A list row lights for its own key, and "Smaller items" for any folded key.
@@ -512,14 +522,20 @@ struct ListRow: View {
     /// M20-01: with a split on, the row's strip and its second line.
     var split: SplitLine?
 
-    /// A row's split: its segments' colours in stack order, and its second line, the "mostly" line.
+    /// A row's split: its segments' colours in stack order, and its second line, the
+    /// "mostly" line or, while one of its bar's segments is hovered, that segment's numbers.
     struct SplitLine {
         let strip: [(color: Color, value: Int)]
         let text: String?
 
-        init(row: SummaryRow, split: SplitSummary, colors: [String: Color], mostly: SplitSummary.Mostly? = nil) {
+        /// - Parameters:
+        ///   - hovered: the segment of this row's bar under the pointer, if any.
+        init(row: SummaryRow, split: SplitSummary, colors: [String: Color], hovered: SplitSummary.Segment? = nil,
+             mostly: SplitSummary.Mostly? = nil) {
             strip = split.listSegments(for: row).filter { $0.value > 0 }.map { (colors[$0.series] ?? Theme.ink, $0.value) }
-            if let mostly = mostly ?? split.mostly[row.key] {
+            if let hovered {
+                text = "\(hovered.label) · \(hovered.value.formatted()) · \(Self.percent(hovered.value, of: row.value))"
+            } else if let mostly = mostly ?? split.mostly[row.key] {
                 text = mostly.key == nil ? "\(mostly.label) · 100%"
                     : "Mostly \(mostly.label) · \(Self.percent(mostly.value, of: row.value))"
             } else {
@@ -626,7 +642,10 @@ private struct ChartPanel: View {
                 }
             }
             // The legend under the top controls, at most two lines (M19-04).
-            if let split, summary.total > 0 { SplitLegend(split: split, colors: splitColors) }
+            if let split, summary.total > 0 {
+                SplitLegend(split: split, colors: splitColors,
+                            hovered: Binding(get: { model.hoveredSegment }, set: { model.hoveredSegment = $0 }))
+            }
             chart.frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack(alignment: .bottom) {
                 Text(String(format: "%02d", statistic.number)).font(Typography.display(44))
@@ -678,7 +697,8 @@ private struct ChartPanel: View {
                 hoveredKey: Binding(get: { model.hoveredKey }, set: { model.hoveredKey = $0 }),
                 lensCropFactor: model.lensCropFactor,
                 lensPicked: statistic.id == "focalLengths" && model.lens != nil,
-                split: style == .bar ? split : nil, splitColors: splitColors, splitTextColors: splitTextColors
+                split: style == .bar ? split : nil, splitColors: splitColors, splitTextColors: splitTextColors,
+                hoveredSegment: Binding(get: { model.hoveredSegment }, set: { model.hoveredSegment = $0 })
             ))
         }
     }
@@ -965,6 +985,8 @@ struct SplitButtonBounds: PreferenceKey {
 struct SplitLegend: View {
     let split: SplitSummary
     let colors: [String: Color]
+    /// M20-02: hovering an item lights its series (or its rank) in every bar.
+    var hovered: Binding<HoveredSegment?> = .constant(nil)
     var fontSize: CGFloat = 11
 
     /// Two lines of items.
@@ -982,6 +1004,11 @@ struct SplitLegend: View {
                                 .lineLimit(1).fixedSize()
                         }
                         .opacity(series.total == 0 ? 0.4 : 1)
+                        .contentShape(Rectangle())
+                        .onHover { inside in
+                            if inside { hovered.wrappedValue = HoveredSegment(series: series.id, row: nil) }
+                            else if hovered.wrappedValue?.series == series.id { hovered.wrappedValue = nil }
+                        }
                         .accessibilityElement(children: .combine)
                     }
                 }

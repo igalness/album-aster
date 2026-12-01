@@ -25,6 +25,9 @@ struct ChartInput {
     var splitColors: [String: Color] = [:]
     /// M20-00: the text colour on each series' fill, by the accent rule.
     var splitTextColors: [String: Color] = [:]
+    /// M20-02: what segment the pointer is over: its series, and with each bar's own the
+    /// bar too (a rank lit in that bar only). A legend item lights its series in every bar.
+    var hoveredSegment: Binding<HoveredSegment?> = .constant(nil)
 
     /// One stacked segment of a bar, from `start` to `end` on the value axis.
     struct Piece: Identifiable {
@@ -54,6 +57,24 @@ struct ChartInput {
         }
     }
 
+    /// Whether a segment is lit: with a segment or legend item hovered, only its series
+    /// (in its bar only, for a rank of each bar's own hovered in the chart); else as its bar.
+    func isLit(_ piece: Piece, in row: SummaryRow) -> Bool {
+        guard let hovered = hoveredSegment.wrappedValue else { return isLit(row.key) }
+        return piece.id == hovered.series && (hovered.row == nil || hovered.row == row.key)
+    }
+
+    /// The segment a value on the value axis falls in, in a bar; `nil` past the bar's end.
+    func piece(of row: SummaryRow, at value: Double) -> Piece? {
+        guard value >= 0 else { return nil }
+        return pieces(row, gap: 0).first { value >= $0.start && value <= $0.end }
+    }
+
+    /// What hovering `piece` of `row` lights (M20-02).
+    func hover(_ piece: Piece, of row: SummaryRow) -> HoveredSegment {
+        HoveredSegment(series: piece.id, row: split?.rule == .eachBarsOwn ? row.key : nil)
+    }
+
     /// Whether `key` is lit by the current hover (everything is lit with no hover).
     func isLit(_ key: String) -> Bool {
         guard let hovered = hoveredKey.wrappedValue else { return true }
@@ -63,6 +84,15 @@ struct ChartInput {
     }
 
     func color(_ row: SummaryRow) -> Color { colors[row.key] ?? Theme.panelInk }
+}
+
+/// The split segment under the pointer, or the legend item (M20-02).
+struct HoveredSegment: Hashable {
+    /// The series id: a value with shared series, a rank with each bar's own.
+    let series: String
+    /// The bar, when only that bar's segment is lit (a rank of each bar's own hovered
+    /// in the chart); `nil` lights the series in every bar.
+    let row: String?
 }
 
 /// A registered way to draw a statistic. Adding a chart kind is one new
@@ -181,11 +211,18 @@ private struct BarChartView: View {
                             guard case .active(let point) = phase, let plot = proxy.plotFrame.map({ geometry[$0] }),
                                   plot.contains(point) else {
                                 input.hoveredKey.wrappedValue = nil
+                                if input.hoveredSegment.wrappedValue != nil { input.hoveredSegment.wrappedValue = nil }
                                 return
                             }
                             let local = CGPoint(x: point.x - plot.minX, y: point.y - plot.minY)
                             let key: String? = horizontal ? proxy.value(atY: local.y) : proxy.value(atX: local.x)
                             input.hoveredKey.wrappedValue = key
+                            // M20-02: on a split bar, the segment under the pointer.
+                            guard input.split != nil else { return }
+                            let value: Double? = horizontal ? proxy.value(atX: local.x) : proxy.value(atY: local.y)
+                            let row = input.rows.first { $0.key == key }
+                            let hovered = row.flatMap { row in value.flatMap { input.piece(of: row, at: $0) }.map { input.hover($0, of: row) } }
+                            if input.hoveredSegment.wrappedValue != hovered { input.hoveredSegment.wrappedValue = hovered }
                         }
                 }
             }
@@ -201,7 +238,7 @@ private struct BarChartView: View {
         if case .named = piece.segment.kind {
             SegmentName(name: piece.segment.label, color: input.splitTextColors[piece.id] ?? Theme.ink,
                         size: horizontal ? CGSize(width: along, height: across) : CGSize(width: across, height: along))
-                .opacity(input.isLit(row.key) ? 1 : 0.3)
+                .opacity(input.isLit(piece, in: row) ? 1 : 0.3)
         }
     }
 
@@ -240,7 +277,7 @@ private struct BarChartView: View {
                         BarMark(x: .value(input.statistic.headline, row.key), yStart: .value("Photos", piece.start),
                                 yEnd: .value("Photos", piece.end), width: .ratio(0.72))
                             .foregroundStyle(piece.color)
-                            .opacity(input.isLit(row.key) ? 1 : 0.3)
+                            .opacity(input.isLit(piece, in: row) ? 1 : 0.3)
                             .annotation(position: .overlay) {
                                 segmentName(piece, row: row, along: points(piece, plotLength: plotLength), across: barWidth)
                             }
@@ -275,7 +312,7 @@ private struct BarChartView: View {
                     BarMark(xStart: .value("Photos", piece.start), xEnd: .value("Photos", piece.end),
                             y: .value(input.statistic.headline, row.key), height: .ratio(0.72))
                         .foregroundStyle(piece.color)
-                        .opacity(input.isLit(row.key) ? 1 : 0.3)
+                        .opacity(input.isLit(piece, in: row) ? 1 : 0.3)
                         .annotation(position: .overlay) {
                             // The bar's thickness: 72% of its row, less the room a name above takes.
                             segmentName(piece, row: row, along: points(piece, plotLength: plotLength),

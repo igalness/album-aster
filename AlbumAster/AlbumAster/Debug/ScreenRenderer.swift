@@ -120,6 +120,16 @@ enum ScreenRenderer {
         }
         screens.append(Screen(name: "store/7-sources", size: size,
                               view: AnyView(SourcesView(library: library, scrolls: false)), accent: cyan))
+        // 1.2.0 (M21-02): two split charts, Years by Camera, and Brands by Camera with names inside the segments.
+        for (index, statisticId, splitId) in [(8, "years", "camera"), (9, "brands", "camera")] {
+            guard let statistic = Statistic.standard.first(where: { $0.id == statisticId }) else { continue }
+            let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, isSample: true,
+                                        selected: statistic, defaults: freshDefaults("render-store-split-\(statisticId)"))
+            await model.load()
+            await model.applySplit(Split(id: splitId), for: statistic)
+            screens.append(Screen(name: "store/\(index)-\(statisticId)-by-\(splitId)", size: size,
+                                  view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
+        }
         return screens
     }
 
@@ -687,6 +697,7 @@ enum ScreenRenderer {
             screens.append(Screen(name: "cards/split-cameras-by-lens", size: ShareCardView.size, view: AnyView(view), accent: cyan,
                                   scale: ShareCardView.scale))
         }
+        screens += await storeScreens()
         return screens
     }
 

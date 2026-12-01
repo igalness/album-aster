@@ -123,7 +123,12 @@ struct PartialSource<Base: LibrarySource>: LibrarySource {
 struct SlowSource<Base: LibrarySource>: LibrarySource {
     static var kind: String { Base.kind }
     let base: Base
-    init(_ base: Base) { self.base = base }
+    /// Seconds per item.
+    var delay = 0.004
+    init(_ base: Base, delay: Double = 0.004) {
+        self.base = base
+        self.delay = delay
+    }
     var displayName: String { base.displayName }
     var location: String { base.location }
 
@@ -133,7 +138,7 @@ struct SlowSource<Base: LibrarySource>: LibrarySource {
 
     func scan(expectedTotal: (Int) throws -> Void, _ emit: (MediaItem) throws -> Void) throws -> Base.ScanSummary {
         try base.scan(expectedTotal: expectedTotal) { item in
-            Thread.sleep(forTimeInterval: 0.004)
+            Thread.sleep(forTimeInterval: delay)
             try emit(item)
         }
     }

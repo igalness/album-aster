@@ -9,9 +9,9 @@ extension XCUIElement {
 }
 
 /// Drives the app as a user would: every source, every statistic, the pie and
-/// bar switch, the accent and a Lightroom rescan. Runs against whatever the
-/// app has scanned on this Mac; a source that is not scanned is skipped.
-/// The rescan only reads the library, like every scan.
+/// bar switch and the accent. Runs against whatever the app has scanned on this
+/// Mac; a source that is not scanned is skipped. None of these starts a scan
+/// (M19-01: the Lightroom rescan moved to the isolated tests, on the fixture).
 final class AlbumAsterUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -105,20 +105,6 @@ final class AlbumAsterUITests: XCTestCase {
         if let original { original.click(); XCTAssertTrue(original.isSelected) }
         back()
     }
-
-    @MainActor func testRescanLightroom() throws {
-        let tile = tile("tile.lightroom")
-        XCTAssertTrue(tile.waitForExistence(timeout: 5))
-        let rescan = tile.button("Rescan")
-        guard rescan.exists else { throw XCTSkip("Lightroom is not scanned on this Mac") }
-        rescan.click()
-        // While scanning the tile offers Cancel; when done, Rescan and Open again.
-        XCTAssertTrue(tile.button("Cancel").waitForExistence(timeout: 5), "rescan did not start")
-        XCTAssertTrue(tile.button("Open").waitForExistence(timeout: 120), "rescan did not finish within two minutes")
-        XCTAssertTrue(open("tile.lightroom"))
-        assertHeaderAtTop("Lightroom after rescan")
-        back()
-    }
 }
 
 /// Tests that change data run on a throwaway store and settings (`-isolated`),
@@ -158,6 +144,31 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(element("tile.addFolder").exists)
         XCTAssertTrue(element("tile.trySample").exists)
         XCTAssertFalse(element("tile.all").exists)
+    }
+
+    /// M19-01: Rescan on a scanned Lightroom tile runs a scan and ends with Rescan and
+    /// Open again, and the statistics open. On an isolated store with the core's synthetic
+    /// fixture (`-addFixtureLightroom`), never a real library; `-slowLightroom` makes each
+    /// scan of its 13 photos take about four seconds, so the rescan can be seen running.
+    @MainActor func testRescanLightroom() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-addFixtureLightroom", "-slowLightroom"]
+        app.launch()
+        // M11-01: the first scan opens its statistics by itself; back to the grid.
+        if app.buttons["back"].waitForExistence(timeout: 20) { app.buttons["back"].click() }
+        let tile = element("tile.lightroom")
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        let rescan = tile.button("Rescan")
+        XCTAssertTrue(rescan.waitForExistence(timeout: 10), "the fixture's Lightroom tile is not scanned")
+        rescan.click()
+        // While scanning the tile offers Cancel; when done, Rescan and Open again.
+        XCTAssertTrue(tile.button("Cancel").waitForExistence(timeout: 5), "rescan did not start")
+        XCTAssertTrue(tile.button("Open").waitForExistence(timeout: 30), "rescan did not finish")
+        XCTAssertTrue(tile.button("Rescan").exists)
+        tile.button("Open").click()
+        XCTAssertTrue(app.staticTexts["statistics.source"].waitForExistence(timeout: 10), "the statistics did not open")
+        XCTAssertTrue(app.staticTexts["statistics.photoCount"].waitForExistence(timeout: 5))
+        app.buttons["back"].click()
     }
 
     /// M6-01, M6-02: the sample opens, is labelled, and every statistic shows.

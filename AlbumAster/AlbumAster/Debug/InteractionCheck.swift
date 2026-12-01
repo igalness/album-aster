@@ -355,6 +355,19 @@ enum CarriedOverChecks {
         let lightroom = library.lightroom
         C.check(lightroom.record != nil && lightroom.photoCount > 0 && lightroom.phase == .idle,
                 "the Lightroom tile is scanned (\(lightroom.photoCount) photos)")
+        // M19-01: the Lightroom tile's Rescan, on the fixture (no UI test rescans a real library).
+        let generation = library.scanGeneration
+        if let tile = C.element("tile.lightroom"), let rescan = C.button("Rescan", in: tile) {
+            await C.click(rescan)
+            C.check(await C.wait { library.scanGeneration != generation || library.lightroom.isScanning }, "Rescan on the Lightroom tile rescans it")
+            await library.waitForScans()
+            C.check(library.lightroom.phase == .idle && library.lightroom.photoCount == lightroom.photoCount,
+                    "and ends with the same \(lightroom.photoCount) photos")
+            C.check(!C.exists("back"), "a click on Rescan does not also open the tile")
+        } else {
+            C.check(false, "the Lightroom tile has a Rescan button")
+        }
+        let rescanned = library.lightroom
 
         let before = library.folders.count
         await drag(folder)
@@ -365,7 +378,7 @@ enum CarriedOverChecks {
         // M11-01: its first scan opens its statistics by itself; back to the grid.
         if await C.wait(timeout: 2, { C.exists("back") }) { await C.press("back") }
         _ = await C.wait { !C.exists("back") }
-        C.check(library.lightroom == lightroom, "dropping a folder leaves the Lightroom tile as it was (\(library.lightroom.phase))")
+        C.check(library.lightroom == rescanned, "dropping a folder leaves the Lightroom tile as it was (\(library.lightroom.phase))")
         if let id = library.folders.last?.id { library.removeFolder(id) }
 
         // A Finder alias of a folder: the drop is a folder once the alias is resolved.
@@ -377,7 +390,7 @@ enum CarriedOverChecks {
         await library.waitForScans()
         if await C.wait(timeout: 2, { C.exists("back") }) { await C.press("back") }
         _ = await C.wait { !C.exists("back") }
-        C.check(library.lightroom == lightroom, "dropping an alias of a folder leaves the Lightroom tile as it was (\(library.lightroom.phase))")
+        C.check(library.lightroom == rescanned, "dropping an alias of a folder leaves the Lightroom tile as it was (\(library.lightroom.phase))")
         if library.folders.count == before + 1, let id = library.folders.last?.id { library.removeFolder(id) }
 
         // A file that is neither a library nor a folder: a message, and every tile as it was.
@@ -387,7 +400,7 @@ enum CarriedOverChecks {
         await drag(file)
         C.check(await C.wait { library.notices.count == notices + 1 }, "dropping a file that is neither shows a message")
         C.check(library.notices.first?.message == "Drop a Lightroom library or a folder of photos.", "the message says what to drop")
-        C.check(library.lightroom == lightroom, "dropping a file leaves the Lightroom tile as it was (\(library.lightroom.phase))")
+        C.check(library.lightroom == rescanned, "dropping a file leaves the Lightroom tile as it was (\(library.lightroom.phase))")
         C.check(library.folders.count == before, "and adds nothing")
         if let notice = library.notices.first { library.dismiss(notice) }
     }

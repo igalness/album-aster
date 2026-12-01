@@ -525,6 +525,14 @@ final class Library {
                 switch kind {
                 case .lightroom:
                     try ScanPhases.$recorder.withValue(phases) {
+                        #if DEBUG
+                        // M19-01, UI tests: the fixture's 13 photos in about four seconds, to see a rescan run.
+                        if CommandLine.arguments.contains("-slowLightroom") {
+                            _ = try store.importSource(SlowSource(LightroomSource(library: url, workingDirectory: workingDirectory), delay: 0.3),
+                                                       liveCommitInterval: live, progress: report)
+                            return
+                        }
+                        #endif
                         _ = try store.importSource(LightroomSource(library: url, workingDirectory: workingDirectory), liveCommitInterval: live, progress: report)
                     }
                 case .applePhotos, .sample:

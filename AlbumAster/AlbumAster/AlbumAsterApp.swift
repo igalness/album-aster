@@ -82,6 +82,11 @@ enum LaunchEnvironment {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor lazy var library = Library()
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // M19-01: one window and no tabs, so no "Show Tab Bar", "Show All Tabs" or other tab items.
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // M16-03: whatever a share image left in the app's temporary folder.
         ShareImage.cleanUp()

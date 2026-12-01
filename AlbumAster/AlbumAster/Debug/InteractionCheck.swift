@@ -477,6 +477,27 @@ private enum StatisticsChecks {
         menu.update()
     }
 
+    /// The View menu's items as it shows them when opened: opened on the window,
+    /// read once AppKit has filled it in, and closed.
+    static func openedViewMenuTitles() -> [String] {
+        guard let menu = NSApp.mainMenu?.items.first(where: { $0.title == "View" })?.submenu,
+              let content = C.window?.contentView else { return [] }
+        final class Reader: NSObject {
+            nonisolated(unsafe) let menu: NSMenu
+            nonisolated(unsafe) var titles: [String] = []
+            init(_ menu: NSMenu) { self.menu = menu }
+            @objc func read() {
+                titles = menu.items.map(\.title)
+                menu.cancelTrackingWithoutAnimation()
+            }
+        }
+        let reader = Reader(menu)
+        let timer = Timer(timeInterval: 0.4, target: reader, selector: #selector(Reader.read), userInfo: nil, repeats: false)
+        RunLoop.main.add(timer, forMode: .common)
+        menu.popUp(positioning: nil, at: NSPoint(x: 40, y: content.bounds.height - 40), in: content)
+        return reader.titles
+    }
+
     static func enabled(_ title: String) -> Bool {
         refreshViewMenu()
         return menuItem(title)?.isEnabled ?? false
@@ -530,6 +551,13 @@ private enum StatisticsChecks {
         collect(NSApp.mainMenu)
         let clashes = used.values.filter { $0.count > 1 }
         C.check(clashes.isEmpty, "no shortcut is used twice in the menu bar \(clashes)")
+        // M19-01: one window and no tabs, so no tab items. AppKit adds the View menu's
+        // ones as the menu opens, so the menu is opened, read and closed.
+        let tabTitles = ["Show Tab Bar", "Hide Tab Bar", "Show All Tabs", "Show Previous Tab", "Show Next Tab",
+                         "Move Tab to New Window", "Merge All Windows"]
+        let shown = openedViewMenuTitles() + (NSApp.windowsMenu?.items ?? []).map(\.title)
+        C.check(!shown.contains("Previous Statistic") ? false : shown.filter(tabTitles.contains).isEmpty,
+                "the View and Window menus have no tab items \(shown.filter(tabTitles.contains))")
         await C.key(.character("["), .command)
         _ = await C.wait(timeout: 2) { !C.exists("back") }
         C.check(!enabled("Next Statistic") && !enabled("Back to Sources"), "on the grid the statistics items are disabled")

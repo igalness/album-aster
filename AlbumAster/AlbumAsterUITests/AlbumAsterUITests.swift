@@ -171,6 +171,51 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].click()
     }
 
+    /// M19-05: on the sample, Split by Lens on Cameras shows the legend and split bars;
+    /// None brings the 1.1.0 chart back. On Brands with the pie, a split draws bars and
+    /// None the pie again. Focal lengths has no Split by.
+    @MainActor func testSplitByOnTheSample() {
+        element("tile.trySample").click()
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
+        func labelled(_ text: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
+        }
+        func pick(_ option: String) {
+            element("statistics.split").click()
+            let item = app.descendants(matching: .any)["split.\(option)"]
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "the Split by list offers \(option)")
+            item.click()
+        }
+        app.buttons["statistic.cameras"].click()
+        XCTAssertTrue(element("statistics.split").waitForExistence(timeout: 5))
+        XCTAssertFalse(element("statistics.legend").exists)
+        pick("lensName")
+        XCTAssertTrue(element("statistics.legend").waitForExistence(timeout: 5), "no legend with a split")
+        XCTAssertTrue(labelled("Other lenses").exists && labelled("Unknown lens").exists, "the legend names its leftovers")
+        XCTAssertTrue(labelled("split by lens").waitForExistence(timeout: 5), "the bars are not split")
+        XCTAssertFalse(app.buttons["chart.pie"].isEnabled, "Pie is enabled with a split")
+        pick("none")
+        XCTAssertTrue(element("statistics.legend").waitForNonExistence(timeout: 5), "the legend stays with None")
+        XCTAssertFalse(labelled(", split by lens").exists, "the bars stay split with None")
+        XCTAssertTrue(labelled("Bar chart of photos by camera").exists)
+
+        app.buttons["statistic.brands"].click()
+        let pie = app.buttons["chart.pie"], bar = app.buttons["chart.bar"]
+        XCTAssertTrue(pie.waitForExistence(timeout: 5))
+        if !pie.isSelected { pie.click() }
+        XCTAssertTrue(labelled("Donut chart").waitForExistence(timeout: 5))
+        pick("country")
+        XCTAssertTrue(labelled("split by country").waitForExistence(timeout: 5), "a split on the pie does not draw bars")
+        XCTAssertTrue(bar.isSelected)
+        pick("none")
+        XCTAssertTrue(labelled("Donut chart").waitForExistence(timeout: 5), "None does not bring the pie back")
+        XCTAssertTrue(pie.isSelected)
+
+        app.buttons["statistic.focalLengths"].click()
+        XCTAssertTrue(element("statistics.split").waitForNonExistence(timeout: 5), "Focal lengths has Split by")
+        app.buttons["back"].click()
+    }
+
     /// M6-01, M6-02: the sample opens, is labelled, and every statistic shows.
     /// M11-01: its first scan opens the statistics by itself.
     @MainActor func testSampleShowsEightLabelledStatistics() {

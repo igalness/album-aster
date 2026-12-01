@@ -54,7 +54,10 @@ struct StatisticsView: View {
         .background(Theme.ground)
         .foregroundStyle(Theme.ink)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.selected)
-        .task { await model.loadIfNeeded() }
+        .task {
+            await model.loadIfNeeded()
+            await model.countSplitIfNeeded()
+        }
         .onChange(of: model.selected) {
             model.hoveredKey = nil
             model.hoveredSegment = nil

@@ -22,6 +22,7 @@ final class StatisticsModel {
         // While results grow, a statistic is counted afresh when it is picked.
         didSet {
             guard selected != oldValue else { return }
+            Task { await countSplitIfNeeded() }
             if isPartial { Task { await refreshLive() } }
             // M15-00: counted for an older range; count it now rather than show old numbers.
             // M20-00c: opening a statistic commits the range for it, series order included.
@@ -58,10 +59,15 @@ final class StatisticsModel {
     /// The date range (M14-03); `nil` is all time.
     var dateRange: DateRange? { filters.dateRange }
 
-    /// M19-04: the split chosen for each statistic, by statistic id and split id. Held
+    /// M19-04: the split chosen for each statistic, by statistic id: its split's id. Held
     /// beside the one `FilterSet`, not in it: a split narrows nothing, it only divides
     /// each bar. Years and Years by month are one statistic and share one split.
-    private(set) var splitChoice: [String: String] = [:]
+    /// M20-04: remembered in the app's settings beside the pie or bars choice
+    /// (`split.<statistic id>`), for every source, between launches; Reset forgets it.
+    private func splitChoice(_ id: String) -> String? {
+        _ = revision
+        return defaults.string(forKey: "split.\(id)")
+    }
     /// Each split statistic's split counts and series order, as last counted with its groups.
     private var splitCounted: [String: SplitCounted] = [:]
 
@@ -76,7 +82,8 @@ final class StatisticsModel {
 
     /// The split chosen for `statistic`, if it allows one.
     func split(for statistic: Statistic) -> Split? {
-        guard let id = splitChoice[statistic.id] else { return nil }
+        // A stored split the statistic no longer allows is ignored.
+        guard let id = splitChoice(statistic.id) else { return nil }
         return statistic.splits.first { $0.id == id }
     }
 
@@ -84,11 +91,19 @@ final class StatisticsModel {
     func setSplit(_ split: Split?, for statistic: Statistic) {
         splitListOpen = false
         guard split == nil || statistic.splits.contains(split!) else { return }
-        guard splitChoice[statistic.id] != split?.id else { return }
-        splitChoice[statistic.id] = split?.id
+        guard self.split(for: statistic) != split else { return }
+        if let split { defaults.set(split.id, forKey: "split.\(statistic.id)") } else { defaults.removeObject(forKey: "split.\(statistic.id)") }
         splitCounted[statistic.id] = nil
         revision += 1
         if split != nil { Task { await countSplit(of: statistic) } }
+    }
+
+    /// M20-04: the split remembered for the statistic showing, counted if it is not yet:
+    /// it may have been chosen on another source's screen, or before this one was loaded.
+    func countSplitIfNeeded() async {
+        let statistic = selected
+        guard let split = split(for: statistic), splitCounted[statistic.id]?.split != split.id, !groups.isEmpty else { return }
+        await countSplit(of: statistic)
     }
 
     /// Chooses a split and waits until it is counted: for rendering and checks.
@@ -110,7 +125,7 @@ final class StatisticsModel {
         let counted = await Task.detached(priority: .userInitiated) {
             Self.countSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: Statistics(store: store))
         }.value
-        guard mine == serial, filters == self.filters, splitChoice[statistic.id] == split.id else { return }
+        guard mine == serial, filters == self.filters, splitChoice(statistic.id) == split.id else { return }
         withAnimation(Self.change) { splitCounted[statistic.id] = counted }
     }
 
@@ -340,7 +355,7 @@ final class StatisticsModel {
             if self.lens == filters.lens || first.id != "focalLengths" {
                 groups[first.id] = quick.counted.groups
                 countedBy[first.id] = quick.counted.dimension
-                if splitChoice[first.id] == quick.split?.split { splitCounted[first.id] = quick.split }
+                if splitChoice(first.id) == quick.split?.split { splitCounted[first.id] = quick.split }
                 staleForRange.remove(first.id)
             }
             photoCount = quick.photoCount
@@ -413,7 +428,7 @@ final class StatisticsModel {
             loadedSplits[first.id] = splitCounted[first.id]
         }
         // A split chosen or changed while counting is counted on its own.
-        for (id, counted) in loadedSplits where splitChoice[id] != counted.split { loadedSplits[id] = nil }
+        for (id, counted) in loadedSplits where splitChoice(id) != counted.split { loadedSplits[id] = nil }
         // The lens changed while counting: its own reload has the right focal lengths.
         if self.lens != filters.lens {
             loaded["focalLengths"] = groups["focalLengths"]
@@ -561,7 +576,7 @@ final class StatisticsModel {
         guard mine == serial, myLive == liveSerial, filters == self.filters, generation == rangeGeneration else { return }
         groups[statistic.id] = result.0.groups
         countedBy[statistic.id] = result.0.dimension
-        splitCounted[statistic.id] = splitChoice[statistic.id] == result.2?.split ? result.2 : nil
+        splitCounted[statistic.id] = splitChoice(statistic.id) == result.2?.split ? result.2 : nil
         staleForRange.remove(statistic.id)
         rangeCount = result.1
         countedRange = filters.dateRange
@@ -761,7 +776,7 @@ final class StatisticsModel {
         withAnimation(Self.change) {
             groups[statistic.id] = result.counted.groups
             countedBy[statistic.id] = result.counted.dimension
-            splitCounted[statistic.id] = splitChoice[statistic.id] == result.split?.split ? result.split : nil
+            splitCounted[statistic.id] = splitChoice(statistic.id) == result.split?.split ? result.split : nil
             photoCount = result.photoCount
             rangeCount = result.rangeCount
             countedRange = result.range

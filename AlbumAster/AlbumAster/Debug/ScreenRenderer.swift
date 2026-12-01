@@ -676,8 +676,10 @@ enum ScreenRenderer {
         hovered.hoveredKey = iPhone
         hovered.hoveredSegment = HoveredSegment(series: SplitSummary.rankId(0), row: iPhone)
         add("00a-hover-phone-lens", hovered)
-        // The large invented store, at all time and with a range: long lens names at the smallest window.
-        if let store = try? MediaStore.inMemory(), (try? LargeInventedSource.addAll(to: store)) != nil {
+        // The large invented store, at all time and with a range, with two cameras of long lens names
+        // added (renders only): names the "mostly" line must shorten, at the smallest window.
+        if let store = try? MediaStore.inMemory(), (try? LargeInventedSource.addAll(to: store)) != nil,
+           (try? store.importSource(LongLensNamesSource())) != nil {
             let range = DateRange(first: Month(key: "2018-01")!, last: Month(key: "2021-12")!)
             for (statisticId, splitId, ranged) in [("cameras", "lensName", false), ("cameras", "lensName", true),
                                                    ("lenses", "camera", false), ("lenses", "camera", true)] {
@@ -696,6 +698,18 @@ enum ScreenRenderer {
         if let view = ShareCardView(model: card, accent: cyan) {
             screens.append(Screen(name: "cards/split-cameras-by-lens", size: ShareCardView.size, view: AnyView(view), accent: cyan,
                                   scale: ShareCardView.scale))
+        }
+        // M21-03: the new mark on the sources grid and on a share card's footer.
+        let grid = throwawayLibrary("m21-grid", sample: true)
+        grid.addInventedFolder(named: "Invented trips")
+        await grid.waitForScans()
+        await grid.tilePhotos.waitForPicks()
+        for (folder, size) in sizes {
+            screens.append(Screen(name: folder + "03-sources-grid", size: size, view: AnyView(SourcesView(library: grid, scrolls: false)), accent: cyan))
+        }
+        let brands = await make("brands", nil, nil)
+        if let view = ShareCardView(model: brands, accent: cyan) {
+            screens.append(Screen(name: "cards/03-brands", size: ShareCardView.size, view: AnyView(view), accent: cyan, scale: ShareCardView.scale))
         }
         screens += await storeScreens()
         return screens

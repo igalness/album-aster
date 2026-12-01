@@ -180,3 +180,38 @@ struct LargeInventedSource: LibrarySource {
     }
 }
 #endif
+
+#if DEBUG
+/// M21-00a: two invented cameras with long lens names, added to the large invented store
+/// for renders only (never for timing), so the "mostly" line has names it must shorten.
+struct LongLensNamesSource: LibrarySource {
+    static let kind = "inventedLongLenses"
+    var displayName: String { "Invented long lens names" }
+    var location: String { "invented-long-lenses" }
+
+    static let kits: [(make: String, model: String, lenses: [(String, Int)])] = [
+        ("SONY", "ILCE-7RM5", [("FE 70-200mm F2.8 GM OSS II with 1.4x Teleconverter", 60), ("SIGMA 28-70mm F2.8 DG DN | Contemporary 021", 40)]),
+        ("FUJIFILM", "X-H2", [("XF150-600mmF5.6-8 R LM OIS WR with XF2X TC WR Teleconverter", 55), ("XF16-55mmF2.8 R LM WR II", 45)]),
+    ]
+
+    func scan(_ emit: (MediaItem) throws -> Void) throws -> Int {
+        var count = 0
+        for (index, kit) in Self.kits.enumerated() {
+            for (lens, share) in kit.lenses {
+                for n in 0..<(share * 120) {
+                    var item = MediaItem(sourceItemId: "long-\(index)-\(lens.count)-\(n)", kind: .photo)
+                    item.makeRaw = kit.make
+                    item.modelRaw = kit.model
+                    item.lens = lens
+                    item.focalLength = 50
+                    item.captureDate = String(format: "%04d-%02d-15T12:00:00", 2019 + n % 3, 1 + n % 12)
+                    item.fileFormat = "JPG"
+                    try emit(item)
+                    count += 1
+                }
+            }
+        }
+        return count
+    }
+}
+#endif

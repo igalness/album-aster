@@ -65,23 +65,27 @@ struct DeviceIcon: View {
     }
 }
 
-/// The Album Aster mark from the boards: eight petals in the accent around a paper centre.
+/// The Album Aster mark: eight petals in the accent around a centre, flat (M21-03: the app
+/// icon's approved geometry, round 2). On the icon's 1024 canvas each petal is an ellipse 108
+/// wide and 200 long, reaching from 100 to 300 from the middle, and the centre a circle of
+/// radius 76. Here the petals reach 11/24 of the frame from the middle, as the mark before
+/// them did, so nothing around it moves.
 struct AsterMark: View {
     var size: CGFloat = 26
     @Environment(\.accentColors) private var accent
 
     var body: some View {
         Canvas { context, canvasSize in
-            let s = canvasSize.width / 24
-            let center = CGPoint(x: 12 * s, y: 12 * s)
+            // Icon units (a petal reaches 300 from the middle) to points.
+            let k = canvasSize.width * 11 / 24 / 300
+            let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
+            let petal = Path(ellipseIn: CGRect(x: -54 * k, y: -300 * k, width: 108 * k, height: 200 * k))
             for index in 0..<8 {
-                let petal = Path(ellipseIn: CGRect(x: -1.6 * s, y: -4 * s, width: 3.2 * s, height: 8 * s))
-                let transform = CGAffineTransform(translationX: center.x, y: center.y)
-                    .rotated(by: Double(index) * .pi / 4)
-                    .translatedBy(x: 0, y: -7 * s)
+                let transform = CGAffineTransform(translationX: center.x, y: center.y).rotated(by: Double(index) * .pi / 4)
                 context.fill(petal.applying(transform), with: .color(accent.accent))
             }
-            context.fill(Path(ellipseIn: CGRect(x: 9 * s, y: 9 * s, width: 6 * s, height: 6 * s)), with: .color(Theme.ink))
+            let r = 76 * k
+            context.fill(Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)), with: .color(Theme.ink))
         }
         .frame(width: size, height: size)
         .accessibilityLabel("Album Aster")

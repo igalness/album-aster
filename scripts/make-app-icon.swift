@@ -1,53 +1,143 @@
 #!/usr/bin/env swift
-// Draws the app icon: the eight-petal aster mark from the sources screen
-// (design/boards/Main.dc.html), cyan petals and a paper-coloured centre on
-// the black ground, in every macOS size, into AppIcon.appiconset.
+// Draws the app icon, direction A "Glass Aster", round 2 (approved 1 December 2026):
+// eight cyan petals around a paper-coloured centre on the app's black ground.
 //
-//     swift scripts/make-app-icon.swift AlbumAster/AlbumAster/Assets.xcassets/AppIcon.appiconset
+//     swift scripts/make-app-icon.swift <AppIcon.appiconset> <design icon folder>
+//     swift scripts/make-app-icon.swift AlbumAster/AlbumAster/Assets.xcassets/AppIcon.appiconset ../design/icon
+//
+// It writes:
+// - the three layers (ground, petals, centre) as flat SVG files, with no light, gloss or
+//   shadow painted on, into the design icon folder, on the 1024 canvas below;
+// - the flattened PNG set for AppIcon.appiconset, every macOS size: the fallback, which
+//   macOS 15 shows and which must always be a correct flat mark on its own.
+//
+// Geometry, on a 1024 canvas (spec-1.2.0, section 4):
+// - the macOS icon body as before: 824 across, centred, corner radius 185;
+// - eight petals, 45° apart, the first pointing straight up; each an ellipse 108 wide and
+//   200 long, reaching from 100 to 300 from the middle;
+// - a centre circle of radius 76, a gap of 24 to the petals;
+// - ground #111111, petals #19C3D9, centre #F3F1EC.
 import AppKit
 
-let out = URL(filePath: CommandLine.arguments[1], directoryHint: .isDirectory)
-try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-
-func color(_ hex: UInt32) -> CGColor {
-    CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+struct Geometry {
+    static let canvas: CGFloat = 1024
+    static let bodySize: CGFloat = 824
+    static let bodyCorner: CGFloat = 185
+    static let petals = 8
+    static let petalWidth: CGFloat = 108
+    static let petalInner: CGFloat = 100
+    static let petalOuter: CGFloat = 300
+    static let centreRadius: CGFloat = 76
+    static let ground: UInt32 = 0x111111
+    static let petal: UInt32 = 0x19C3D9
+    static let centre: UInt32 = 0xF3F1EC
 }
+
+let arguments = CommandLine.arguments
+guard arguments.count >= 3 else {
+    print("usage: make-app-icon.swift <AppIcon.appiconset> <design icon folder>")
+    exit(2)
+}
+let iconSet = URL(filePath: arguments[1], directoryHint: .isDirectory)
+let layersFolder = URL(filePath: arguments[2], directoryHint: .isDirectory)
+
+func hex(_ value: UInt32) -> String { String(format: "#%06X", value) }
+
+func color(_ value: UInt32) -> CGColor {
+    CGColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+            blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+}
+
+// MARK: the three layers as vector files
+
+/// SVG on a canvas of `size`, the mark scaled by `scale` about the middle (1 on the 1024 canvas).
+func svg(_ body: String, size: CGFloat = Geometry.canvas) -> String {
+    let s = Int(size)
+    return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <svg xmlns="http://www.w3.org/2000/svg" width="\(s)" height="\(s)" viewBox="0 0 \(s) \(s)">
+        \(body)
+        </svg>
+
+        """
+}
+
+func number(_ value: CGFloat) -> String {
+    let rounded = (value * 1000).rounded() / 1000
+    return rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.3f", rounded)
+}
+
+/// The petals in SVG: each an ellipse centred halfway along its reach, rotated about the middle.
+func petalsSVG(scale: CGFloat, size: CGFloat) -> String {
+    let middle = size / 2
+    let length = (Geometry.petalOuter - Geometry.petalInner) * scale
+    let centreDistance = (Geometry.petalInner + Geometry.petalOuter) / 2 * scale
+    let ellipses = (0..<Geometry.petals).map { index in
+        // The first points straight up (SVG's y runs down).
+        "  <ellipse cx=\"\(number(middle))\" cy=\"\(number(middle - centreDistance))\" rx=\"\(number(Geometry.petalWidth * scale / 2))\" "
+            + "ry=\"\(number(length / 2))\" transform=\"rotate(\(index * 360 / Geometry.petals) \(number(middle)) \(number(middle)))\"/>"
+    }
+    return svg("<g fill=\"\(hex(Geometry.petal))\">\n" + ellipses.joined(separator: "\n") + "\n</g>", size: size)
+}
+
+func centreSVG(scale: CGFloat, size: CGFloat) -> String {
+    let middle = size / 2
+    return svg("<circle cx=\"\(number(middle))\" cy=\"\(number(middle))\" r=\"\(number(Geometry.centreRadius * scale))\" fill=\"\(hex(Geometry.centre))\"/>",
+               size: size)
+}
+
+func groundSVG() -> String {
+    let inset = (Geometry.canvas - Geometry.bodySize) / 2
+    return svg("<rect x=\"\(number(inset))\" y=\"\(number(inset))\" width=\"\(number(Geometry.bodySize))\" height=\"\(number(Geometry.bodySize))\" "
+               + "rx=\"\(number(Geometry.bodyCorner))\" ry=\"\(number(Geometry.bodyCorner))\" fill=\"\(hex(Geometry.ground))\"/>")
+}
+
+try FileManager.default.createDirectory(at: layersFolder, withIntermediateDirectories: true)
+try groundSVG().write(to: layersFolder.appending(path: "1-ground.svg"), atomically: true, encoding: .utf8)
+try petalsSVG(scale: 1, size: Geometry.canvas).write(to: layersFolder.appending(path: "2-petals.svg"), atomically: true, encoding: .utf8)
+try centreSVG(scale: 1, size: Geometry.canvas).write(to: layersFolder.appending(path: "3-centre.svg"), atomically: true, encoding: .utf8)
+print("wrote the three layers to \(layersFolder.path)")
+
+// MARK: the flattened PNG set
 
 func render(_ pixels: Int) -> Data {
     let ctx = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    let s = CGFloat(pixels) / 1024
-    // macOS icon grid: an 824-point rounded square centred in 1024.
-    let body = CGRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
-    ctx.addPath(CGPath(roundedRect: body, cornerWidth: 185 * s, cornerHeight: 185 * s, transform: nil))
-    ctx.setFillColor(color(0x111111))
+    let s = CGFloat(pixels) / Geometry.canvas
+    let inset = (Geometry.canvas - Geometry.bodySize) / 2
+    let body = CGRect(x: inset * s, y: inset * s, width: Geometry.bodySize * s, height: Geometry.bodySize * s)
+    ctx.addPath(CGPath(roundedRect: body, cornerWidth: Geometry.bodyCorner * s, cornerHeight: Geometry.bodyCorner * s, transform: nil))
+    ctx.setFillColor(color(Geometry.ground))
     ctx.fillPath()
-    // The mark on a 24-unit grid, scaled to 600 points across.
-    let unit = 600 * s / 24
-    let centre = CGPoint(x: 512 * s, y: 512 * s)
-    ctx.setFillColor(color(0x19C3D9))
-    for index in 0..<8 {
+    let middle = CGPoint(x: Geometry.canvas / 2 * s, y: Geometry.canvas / 2 * s)
+    let length = (Geometry.petalOuter - Geometry.petalInner) * s
+    ctx.setFillColor(color(Geometry.petal))
+    for index in 0..<Geometry.petals {
         ctx.saveGState()
-        ctx.translateBy(x: centre.x, y: centre.y)
-        ctx.rotate(by: CGFloat(index) * .pi / 4)
-        ctx.fillEllipse(in: CGRect(x: -1.6 * unit, y: 7 * unit - 4 * unit, width: 3.2 * unit, height: 8 * unit))
+        ctx.translateBy(x: middle.x, y: middle.y)
+        // Core Graphics' y runs up: the first petal points straight up.
+        ctx.rotate(by: CGFloat(index) * 2 * .pi / CGFloat(Geometry.petals))
+        ctx.fillEllipse(in: CGRect(x: -Geometry.petalWidth * s / 2, y: Geometry.petalInner * s, width: Geometry.petalWidth * s, height: length))
         ctx.restoreGState()
     }
-    ctx.setFillColor(color(0xF3F1EC))
-    ctx.fillEllipse(in: CGRect(x: centre.x - 3 * unit, y: centre.y - 3 * unit, width: 6 * unit, height: 6 * unit))
+    let r = Geometry.centreRadius * s
+    ctx.setFillColor(color(Geometry.centre))
+    ctx.fillEllipse(in: CGRect(x: middle.x - r, y: middle.y - r, width: 2 * r, height: 2 * r))
     let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
     return rep.representation(using: .png, properties: [:])!
 }
 
+try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
 var images: [[String: String]] = []
 for points in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
         let name = "icon_\(points)x\(points)\(scale == 2 ? "@2x" : "").png"
-        try render(points * scale).write(to: out.appending(path: name))
+        try render(points * scale).write(to: iconSet.appending(path: name))
         images.append(["idiom": "mac", "size": "\(points)x\(points)", "scale": "\(scale)x", "filename": name])
     }
 }
 let contents: [String: Any] = ["images": images, "info": ["author": "xcode", "version": 1]]
-try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys]).write(to: out.appending(path: "Contents.json"))
-try Data(#"{"info":{"author":"xcode","version":1}}"#.utf8).write(to: out.deletingLastPathComponent().appending(path: "Contents.json"))
-print("wrote \(images.count) icons to \(out.path)")
+try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys]).write(to: iconSet.appending(path: "Contents.json"))
+try Data(#"{"info":{"author":"xcode","version":1}}"#.utf8).write(to: iconSet.deletingLastPathComponent().appending(path: "Contents.json"))
+print("wrote \(images.count) icons to \(iconSet.path)")
+

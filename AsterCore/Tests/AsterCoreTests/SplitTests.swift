@@ -102,7 +102,7 @@ private struct Cell: Hashable {
             "brands": ["Camera", "Lens", "Country"],
             "cameras": ["Lens", "Country"],
             "phoneCameras": ["Brand", "Camera", "Lens", "Country"],
-            "lenses": ["Brand", "Camera", "Country"],
+            "lenses": ["Camera", "Country"],
             "focalRanges": ["Brand", "Camera", "Lens", "Country"],
             "focalLengths": [],
             "years": ["Brand", "Camera", "Lens", "Country"],
@@ -118,7 +118,8 @@ private struct Cell: Hashable {
                 eachBarsOwn.append("\(statistic.id) by \(split.name)")
             }
         }
-        #expect(eachBarsOwn == ["brands by Camera", "brands by Lens", "cameras by Lens", "phoneCameras by Lens"])
+        // M21-00c: Lenses by Camera takes each bar's own too.
+        #expect(eachBarsOwn == ["brands by Camera", "brands by Lens", "cameras by Lens", "phoneCameras by Lens", "lenses by Camera"])
         let years = Statistic.standard.first { $0.id == "years" }!
         #expect(years.splits.allSatisfy { years.byMonth().splitRule($0) == .sharedSeries })
     }
@@ -146,6 +147,40 @@ private struct Cell: Hashable {
         #expect(Split.all[1].label(for: "Fujifilm · X-T3") == "X-T3")
         #expect(Split.all[2].label(for: "iPhone 13 · main") == "iPhone 13 · main")
         #expect(Split(id: "lensName") == lens && Split(id: "focalLength") == nil)
+    }
+
+    /// M21-00a: a phone lens on its own camera's row drops the camera's name, so the
+    /// word that matters is the one that shows: "MOSTLY MAIN · 55%". Anywhere the row is
+    /// not that camera, the full name stays.
+    @Test func aPhoneLensOnItsOwnCamerasRowDropsTheCamerasName() {
+        let lens = Split(id: "lensName")!
+        let cameras = Statistic.standard.first { $0.id == "cameras" }!
+        #expect(lens.label(for: "iPhone 13 · main", onRow: "Apple · iPhone 13", of: cameras) == "Main")
+        #expect(lens.label(for: "iPhone 13 · ultra wide", onRow: "Apple · iPhone 13", of: cameras) == "Ultra wide")
+        #expect(lens.label(for: "iPhone 13 · front", onRow: "Apple · iPhone 13", of: cameras) == "Front")
+        #expect(lens.label(for: "iPhone 15 Pro · telephoto", onRow: "Apple · iPhone 15 Pro", of: cameras) == "Telephoto")
+        #expect(lens.label(for: "iPad Pro (11-inch) · main", onRow: "Apple · iPad Pro (11-inch)", of: cameras) == "Main")
+        // Another camera's lens, a lens on a row that is not a camera, a camera lens: the full name.
+        #expect(lens.label(for: "iPhone 13 Pro · main", onRow: "Apple · iPhone 13", of: cameras) == "iPhone 13 Pro · main")
+        #expect(lens.label(for: "iPhone 13 · main", onRow: SummaryRow.otherKey, of: cameras) == "iPhone 13 · main")
+        #expect(lens.label(for: "XF23mmF2 R WR", onRow: "Fujifilm · X-T3", of: cameras) == "XF23mmF2 R WR")
+        for id in ["years", "countries", "brands", "phoneCameras", "focalRanges"] {
+            let statistic = Statistic.standard.first { $0.id == id }!
+            #expect(lens.label(for: "iPhone 13 · main", onRow: "Apple · iPhone 13", of: statistic) == "iPhone 13 · main", "\(id)")
+        }
+        // Lenses by Camera: the segment is a camera, never shortened.
+        let lenses = Statistic.standard.first { $0.id == "lenses" }!
+        #expect(Split(id: "camera")!.label(for: "Apple · iPhone 13", onRow: "iPhone 13 · main", of: lenses) == "iPhone 13")
+        // A name that only looks like a phone lens.
+        #expect(lens.label(for: "iPhone 13 · macro adapter", onRow: "Apple · iPhone 13", of: cameras) == "iPhone 13 · macro adapter")
+    }
+
+    /// M21-00c: Lenses is not split by Brand (a lens has one brand, as a camera does), and a
+    /// remembered "brand" for it is not a split it allows.
+    @Test func lensesIsNotSplitByBrand() {
+        let lenses = Statistic.standard.first { $0.id == "lenses" }!
+        #expect(!lenses.splits.contains { $0.id == "brand" })
+        #expect(lenses.splits.first { $0.id == "brand" } == nil)
     }
 }
 
@@ -192,8 +227,8 @@ private struct Cell: Hashable {
                 #expect(segments.map(\.series) == drawn.split.series.map(\.id), "\(what): \(row.label)")
             }
         }
-        // 2 sources × 3 ranges × the table's 23 allowed pairs.
-        #expect(pairs == 138)
+        // 2 sources × 3 ranges × the table's 22 allowed pairs (M21-00c: Lenses by Brand is gone).
+        #expect(pairs == 132)
     }
 
     @Test func namedSeriesEqualADirectCount() throws {
@@ -327,7 +362,7 @@ private struct Cell: Hashable {
                 if let largest = byValue.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }) {
                     #expect(mostly.key == largest.key && mostly.value == largest.value, "\(what): \(row.label)")
                     #expect(abs(mostly.share - Double(largest.value) / Double(row.value)) < 1e-9, "\(what): \(row.label)")
-                    #expect(mostly.label == split.label(for: largest.key))
+                    #expect(mostly.label == split.label(for: largest.key, onRow: row.key, of: drawn.shown), "\(what): \(row.label)")
                 } else {
                     #expect(mostly.key == nil && mostly.label == split.unknownLabel && mostly.share == 1, "\(what): \(row.label)")
                 }
@@ -426,7 +461,7 @@ private struct Cell: Hashable {
                 #expect(named.map(\.key) == known.prefix(SplitSummary.namedLimit).map(\.0), "\(what): \(row.label)")
                 #expect(named.map(\.value) == known.prefix(SplitSummary.namedLimit).map(\.1), "\(what): \(row.label)")
                 #expect(named.enumerated().allSatisfy { $0.element.kind == .named(rank: $0.offset) }, "\(what): \(row.label)")
-                #expect(named.allSatisfy { $0.label == split.label(for: $0.key!) }, "\(what)")
+                #expect(named.allSatisfy { $0.label == split.label(for: $0.key!, onRow: row.key, of: drawn.shown) }, "\(what)")
                 let other = known.dropFirst(SplitSummary.namedLimit).reduce(0) { $0 + $1.1 }
                 #expect((segments.first { $0.kind == .other }?.value ?? 0) == other, "\(what): \(row.label)")
                 #expect((segments.first { $0.kind == .unknown }?.value ?? 0) == cells[nil, default: 0], "\(what): \(row.label)")
@@ -441,8 +476,8 @@ private struct Cell: Hashable {
             let legend = drawn.split.series.filter { if case .named = $0.kind { true } else { false } }
             #expect(legend.map(\.label) == Array(["Most used", "Second", "Third", "Fourth"].prefix(ranks)), "\(what)")
         }
-        // 2 sources × 3 ranges × 4 pairs.
-        #expect(pairs == 24)
+        // 2 sources × 3 ranges × 5 pairs.
+        #expect(pairs == 30)
     }
 
     /// M20-01: each list row's strip. A row the chart draws as a bar has that bar's
@@ -481,6 +516,61 @@ private struct Cell: Hashable {
         let drawn = try drawn(Statistic.standard[1], by: Split(id: "country")!, store: store, filters: FilterSet(sourceIds: [id]))
         #expect(drawn.split.nothingToSplit)
         #expect(drawn.split.series.map(\.kind) == [.unknown])
+    }
+
+    /// M21-00a: on the sample's iPhone 13, Cameras by Lens names its lenses without the
+    /// camera, in the "mostly" line and in the segments; Years by Lens keeps the full name.
+    @Test func phoneLensesOnTheirOwnCameraAreShort() throws {
+        let sample = FilterSet(sourceIds: [sources[1].id])
+        let lens = Split(id: "lensName")!
+        let cameras = Statistic.standard.first { $0.id == "cameras" }!
+        let byLens = try drawn(cameras, by: lens, store: store, filters: sample)
+        let iPhone = try #require(byLens.summary.listRows.first { $0.key == "Apple · iPhone 13" })
+        #expect(byLens.split.mostly[iPhone.key]?.label == "Main")
+        let named = byLens.split.segments(for: iPhone).filter { $0.value > 0 && $0.key != nil }.map(\.label)
+        #expect(named == ["Main", "Ultra wide", "Front"])
+        let years = Statistic.standard.first { $0.id == "years" }!
+        let yearsByLens = try drawn(years, by: lens, store: store, filters: FilterSet(sourceIds: [sources[1].id],
+                                    dateRange: DateRange(first: month("2021-01"), last: month("2021-12"))))
+        let labels = yearsByLens.split.series.map(\.label) + yearsByLens.split.mostly.values.map(\.label)
+            + yearsByLens.summary.chartRows.flatMap { yearsByLens.split.segments(for: $0).map(\.label) }
+        #expect(labels.contains("iPhone 13 · main"))
+        #expect(!labels.contains("Main"))
+    }
+
+    /// M21-00b: the split counts a statistic's allowed splits are counted ahead with are the
+    /// split query's own, for every pair, source and range: one query, cancellable.
+    @Test func countingAheadGivesWhatCountingOnDemandGives() async throws {
+        let statistics = Statistics(store: store)
+        var pairs = 0
+        for source in sources {
+            for range in Self.ranges {
+                let filters = FilterSet(sourceIds: [source.id], dateRange: range)
+                let histogram = try statistics.monthHistogram(filters: filters)
+                for statistic in Statistic.standard {
+                    let byMonth = statistic.fillsYearGaps && (range?.showsMonths(in: histogram) ?? false)
+                    let dimension = byMonth ? Dimension.month : statistic.dimension(lens: nil)
+                    for split in statistic.splits {
+                        pairs += 1
+                        let onDemand = try statistics.splitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters)
+                        let ahead = try await statistics.cancellableSplitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters)
+                        #expect(ahead == onDemand, "\(source.name) \(statistic.id) by \(split.id)")
+                    }
+                }
+            }
+        }
+        #expect(pairs == 132)
+    }
+
+    /// M21-00b: a count ahead that is cancelled stops and gives nothing.
+    @Test func aCancelledCountAheadGivesNothing() async throws {
+        let statistics = Statistics(store: store)
+        let cameras = Statistic.standard.first { $0.id == "cameras" }!
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await statistics.cancellableSplitCounts(cameras.dimension, by: Dimension.lensName, filters: FilterSet())
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
     }
 
     /// M20-00b: with shared series, a segment stands for its series' value.

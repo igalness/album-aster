@@ -178,6 +178,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? LargeInventedSource.addAll(to: store)
                 let photos = ((try? store.sources()) ?? []).reduce(0) { $0 + ((try? store.itemCount(inSource: $1.id, kind: .photo)) ?? 0) }
                 FileHandle.standardError.write(Data("Album Aster: invented store, \(photos) photos, ready in \(ContinuousClock.now - start)\n".utf8))
+                // M21-00b: counting a statistic's splits ahead: what it costs the plain chart, what it gives.
+                if arguments.contains("-onlyCountAhead") {
+                    let ahead = await StatisticsModel.timeCountAhead(store: store, sourceId: nil)
+                    FileHandle.standardError.write(Data("Album Aster: counting ahead, All sources\n\(ahead)\n".utf8))
+                    exit(0)
+                }
                 if arguments.contains("-onlySplitChoice") {
                     let choice = await StatisticsModel.timeSplitChoice(store: store, sourceId: nil)
                     FileHandle.standardError.write(Data("Album Aster: choose a split and release, All sources\n\(choice)\n".utf8))
@@ -246,6 +252,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // sample, with and without a range, the card's numbers are the screen's; a folder's card
         // never names it; the PNG is 2400 x 1800, Copy puts it on a pasteboard, the file stays in
         // the app's temporary folder and is cleaned up. Prints PASS or FAIL, then quits.
+        // M21-00b: counting ahead without the UI (isolated runs only): for every allowed pair, on
+        // the sample and on All sources, all time and two ranges, what was counted ahead is what
+        // counting on demand gives, and choosing it draws at once; what discards it does. Prints
+        // PASS or FAIL, then quits.
+        if arguments.contains("-checkCountAhead"), LaunchEnvironment.isolated {
+            Task { @MainActor [library] in
+                let failures = await CountAheadCheck.run(library: library)
+                FileHandle.standardError.write(Data("checkCountAhead: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
+                exit(failures.isEmpty ? 0 : 1)
+            }
+            return
+        }
         if arguments.contains("-checkShareImage"), LaunchEnvironment.isolated {
             Task { @MainActor [library] in
                 let failures = await ShareImageCheck.run(library: library)
@@ -326,6 +344,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m19") { return await ScreenRenderer.m19Screens() }
             // `-renderScreens m20` renders the M20 screens: the split charts, hover, edge cases and split cards.
             if arguments.contains("m20") { return await ScreenRenderer.m20Screens() }
+            // `-renderScreens m21` renders the M21 screens: the "mostly" line, Lenses by Camera,
+            // the new mark, and the store screenshots.
+            if arguments.contains("m21") { return await ScreenRenderer.m21Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

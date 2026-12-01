@@ -64,13 +64,22 @@ extension CleanUp {
               let side = lens.range(of: #" (front|back) "#, options: .regularExpression) else { return nil }
         let device = String(lens[..<side.lowerBound])
         guard let kind = classifyPhoneLens(lens, focalLength: nil, camera: device) else { return nil }
-        let word = switch kind {
-        case .front: "front"
-        case .backUltraWide: "ultra wide"
-        case .backMain: "main"
-        case .backTelephoto: "telephoto"
-        }
-        return device + cameraKeySeparator + word
+        return device + cameraKeySeparator + phoneLensWords[kind]!
+    }
+
+    /// The word for each of a phone's cameras in a clean lens name.
+    static let phoneLensWords: [PhoneCamera: String] = [
+        .front: "front", .backUltraWide: "ultra wide", .backMain: "main", .backTelephoto: "telephoto",
+    ]
+
+    /// The two parts of a clean phone lens name (M21-00a): "iPhone 13 · ultra wide" →
+    /// ("iPhone 13", "ultra wide"). `nil` for any other lens.
+    public static func phoneLensParts(_ name: String) -> (device: String, camera: String)? {
+        guard name.hasPrefix("iPhone") || name.hasPrefix("iPad"),
+              let separator = name.range(of: cameraKeySeparator, options: .backwards) else { return nil }
+        let word = String(name[separator.upperBound...])
+        guard phoneLensWords.values.contains(word) else { return nil }
+        return (String(name[..<separator.lowerBound]), word)
     }
 
     /// The actual focal length written in a lens name: "… 5.1mm f/1.6" → 5.1.

@@ -549,8 +549,10 @@ struct ListRow: View {
     /// "mostly" line or, while one of its bar's segments is hovered, that segment's numbers.
     struct SplitLine {
         let strip: [(color: Color, value: Int)]
-        /// The value's name ("Mostly XF 23mm F2"), cut if it must be, and its numbers ("· 61%"), never cut.
-        let text: (name: String, numbers: String)?
+        /// The value's name ("XF 23mm F2") after "Mostly" (`lead`, the "mostly" line only), and
+        /// its numbers ("· 61%"). When the line does not fit, "Mostly" goes first, then the
+        /// name is cut in the middle; the numbers are never cut (M21-00a).
+        let text: (lead: String?, name: String, numbers: String)?
 
         /// - Parameters:
         ///   - hovered: the segment of this row's bar under the pointer, if any.
@@ -558,10 +560,10 @@ struct ListRow: View {
              segments: [SplitSummary.Segment]? = nil, mostly: SplitSummary.Mostly? = nil) {
             strip = (segments ?? split.listSegments(for: row)).filter { $0.value > 0 }.map { (colors[$0.series] ?? Theme.ink, $0.value) }
             if let hovered {
-                text = (hovered.label, "· \(hovered.value.formatted()) · \(Self.percent(hovered.value, of: row.value))")
+                text = (nil, hovered.label, "· \(hovered.value.formatted()) · \(Self.percent(hovered.value, of: row.value))")
             } else if let mostly = mostly ?? split.mostly[row.key] {
-                text = mostly.key == nil ? (mostly.label, "· 100%")
-                    : ("Mostly \(mostly.label)", "· \(Self.percent(mostly.value, of: row.value))")
+                text = mostly.key == nil ? (nil, mostly.label, "· 100%")
+                    : ("Mostly", mostly.label, "· \(Self.percent(mostly.value, of: row.value))")
             } else {
                 text = nil
             }
@@ -583,10 +585,24 @@ struct ListRow: View {
                 if let split {
                     // M20-01: the "mostly" line takes the place of the brand and device class.
                     if let text = split.text {
-                        // A long name is cut; its numbers always show.
-                        HStack(spacing: 4) {
-                            Text(text.name).lineLimit(1).truncationMode(.tail)
-                            Text(text.numbers).lineLimit(1).fixedSize()
+                        // M21-00a: the value is what must stay readable. The whole line if it
+                        // fits; else without "Mostly"; else the name cut in the middle, so its
+                        // start and its end show. Its numbers always show.
+                        ViewThatFits(in: .horizontal) {
+                            if let lead = text.lead {
+                                HStack(spacing: 4) {
+                                    Text("\(lead) \(text.name)").lineLimit(1).fixedSize()
+                                    Text(text.numbers).lineLimit(1).fixedSize()
+                                }
+                            }
+                            HStack(spacing: 4) {
+                                Text(text.name).lineLimit(1).fixedSize()
+                                Text(text.numbers).lineLimit(1).fixedSize()
+                            }
+                            HStack(spacing: 4) {
+                                Text(text.name).lineLimit(1).truncationMode(.middle)
+                                Text(text.numbers).lineLimit(1).fixedSize()
+                            }
                         }
                         .labelText(11, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary)
                         .accessibilityElement(children: .combine)

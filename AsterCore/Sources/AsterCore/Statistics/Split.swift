@@ -43,6 +43,16 @@ public struct Split: Sendable, Hashable, Identifiable {
     /// The name of a split value, as its own statistic names it: a camera without its brand.
     public func label(for key: String) -> String { labels.label(for: key) }
 
+    /// The name of a split value on one bar or row of `statistic` (M21-00a). A phone lens
+    /// on its own camera's row drops the camera's name ("Main", not "iPhone 13 · main"), so
+    /// the word that matters is the one that shows; anywhere else, the full name.
+    public func label(for key: String, onRow rowKey: String, of statistic: Statistic) -> String {
+        guard dimension.id == Dimension.lensName.id, statistic.dimension.id == Dimension.camera.id,
+              let lens = CleanUp.phoneLensParts(key), lens.device == CleanUp.splitCameraKey(rowKey).camera
+        else { return label(for: key) }
+        return lens.camera.prefix(1).uppercased() + lens.camera.dropFirst()
+    }
+
     /// The four dimensions with named values and a largest-first order.
     public static let all: [Split] = ["brands", "cameras", "lenses", "countries"].compactMap { id in
         Statistic.standard.first { $0.id == id }.map(Split.init)
@@ -50,12 +60,13 @@ public struct Split: Sendable, Hashable, Identifiable {
 
     /// Which statistic can be split by what, by statistic id and dimension id. Never by
     /// its own dimension; Cameras not by Brand (a camera has one brand, so every bar
-    /// would be one segment); Focal lengths not at all in 1.2.0 (it keeps its own chart).
+    /// would be one segment), nor Lenses (a lens has one brand too, M21-00c); Focal
+    /// lengths not at all in 1.2.0 (it keeps its own chart).
     public static let table: [String: [String]] = [
         "brands": ["camera", "lensName", "country"],
         "cameras": ["lensName", "country"],
         "phoneCameras": ["brand", "camera", "lensName", "country"],
-        "lenses": ["brand", "camera", "country"],
+        "lenses": ["camera", "country"],
         "focalRanges": ["brand", "camera", "lensName", "country"],
         "focalLengths": [],
         "years": ["brand", "camera", "lensName", "country"],
@@ -78,6 +89,8 @@ public struct Split: Sendable, Hashable, Identifiable {
         "brands": ["camera", "lensName"],
         "cameras": ["lensName"],
         "phoneCameras": ["lensName"],
+        // M21-00c: a camera is used with few lenses, so each lens's bar is nearly one camera.
+        "lenses": ["camera"],
     ]
 
     /// The legend's names for the ranks of each bar's own.
@@ -142,6 +155,26 @@ extension Statistics {
     /// `groupedCounts`, so the bars can be had from these counts alone (`groups(from:)`).
     public func splitCounts(_ dimension: Dimension, by split: Dimension, measure: Measure = .itemCount,
                             filters: FilterSet = FilterSet()) throws -> [SplitCount] {
+        let query = splitQuery(dimension, by: split, measure: measure, filters: filters)
+        return try store.writer.read { db in try Self.fetchSplitCounts(db, query, dimension: dimension) }
+    }
+
+    /// The same split query as `splitCounts`, the same SQL and the same rows, as an
+    /// access that stops when its task is cancelled (M21-00b): a count ahead in the
+    /// background is interrupted mid-query, so it never runs on behind a range handle.
+    /// Throws `CancellationError` when cancelled.
+    public func cancellableSplitCounts(_ dimension: Dimension, by split: Dimension, measure: Measure = .itemCount,
+                                       filters: FilterSet = FilterSet()) async throws -> [SplitCount] {
+        let query = splitQuery(dimension, by: split, measure: measure, filters: filters)
+        return try await store.writer.read { db in try Self.fetchSplitCounts(db, query, dimension: dimension) }
+    }
+
+    private struct SplitQuery: Sendable {
+        let sql: String
+        let arguments: StatementArguments
+    }
+
+    private func splitQuery(_ dimension: Dimension, by split: Dimension, measure: Measure, filters: FilterSet) -> SplitQuery {
         var (conditions, arguments) = sqlConditions(filters, [.sources, .mediaKinds, .lens, .dateRange])
         if let inclusion = dimension.inclusion { conditions.append("(\(inclusion))") }
         let sql = """
@@ -151,11 +184,13 @@ extension Statistics {
             GROUP BY key, split
             """
         let all: [any DatabaseValueConvertible] = [dimension.unknownKey] + arguments
-        return try store.writer.read { db in
-            try Row.fetchAll(db, sql: sql, arguments: StatementArguments(all)).map { row in
-                let key: String = row["key"]
-                return SplitCount(key: key, splitKey: row["split"], value: row["value"] ?? 0, isUnknown: key == dimension.unknownKey)
-            }
+        return SplitQuery(sql: sql, arguments: StatementArguments(all))
+    }
+
+    private static func fetchSplitCounts(_ db: Database, _ query: SplitQuery, dimension: Dimension) throws -> [SplitCount] {
+        try Row.fetchAll(db, sql: query.sql, arguments: query.arguments).map { row in
+            let key: String = row["key"]
+            return SplitCount(key: key, splitKey: row["split"], value: row["value"] ?? 0, isUnknown: key == dimension.unknownKey)
         }
     }
 
@@ -283,6 +318,8 @@ public struct SplitSummary: Sendable, Hashable {
     /// Each list row's photos by split value (`nil`: none), for combining rows (the card's fold).
     private let listCells: [String: [String?: Int]]
     private let timeline: Bool
+    /// The statistic as summarised, for naming a value on its own row (M21-00a).
+    private let statistic: Statistic
     private let chartKeys: Set<String>
     private let listKeys: Set<String>
 
@@ -315,14 +352,15 @@ public struct SplitSummary: Sendable, Hashable {
         case .sharedSeries:
             (series, segments) = Self.shared(rows: rows, cells: chartCells, order: order, split: split)
         case .eachBarsOwn:
-            (series, segments) = Self.eachBarsOwn(rows: rows, cells: chartCells, split: split)
+            (series, segments) = Self.eachBarsOwn(rows: rows, cells: chartCells, split: split, statistic: statistic)
         }
 
         var mostly: [String: Mostly] = [:]
         for row in summary.listRows {
-            if let line = Self.mostly(listCells[row.key] ?? [:], split: split) { mostly[row.key] = line }
+            if let line = Self.mostly(listCells[row.key] ?? [:], split: split, row: row.key, statistic: statistic) { mostly[row.key] = line }
         }
         self.mostly = mostly
+        self.statistic = statistic
     }
 
     /// Shared series: the order's four largest values, a series each; every other known value is Other.
@@ -364,7 +402,7 @@ public struct SplitSummary: Sendable, Hashable {
     }
 
     /// Each bar's own: each bar's four largest known values, by rank; the rest of its known values are Other.
-    private static func eachBarsOwn(rows: [String], cells: [String: [String?: Int]], split: Split)
+    private static func eachBarsOwn(rows: [String], cells: [String: [String?: Int]], split: Split, statistic: Statistic)
         -> ([Series], [String: [Segment]]) {
         var ranked: [String: [(key: String, value: Int)]] = [:]
         var other: [String: Int] = [:]
@@ -392,7 +430,8 @@ public struct SplitSummary: Sendable, Hashable {
                     let rank = ids.firstIndex(of: id) ?? 0
                     let value = ranked[row].flatMap { rank < $0.count ? $0[rank] : nil }
                     segment = Segment(series: id, kind: .named(rank: rank), key: value?.key,
-                                      label: value.map { split.label(for: $0.key) } ?? rankLabels(rank), value: value?.value ?? 0)
+                                      label: value.map { split.label(for: $0.key, onRow: row, of: statistic) } ?? rankLabels(rank),
+                                      value: value?.value ?? 0)
                 }
                 totals[id, default: 0] += segment.value
                 return segment
@@ -455,7 +494,8 @@ public struct SplitSummary: Sendable, Hashable {
     public func mostly(combining listRowKeys: [String]) -> Mostly? {
         var cells: [String?: Int] = [:]
         for key in listRowKeys { cells.merge(listCells[key] ?? [:], uniquingKeysWith: +) }
-        return Self.mostly(cells, split: split)
+        // Rows taken together are no one camera: a phone lens keeps its full name.
+        return Self.mostly(cells, split: split, row: listRowKeys.count == 1 ? listRowKeys[0] : SummaryRow.otherKey, statistic: statistic)
     }
 
     /// The list row a statistic group key is counted in, as the summary folds it.
@@ -486,13 +526,13 @@ public struct SplitSummary: Sendable, Hashable {
 
     /// The row's largest known value, ties as in the stack, so with each bar's own the
     /// "mostly" line names a bar's accent segment.
-    private static func mostly(_ cells: [String?: Int], split: Split) -> Mostly? {
+    private static func mostly(_ cells: [String?: Int], split: Split, row: String, statistic: Statistic) -> Mostly? {
         let total = cells.values.reduce(0, +)
         guard total > 0 else { return nil }
         guard let largest = largestFirst(cells).first else {
             return Mostly(key: nil, label: split.unknownLabel, value: total, share: 1)
         }
-        return Mostly(key: largest.key, label: split.label(for: largest.key), value: largest.value,
+        return Mostly(key: largest.key, label: split.label(for: largest.key, onRow: row, of: statistic), value: largest.value,
                       share: Double(largest.value) / Double(total))
     }
 }

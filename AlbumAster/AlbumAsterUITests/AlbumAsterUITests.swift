@@ -257,6 +257,9 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         pickSplit("country")
         XCTAssertTrue(textShown("Mostly Portugal"), "no mostly line with a split")
         XCTAssertFalse(textShown("Fujifilm · mirrorless", timeout: 1), "the brand line stays with a split")
+        // M21-00a: a phone lens on its own camera's row drops the camera's name.
+        pickSplit("lensName")
+        XCTAssertTrue(textShown("Mostly Main"), "the iPhone 13's mostly line names its camera")
         pickSplit("none")
         XCTAssertTrue(textShown("Fujifilm · mirrorless"), "None does not bring the brand line back")
         XCTAssertFalse(textShown("Mostly ", timeout: 1), "the mostly line stays with None")

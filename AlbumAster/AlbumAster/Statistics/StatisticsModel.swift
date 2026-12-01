@@ -22,11 +22,15 @@ final class StatisticsModel {
         // While results grow, a statistic is counted afresh when it is picked.
         didSet {
             guard selected != oldValue else { return }
+            // M21-00b: what was counted ahead was for the statistic that was showing.
+            discardAhead()
             Task { await countSplitIfNeeded() }
             if isPartial { Task { await refreshLive() } }
             // M15-00: counted for an older range; count it now rather than show old numbers.
             // M20-00c: opening a statistic commits the range for it, series order included.
             else if staleForRange.contains(selected.id) { Task { await recountForRange(keepOrder: false) } }
+            // M21-00b: its plain chart is there now: count its splits ahead.
+            else { countAhead() }
         }
     }
     /// The key under the pointer, in the list or the chart.
@@ -52,6 +56,7 @@ final class StatisticsModel {
         set {
             guard newValue != filters.lens else { return }
             filters.lens = newValue
+            discardAhead()
             Task { await loadFocalLengths() }
         }
     }
@@ -73,7 +78,7 @@ final class StatisticsModel {
 
     /// What one split was counted from: by which split and dimension, so a count for
     /// another split or for Years by year never lands under Years by month.
-    struct SplitCounted: Sendable {
+    struct SplitCounted: Sendable, Equatable {
         let split: String
         let dimension: String
         let counts: [SplitCount]
@@ -93,9 +98,18 @@ final class StatisticsModel {
         guard split == nil || statistic.splits.contains(split!) else { return }
         guard self.split(for: statistic) != split else { return }
         if let split { defaults.set(split.id, forKey: "split.\(statistic.id)") } else { defaults.removeObject(forKey: "split.\(statistic.id)") }
+        // M21-00b: the split being left, counted for the filters showing, is kept with what
+        // was counted ahead, so choosing it again draws at once too.
+        if let left = splitCounted[statistic.id] { keepAhead(left, for: statistic) }
         splitCounted[statistic.id] = nil
         revision += 1
-        if split != nil { Task { await countSplit(of: statistic) } }
+        guard let split else { return }
+        // M21-00b: counted ahead for these filters: drawn from that, with no query.
+        if let ready = countedAhead(split, for: statistic) {
+            withAnimation(Self.change) { splitCounted[statistic.id] = ready }
+            return
+        }
+        Task { await countSplit(of: statistic) }
     }
 
     /// M20-04: the split remembered for the statistic showing, counted if it is not yet:
@@ -120,13 +134,16 @@ final class StatisticsModel {
     /// Counts the chosen split of `statistic` for the filters as they are.
     private func countSplit(of statistic: Statistic) async {
         guard let split = split(for: statistic) else { return }
+        if splitCounted[statistic.id]?.split == split.id { return }
         let mine = serial
         let store = store, filters = filters, histogram = histogram
         let counted = await Task.detached(priority: .userInitiated) {
             Self.countSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: Statistics(store: store))
         }.value
         guard mine == serial, filters == self.filters, splitChoice(statistic.id) == split.id else { return }
-        withAnimation(Self.change) { splitCounted[statistic.id] = counted }
+        // Counted ahead meanwhile: the same numbers, already showing.
+        if splitCounted[statistic.id] == nil { withAnimation(Self.change) { splitCounted[statistic.id] = counted } }
+        countAhead()
     }
 
     /// A statistic's groups and, with a split, its split counts. With a split the bars
@@ -149,10 +166,30 @@ final class StatisticsModel {
     /// added up from the split counts (M20-07); each bar's own needs none.
     nonisolated static func countSplit(_ statistic: Statistic, split: Split, filters: FilterSet, histogram: MonthHistogram,
                                        statistics: Statistics, order: SeriesOrder? = nil) -> SplitCounted {
+        let (dimension, filters) = splitQuery(statistic, filters: filters, histogram: histogram)
+        let counts = (try? statistics.splitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters)) ?? []
+        return splitCounted(statistic, split: split, dimension: dimension, counts: counts, order: order)
+    }
+
+    /// M21-00b: `countSplit` as a count ahead does it: the same query, the same filters and
+    /// the same assembly, only cancellable, so it stops mid-query when it is no longer wanted.
+    nonisolated static func countSplitAhead(_ statistic: Statistic, split: Split, filters: FilterSet, histogram: MonthHistogram,
+                                            statistics: Statistics) async throws -> SplitCounted {
+        let (dimension, filters) = splitQuery(statistic, filters: filters, histogram: histogram)
+        let counts = try await statistics.cancellableSplitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters)
+        return splitCounted(statistic, split: split, dimension: dimension, counts: counts, order: nil)
+    }
+
+    /// The dimension a split of `statistic` is counted by, and its filters: the lens only on Focal lengths.
+    nonisolated private static func splitQuery(_ statistic: Statistic, filters: FilterSet, histogram: MonthHistogram)
+        -> (AsterCore.Dimension, FilterSet) {
         var filters = filters
         if statistic.id != "focalLengths" { filters.lens = nil }
-        let dimension = dimension(of: statistic, filters: filters, histogram: histogram)
-        let counts = (try? statistics.splitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters)) ?? []
+        return (dimension(of: statistic, filters: filters, histogram: histogram), filters)
+    }
+
+    nonisolated private static func splitCounted(_ statistic: Statistic, split: Split, dimension: AsterCore.Dimension,
+                                                 counts: [SplitCount], order: SeriesOrder?) -> SplitCounted {
         let none = SeriesOrder(values: [], unknown: 0)
         guard statistic.splitRule(split) == .sharedSeries else {
             return SplitCounted(split: split.id, dimension: dimension.id, counts: counts, order: none)
@@ -162,6 +199,117 @@ final class StatisticsModel {
         let order = order ?? SeriesOrder(counts: counts)
         return SplitCounted(split: split.id, dimension: dimension.id, counts: counts, order: order)
     }
+    // MARK: counting ahead (M21-00b)
+
+    /// The model whose statistics are on screen: only it counts ahead. Set by the window;
+    /// the models warmed in the background for other sources never do.
+    var isOnScreen = false {
+        didSet {
+            guard isOnScreen != oldValue else { return }
+            if isOnScreen { countAhead() } else { discardAhead() }
+        }
+    }
+    /// Off to time the plain chart without counting ahead.
+    @ObservationIgnored var countsAhead = true
+    /// The allowed splits of the statistic showing, counted ahead in the background, by split
+    /// id, for `aheadFilters`. Choosing one draws from it.
+    /// None of it is drawn, so views do not observe it.
+    @ObservationIgnored private var ahead: [String: SplitCounted] = [:]
+    @ObservationIgnored private var aheadStatistic: String?
+    @ObservationIgnored private var aheadFilters: FilterSet?
+    @ObservationIgnored private var aheadTask: Task<Void, Never>?
+    /// Bumped at every discard, so a count from before never lands.
+    @ObservationIgnored private var aheadSerial = 0
+    /// A range handle is being dragged: nothing is counted ahead until it is let go.
+    @ObservationIgnored private var dragging = false
+    /// A full load is running: counting ahead waits for its end.
+    @ObservationIgnored private var fullLoadRunning = false
+
+    /// The count ahead of `split` for `statistic`, if it is for the filters and bars showing.
+    private func countedAhead(_ split: Split, for statistic: Statistic) -> SplitCounted? {
+        guard aheadStatistic == statistic.id, aheadFilters == filters, !dragging, let counted = ahead[split.id],
+              counted.dimension == countedBy[statistic.id], !staleForRange.contains(statistic.id) else { return nil }
+        return counted
+    }
+
+    /// Keeps a split's count for the filters showing beside what was counted ahead.
+    private func keepAhead(_ counted: SplitCounted, for statistic: Statistic) {
+        guard aheadStatistic == statistic.id, aheadFilters == filters, !dragging, counted.dimension == countedBy[statistic.id],
+              !staleForRange.contains(statistic.id) else { return }
+        ahead[counted.split] = counted
+    }
+
+    /// Cancels a count ahead and forgets what it counted: the statistic, the source, the
+    /// lens or the committed range changed, a handle moves, or a scan refreshes the chart.
+    func discardAhead() {
+        aheadTask?.cancel()
+        aheadTask = nil
+        aheadSerial += 1
+        ahead = [:]
+        aheadStatistic = nil
+        aheadFilters = nil
+    }
+
+    /// Counts the allowed splits of the statistic showing for the filters showing, one at a
+    /// time, off the main thread at the lowest priority, once its plain chart is there.
+    /// Each count is `countSplit`'s own query, so choosing one then gives exactly what
+    /// counting it on demand gives.
+    func countAhead() {
+        guard countsAhead, isOnScreen, !dragging, !fullLoadRunning, !isPartial, !scanInProgress, aheadTask == nil else { return }
+        let statistic = selected
+        guard groups[statistic.id] != nil, let counted = countedBy[statistic.id], !staleForRange.contains(statistic.id) else { return }
+        // A chosen split still being counted is the chart being drawn: its count calls this when it lands.
+        let chosen = split(for: statistic)
+        if let chosen, splitCounted[statistic.id]?.split != chosen.id { return }
+        if aheadStatistic != statistic.id || aheadFilters != filters {
+            ahead = [:]
+            aheadStatistic = statistic.id
+            aheadFilters = filters
+        }
+        // The chosen split is counted with the chart, or on demand right now: kept, not counted again.
+        if let counted = splitCounted[statistic.id], counted.dimension == countedBy[statistic.id], ahead[counted.split] == nil {
+            ahead[counted.split] = counted
+        }
+        let missing = statistic.splits.filter { ahead[$0.id] == nil && $0 != chosen }
+        guard !missing.isEmpty else { return }
+        let store = store, filters = filters, histogram = histogram, mine = aheadSerial
+        aheadTask = Task.detached(priority: .background) { [weak self] in
+            let statistics = Statistics(store: store)
+            for split in missing {
+                guard !Task.isCancelled,
+                      let counted = try? await Self.countSplitAhead(statistic, split: split, filters: filters, histogram: histogram,
+                                                                    statistics: statistics) else { return }
+                await self?.landAhead(counted, statistic: statistic, filters: filters, serial: mine)
+            }
+            await self?.aheadEnded(serial: mine)
+        }
+    }
+
+    private func landAhead(_ counted: SplitCounted, statistic: Statistic, filters: FilterSet, serial: Int) {
+        guard serial == aheadSerial, filters == self.filters, aheadStatistic == statistic.id else { return }
+        ahead[counted.split] = counted
+        // Chosen while it was being counted ahead, and not counted on demand yet: drawn now.
+        if splitChoice(statistic.id) == counted.split, splitCounted[statistic.id] == nil, counted.dimension == countedBy[statistic.id] {
+            withAnimation(Self.change) { splitCounted[statistic.id] = counted }
+        }
+    }
+
+    private func aheadEnded(serial: Int) {
+        guard serial == aheadSerial else { return }
+        aheadTask = nil
+    }
+
+    #if DEBUG
+    /// The count ahead has finished for the statistic showing: every allowed split is counted.
+    var aheadFinished: Bool {
+        let chosen = split(for: selected)
+        return aheadTask == nil && aheadStatistic == selected.id && aheadFilters == filters
+            && selected.splits.allSatisfy { ahead[$0.id] != nil || $0 == chosen }
+    }
+    /// What was counted ahead of `split` for the statistic showing, for the checks.
+    func aheadCount(of split: Split) -> SplitCounted? { countedAhead(split, for: selected) }
+    #endif
+
     /// The range as last chosen and remembered for this source (M14-05), open
     /// ends kept open. Each load clamps it to the track as it is then.
     private var chosenRange: DateRange?
@@ -190,10 +338,14 @@ final class StatisticsModel {
     /// does not land on top of a newer one.
     private var rangeGeneration = 0
     /// Set by the window while a scan that feeds this view is still running.
-    var scanInProgress = false
+    var scanInProgress = false {
+        didSet { if scanInProgress != oldValue { scanInProgress ? discardAhead() : countAhead() } }
+    }
     /// Set by the window while this view's results are still growing (a first
     /// scan, or Apple Photos pass two): the photo count reads "so far" (M10-01).
-    var isPartial = false
+    var isPartial = false {
+        didSet { if isPartial != oldValue { isPartial ? discardAhead() : countAhead() } }
+    }
     /// Sources in the store; none means nothing has been scanned yet.
     private(set) var sourceCount = 0
 
@@ -323,6 +475,9 @@ final class StatisticsModel {
     private func load(rangeOnly: Bool) async {
         serial += 1
         let mine = serial
+        // M21-00b: the sources may have changed (a scan ended); count ahead again once it is all counted.
+        discardAhead()
+        fullLoadRunning = true
         let store = store, sourceId = sourceId
         let ids = await Task.detached { Self.sources(store: store, sourceId: sourceId) }.value
         guard mine == serial else { return }
@@ -453,6 +608,8 @@ final class StatisticsModel {
             lenses = result.allLenses.filter { !$0.isUnknown }
             if self.lens != nil { lensCropFactor = result.lensCropFactor }
         }
+        fullLoadRunning = false
+        countAhead()
     }
 
     private struct Quick: Sendable {
@@ -509,6 +666,9 @@ final class StatisticsModel {
     /// second; letting go (`final`) counts everything once more.
     func setRange(_ range: DateRange?, final: Bool) {
         let range = range.flatMap { $0.clamped(to: histogram) }
+        // M21-00b: never counted ahead while a handle is dragged; a new range discards what was.
+        dragging = !final
+        if !final || range != filters.dateRange { discardAhead() }
         if range != filters.dateRange {
             filters.dateRange = range
             rangeGeneration += 1
@@ -582,6 +742,7 @@ final class StatisticsModel {
         staleForRange.remove(statistic.id)
         rangeCount = result.1
         countedRange = filters.dateRange
+        if !keepOrder { countAhead() }
     }
 
     #if DEBUG
@@ -701,6 +862,104 @@ final class StatisticsModel {
             .map { "\($0.0): choose \($0.1), release \($0.2); all time split query \($0.3), series order \($0.4)" }.joined(separator: "\n")
     }
 
+    /// M21-00b: what counting ahead costs and gives, on the screen's model, median of `runs`:
+    /// - opening the screen (a fresh model's load) until the first chart, and until everything
+    ///   is counted, with and without counting ahead;
+    /// - opening each statistic from the one before it while that one is being counted ahead
+    ///   (cancelled by the switch), until its plain chart is there, and with its split
+    ///   remembered, until the split is there too, with and without counting ahead;
+    /// - choosing each split once the count ahead has finished, until the split summary is there.
+    static func timeCountAhead(store: MediaStore, sourceId: Int64?, runs: Int = 5) async -> String {
+        let suite = "time-count-ahead"
+        let defaults = UserDefaults(suiteName: suite)!
+        func fresh(_ statistic: Statistic, ahead: Bool) -> StatisticsModel {
+            let model = StatisticsModel(store: store, sourceId: sourceId, sourceName: "", selected: statistic, defaults: defaults)
+            model.countsAhead = ahead
+            model.isOnScreen = true
+            return model
+        }
+        func median(_ times: [Duration]) -> Duration { times.sorted()[times.count / 2] }
+        var lines: [String] = []
+        func wait(_ done: () -> Bool) async {
+            let end = ContinuousClock.now + .seconds(120)
+            while !done() {
+                if ContinuousClock.now > end { lines.append("TIMED OUT waiting"); return }
+                try? await Task.sleep(for: .microseconds(200))
+            }
+        }
+        defaults.removePersistentDomain(forName: suite)
+
+        // Opening the screen.
+        for ahead in [false, true] {
+            var first: [Duration] = [], all: [Duration] = []
+            for _ in 0..<runs {
+                let model = fresh(Statistic.standard[1], ahead: ahead)
+                let start = ContinuousClock.now
+                let loading = Task { await model.load() }
+                await wait { model.summary(for: model.selected) != nil }
+                first.append(ContinuousClock.now - start)
+                await loading.value
+                all.append(ContinuousClock.now - start)
+                model.isOnScreen = false
+            }
+            lines.append("open the screen (Cameras), counting ahead \(ahead ? "on " : "off"): first chart \(median(first)), everything \(median(all))")
+        }
+
+        // Opening each statistic from the one before it, plain and with a remembered split.
+        let split = Statistic.standard.filter { !$0.splits.isEmpty }
+        for remembered in [false, true] {
+            for ahead in [false, true] {
+                var times: [String: [Duration]] = [:]
+                for _ in 0..<runs {
+                    defaults.removePersistentDomain(forName: suite)
+                    // From Focal lengths, which has no split, so the first statistic opened is a change too.
+                    let model = fresh(Statistic.standard.first { $0.splits.isEmpty }!, ahead: ahead)
+                    await model.load()
+                    for statistic in split {
+                        if remembered, let first = statistic.splits.first { defaults.set(first.id, forKey: "split.\(statistic.id)") }
+                        // The statistic before is being counted ahead (with counting ahead on).
+                        model.countAhead()
+                        try? await Task.sleep(for: .milliseconds(20))
+                        let start = ContinuousClock.now
+                        model.selected = statistic
+                        await wait { model.summary(for: statistic) != nil && (!remembered || model.splitSummary(for: statistic) != nil) }
+                        times[statistic.id, default: []].append(ContinuousClock.now - start)
+                    }
+                    model.isOnScreen = false
+                }
+                let each = split.map { "\($0.id) \(median(times[$0.id]!))" }.joined(separator: ", ")
+                lines.append("open a statistic\(remembered ? " with its first split remembered" : ""), counting ahead \(ahead ? "on " : "off"): \(each)")
+            }
+        }
+
+        // Choosing a split after the count ahead has finished.
+        defaults.removePersistentDomain(forName: suite)
+        var choose: [(String, Duration, Duration)] = []
+        for statistic in split {
+            let model = fresh(statistic, ahead: true)
+            await model.load()
+            let start = ContinuousClock.now
+            await wait { model.aheadFinished }
+            let background = ContinuousClock.now - start
+            for split in statistic.splits {
+                var times: [Duration] = []
+                for _ in 0..<runs {
+                    let start = ContinuousClock.now
+                    model.setSplit(split, for: statistic)
+                    await wait { model.splitSummary(for: statistic) != nil }
+                    times.append(ContinuousClock.now - start)
+                    model.setSplit(nil, for: statistic)
+                }
+                choose.append(("\(statistic.id) by \(split.id)", median(times), background))
+            }
+            model.isOnScreen = false
+            defaults.removePersistentDomain(forName: suite)
+        }
+        lines += choose.sorted { $0.1 > $1.1 }.map { "choose \($0.0) after the count ahead: \($0.1) (the count ahead of the statistic took \($0.2))" }
+        defaults.removePersistentDomain(forName: suite)
+        return lines.joined(separator: "\n")
+    }
+
     /// M15-00: for each statistic, let a handle go on a two-year range, then
     /// press Reset. Times how long until the band's label and the chart showing
     /// are on the new range, and until every statistic is.
@@ -781,6 +1040,8 @@ final class StatisticsModel {
     /// A scan feeding this view committed more: re-count the statistic on
     /// screen, at most about every two seconds.
     func dataChanged() {
+        // M21-00b: no counting ahead while a scan refreshes the chart.
+        discardAhead()
         switch throttle.changed(at: .now) {
         case .now:
             Task { await refreshLive() }
@@ -809,6 +1070,7 @@ final class StatisticsModel {
     /// picked or when the scan ends.
     func refreshLive() async {
         guard !groups.isEmpty else { return await load() }
+        discardAhead()
         let mine = serial
         liveSerial += 1
         let myLive = liveSerial

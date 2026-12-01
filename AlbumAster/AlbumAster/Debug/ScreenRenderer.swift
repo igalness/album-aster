@@ -630,6 +630,66 @@ enum ScreenRenderer {
         return screens
     }
 
+    /// Everything rendered for M21, from the sample, invented photos and the invented store:
+    /// - M21-00a: the "mostly" line that keeps its value (Cameras by Lens, a phone lens on its
+    ///   own camera's row without the camera's name, at both sizes and on the large store at
+    ///   the smallest window), hover on a phone lens, and the Cameras by Lens card;
+    /// - M21-00c: Lenses by Camera, now each bar's own;
+    /// - M21-02: the store screenshots (`store/`), with two split charts;
+    /// - M21-03: the sources grid and a share card, for the new mark.
+    static func m21Screens() async -> [Screen] {
+        guard let make = sampleModels("m21") else { return [] }
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let sizes = [("", CGSize(width: 1440, height: 900)), ("minimum-window/", ContentView.minimumSize)]
+        let long = DateRange(first: Month(key: "2019-03")!, last: Month(key: "2021-08")!)
+        var screens: [Screen] = []
+        func add(_ name: String, _ model: StatisticsModel) {
+            if let split = model.splitSummary(for: model.selected) {
+                let mostly = split.mostly.values.map { "\($0.label) \(Int(($0.share * 100).rounded()))%" }.sorted().joined(separator: ", ")
+                FileHandle.standardError.write(Data("\(name): mostly \(mostly)\n".utf8))
+            }
+            for (folder, size) in sizes {
+                screens.append(Screen(name: folder + name, size: size, view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
+            }
+        }
+        for (name, statisticId, splitId, range) in [("00a-cameras-by-lens", "cameras", "lensName", nil as DateRange?),
+                                                    ("00c-lenses-by-camera", "lenses", "camera", nil),
+                                                    ("00c-lenses-by-camera-range", "lenses", "camera", long)] {
+            let model = await make(statisticId, range, nil)
+            await model.applySplit(Split(id: splitId), for: model.selected)
+            add(name, model)
+        }
+        // A phone lens hovered on its own camera's bar: "MAIN · 70 · 70%".
+        let hovered = await make("cameras", nil, nil)
+        await hovered.applySplit(Split(id: "lensName"), for: hovered.selected)
+        let iPhone = "Apple · iPhone 13"
+        hovered.hoveredKey = iPhone
+        hovered.hoveredSegment = HoveredSegment(series: SplitSummary.rankId(0), row: iPhone)
+        add("00a-hover-phone-lens", hovered)
+        // The large invented store, at all time and with a range: long lens names at the smallest window.
+        if let store = try? MediaStore.inMemory(), (try? LargeInventedSource.addAll(to: store)) != nil {
+            let range = DateRange(first: Month(key: "2018-01")!, last: Month(key: "2021-12")!)
+            for (statisticId, splitId, ranged) in [("cameras", "lensName", false), ("cameras", "lensName", true),
+                                                   ("lenses", "camera", false), ("lenses", "camera", true)] {
+                let statistic = Statistic.standard.first { $0.id == statisticId }!
+                let shown = StatisticsModel(store: store, sourceId: nil, sourceName: "All sources", selected: statistic,
+                                            defaults: freshDefaults("render-m21-large-\(statisticId)-\(ranged)"))
+                await shown.load()
+                await shown.applyRange(ranged ? range : nil)
+                await shown.applySplit(Split(id: splitId), for: statistic)
+                add("large/\(statisticId)-by-\(splitId)\(ranged ? "-range" : "")", shown)
+            }
+        }
+        // The share card of Cameras by Lens: the iPhone's row reads "MOSTLY MAIN".
+        let card = await make("cameras", nil, nil)
+        await card.applySplit(Split(id: "lensName"), for: card.selected)
+        if let view = ShareCardView(model: card, accent: cyan) {
+            screens.append(Screen(name: "cards/split-cameras-by-lens", size: ShareCardView.size, view: AnyView(view), accent: cyan,
+                                  scale: ShareCardView.scale))
+        }
+        return screens
+    }
+
     /// M20-06: the split share cards, each beside its plain card.
     static func splitCardScreens(_ make: (String, DateRange?, ChartStyle?) async -> StatisticsModel) async -> [Screen] {
         let cyan = AccentColors(rgb: AccentChoice.default.rgb)

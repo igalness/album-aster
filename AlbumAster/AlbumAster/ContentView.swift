@@ -58,6 +58,10 @@ struct ContentView: View {
         }
         // M17-03: a short cross-fade between the grid, statistics and settings; none under Reduce Motion.
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: screen)
+        // M21-00b: away from the statistics (the grid, Settings), nothing is counted ahead.
+        .onChange(of: screen) { _, screen in
+            if case .statistics = screen { statistics?.isOnScreen = true } else { statistics?.isOnScreen = false }
+        }
         .frame(minWidth: ContentView.minimumSize.width, minHeight: ContentView.minimumSize.height)
         // M11-02: after a first Apple Photos scan with many originals in iCloud, offer the Photos library file.
         .sheet(item: Binding(get: { library.iCloudOffer }, set: { if $0 == nil { library.answerICloudOffer(.notNow) } }),
@@ -113,8 +117,11 @@ struct ContentView: View {
         if let selected = statistics?.selected { model.selected = selected }
         model.scanInProgress = library.isScanning || library.headerPass.status == .running
         model.isPartial = library.activities(for: id).contains(where: \.isLive)
+        // M21-00b: only the model on screen counts its splits ahead.
+        if statistics !== model { statistics?.isOnScreen = false }
         statistics = model
         screen = .statistics(sourceId: id)
+        model.isOnScreen = true
     }
 
     /// Command-R on the statistics screen (M17-03): one real source, while nothing scans.
@@ -155,6 +162,7 @@ struct ContentView: View {
         guard let statistics else { return }
         if let id = statistics.sourceId, !library.scannedSources.contains(where: { $0.record?.id == id }) {
             // Its first scan was cancelled or failed: there is nothing left to show.
+            self.statistics?.isOnScreen = false
             self.statistics = nil
             cache.removeAll()
             if case .statistics = screen { screen = .sources }
@@ -167,6 +175,7 @@ struct ContentView: View {
     private func resetEverything() async {
         await library.reset()
         appearance.reload()
+        statistics?.isOnScreen = false
         statistics = nil
         cache.removeAll()
         screen = .sources

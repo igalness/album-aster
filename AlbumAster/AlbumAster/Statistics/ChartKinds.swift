@@ -23,13 +23,17 @@ struct ChartInput {
     /// M19-04: a split chart's numbers, lined up with `rows`, and each series' colour; bars only.
     var split: SplitSummary?
     var splitColors: [String: Color] = [:]
+    /// M20-00: the text colour on each series' fill, by the accent rule.
+    var splitTextColors: [String: Color] = [:]
 
     /// One stacked segment of a bar, from `start` to `end` on the value axis.
     struct Piece: Identifiable {
+        /// The series: its colour and place in the stack.
         let id: String
         let start: Double
         let end: Double
         let color: Color
+        let segment: SplitSummary.Segment
     }
 
     /// A split bar's segments in stack order, from the axis out, with a thin gap of
@@ -46,7 +50,7 @@ struct ChartInput {
             let half = min(gap / 2, (end - start) / 4)
             if index > 0 { from += half }
             if index < segments.count - 1 { to -= half }
-            return Piece(id: segment.series, start: from, end: to, color: splitColors[segment.series] ?? Theme.panelInk)
+            return Piece(id: segment.series, start: from, end: to, color: splitColors[segment.series] ?? Theme.panelInk, segment: segment)
         }
     }
 
@@ -189,6 +193,18 @@ private struct BarChartView: View {
                                 + (input.split.map { ", split by \($0.split.name.lowercased())" } ?? ""))
     }
 
+    /// M20-00: a named segment's value name inside it, where it is wide and tall enough to
+    /// hold the name without touching its edges, in the text colour its fill takes by the
+    /// accent rule. Never cut: a name that does not fit is not drawn. `along` is the
+    /// segment's length in points, `across` the bar's thickness.
+    @ViewBuilder private func segmentName(_ piece: ChartInput.Piece, row: SummaryRow, along: CGFloat, across: CGFloat) -> some View {
+        if case .named = piece.segment.kind {
+            SegmentName(name: piece.segment.label, color: input.splitTextColors[piece.id] ?? Theme.ink,
+                        size: horizontal ? CGSize(width: along, height: across) : CGSize(width: across, height: along))
+                .opacity(input.isLit(row.key) ? 1 : 0.3)
+        }
+    }
+
     @ViewBuilder private var chart: some View {
         if horizontal {
             // M14-03: the panel no longer grows with the page. Where rows are too
@@ -197,11 +213,14 @@ private struct BarChartView: View {
                 let row = (geometry.size.height - 24) / CGFloat(max(input.rows.count, 1))
                 let beside = row < Self.rowForNameAbove
                 let plot = Double(geometry.size.width - (beside ? namesWidth + 8 : 0)) - 40
-                horizontalChart(rowHeight: row, namesBeside: beside, gap: Self.gapPoints * Double(axis.upper) / max(plot, 1))
+                horizontalChart(rowHeight: row, namesBeside: beside, gap: Self.gapPoints * Double(axis.upper) / max(plot, 1),
+                                plotLength: plot)
             }
         } else {
             GeometryReader { geometry in
-                verticalChart(gap: Self.gapPoints * Double(axis.upper) / max(Double(geometry.size.height) - 30, 1))
+                verticalChart(gap: Self.gapPoints * Double(axis.upper) / max(Double(geometry.size.height) - 30, 1),
+                              plotLength: Double(geometry.size.height) - 30,
+                              barWidth: (geometry.size.width - 48) / CGFloat(max(input.rows.count, 1)) * 0.72)
             }
         }
     }
@@ -209,7 +228,12 @@ private struct BarChartView: View {
     /// The panel-coloured gap between a split bar's segments, in points (M19-04).
     static let gapPoints = 2.0
 
-    private func verticalChart(gap: Double) -> some View {
+    /// Points per photo on the value axis, for a segment's length.
+    private func points(_ piece: ChartInput.Piece, plotLength: Double) -> CGFloat {
+        CGFloat((piece.end - piece.start) / max(Double(axis.upper), 1) * plotLength)
+    }
+
+    private func verticalChart(gap: Double, plotLength: Double, barWidth: CGFloat) -> some View {
             Chart(input.rows) { row in
                 if input.split != nil {
                     ForEach(input.pieces(row, gap: gap)) { piece in
@@ -217,6 +241,9 @@ private struct BarChartView: View {
                                 yEnd: .value("Photos", piece.end), width: .ratio(0.72))
                             .foregroundStyle(piece.color)
                             .opacity(input.isLit(row.key) ? 1 : 0.3)
+                            .annotation(position: .overlay) {
+                                segmentName(piece, row: row, along: points(piece, plotLength: plotLength), across: barWidth)
+                            }
                     }
                 } else {
                     BarMark(x: .value(input.statistic.headline, row.key), y: .value("Photos", row.value), width: .ratio(0.72))
@@ -241,7 +268,7 @@ private struct BarChartView: View {
     /// The row height below which a bar's name moves from above it to beside it.
     static let rowForNameAbove: CGFloat = 34
 
-    private func horizontalChart(rowHeight: CGFloat, namesBeside: Bool, gap: Double) -> some View {
+    private func horizontalChart(rowHeight: CGFloat, namesBeside: Bool, gap: Double, plotLength: Double) -> some View {
         Chart(input.rows) { row in
             if input.split != nil {
                 ForEach(input.pieces(row, gap: gap)) { piece in
@@ -249,6 +276,11 @@ private struct BarChartView: View {
                             y: .value(input.statistic.headline, row.key), height: .ratio(0.72))
                         .foregroundStyle(piece.color)
                         .opacity(input.isLit(row.key) ? 1 : 0.3)
+                        .annotation(position: .overlay) {
+                            // The bar's thickness: 72% of its row, less the room a name above takes.
+                            segmentName(piece, row: row, along: points(piece, plotLength: plotLength),
+                                        across: (namesBeside ? rowHeight : rowHeight - 18) * 0.72)
+                        }
                 }
             } else {
                 BarMark(x: .value("Photos", row.value), y: .value(input.statistic.headline, row.key),
@@ -330,6 +362,25 @@ private struct BarChartView: View {
     }
 }
 
+/// A value's name inside its segment (M20-00): drawn only when it fits whole, with
+/// room to spare on every side.
+private struct SegmentName: View {
+    let name: String
+    let color: Color
+    let size: CGSize
+
+    /// Clear of the segment's edges on each side.
+    static let inset = CGSize(width: 6, height: 2)
+
+    var body: some View {
+        ViewThatFits(in: [.horizontal, .vertical]) {
+            Text(name).font(Typography.body(11, weight: .semibold)).foregroundStyle(color)
+                .lineLimit(1).fixedSize()
+            Color.clear.frame(width: 0, height: 0)
+        }
+        .frame(width: max(size.width - Self.inset.width * 2, 0), height: max(size.height - Self.inset.height * 2, 0))
+    }
+}
 
 // MARK: focal lengths
 

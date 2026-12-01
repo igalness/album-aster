@@ -161,10 +161,12 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         let rescan = tile.button("Rescan")
         XCTAssertTrue(rescan.waitForExistence(timeout: 10), "the fixture's Lightroom tile is not scanned")
         rescan.click()
-        // While scanning the tile offers Cancel; when done, Rescan and Open again.
+        // While scanning the tile offers Cancel (and Open: a scan can be opened while it
+        // runs); when done, Rescan and Open again. M20-00: wait for Rescan, which only
+        // comes back at the end, not for Open, which is there throughout.
         XCTAssertTrue(tile.button("Cancel").waitForExistence(timeout: 5), "rescan did not start")
-        XCTAssertTrue(tile.button("Open").waitForExistence(timeout: 30), "rescan did not finish")
-        XCTAssertTrue(tile.button("Rescan").exists)
+        XCTAssertTrue(tile.button("Rescan").waitForExistence(timeout: 30), "rescan did not finish")
+        XCTAssertTrue(tile.button("Open").exists)
         tile.button("Open").click()
         XCTAssertTrue(app.staticTexts["statistics.source"].waitForExistence(timeout: 10), "the statistics did not open")
         XCTAssertTrue(app.staticTexts["statistics.photoCount"].waitForExistence(timeout: 5))
@@ -180,6 +182,11 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         func labelled(_ text: String) -> XCUIElement {
             app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
         }
+        // M20-00: SwiftUI text is in the label or the value, wherever macOS puts it.
+        func shows(_ text: String) -> Bool {
+            labelled(text).waitForExistence(timeout: 5)
+                || app.staticTexts.matching(NSPredicate(format: "value CONTAINS[c] %@", text)).firstMatch.waitForExistence(timeout: 1)
+        }
         func pick(_ option: String) {
             element("statistics.split").click()
             let item = app.descendants(matching: .any)["split.\(option)"]
@@ -191,7 +198,8 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertFalse(element("statistics.legend").exists)
         pick("lensName")
         XCTAssertTrue(element("statistics.legend").waitForExistence(timeout: 5), "no legend with a split")
-        XCTAssertTrue(labelled("Other lenses").exists && labelled("Unknown lens").exists, "the legend names its leftovers")
+        // M20-00b: Cameras by Lens takes each bar's own, so the legend names ranks, then the leftovers.
+        XCTAssertTrue(shows("Most used") && shows("Unknown lens"), "the legend names ranks and its leftovers")
         XCTAssertTrue(labelled("split by lens").waitForExistence(timeout: 5), "the bars are not split")
         XCTAssertFalse(app.buttons["chart.pie"].isEnabled, "Pie is enabled with a split")
         pick("none")

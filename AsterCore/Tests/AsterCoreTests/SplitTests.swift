@@ -59,6 +59,42 @@ private func directCount(_ statistic: Statistic, split: Split, value: String?, s
     return try store.writer.read { db in try Int.fetchOne(db, sql: sql, arguments: StatementArguments(arguments)) ?? 0 }
 }
 
+/// SQLite's text order: by bytes.
+private func byteOrder(_ a: String, _ b: String) -> Bool { Array(a.utf8).lexicographicallyPrecedes(b.utf8) }
+
+/// Photos per (statistic value, split value) with SQL written here, not with the split
+/// query: photos with a value for the statistic, inside its inclusion, under `filters`.
+private func directCounts(_ statistic: Statistic, split: Split, store: MediaStore,
+                          filters: FilterSet) throws -> [Cell: Int] {
+    var conditions = ["m.media_kind = 'photo'", "(\(statistic.dimension.keyExpression)) IS NOT NULL"]
+    var arguments: [any DatabaseValueConvertible] = []
+    if let ids = filters.sourceIds {
+        conditions.append("m.source_id IN (\(ids.map { _ in "?" }.joined(separator: ",")))")
+        arguments += ids.sorted().map { $0 as any DatabaseValueConvertible }
+    }
+    if let inclusion = statistic.dimension.inclusion { conditions.append("(\(inclusion))") }
+    if let range = filters.dateRange {
+        conditions.append("m.capture_month >= ? AND m.capture_month <= ?")
+        arguments += [range.first?.key ?? "1975-01", range.last?.key ?? "9999-12"]
+    }
+    let sql = """
+        SELECT \(statistic.dimension.keyExpression) AS bar, \(split.dimension.keyExpression) AS value, COUNT(*) AS n
+        FROM media_item m WHERE \(conditions.joined(separator: " AND ")) GROUP BY 1, 2
+        """
+    return try store.writer.read { db in
+        var cells: [Cell: Int] = [:]
+        for row in try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)) {
+            cells[Cell(bar: row["bar"], split: row["value"]), default: 0] += row["n"] as Int
+        }
+        return cells
+    }
+}
+
+private struct Cell: Hashable {
+    let bar: String
+    let split: String?
+}
+
 @Suite struct SplitTableTests {
     @Test func theTableIsTheSpecs() {
         let table = Dictionary(uniqueKeysWithValues: Statistic.standard.map { ($0.id, $0.splits.map(\.name)) })
@@ -72,6 +108,19 @@ private func directCount(_ statistic: Statistic, split: Split, value: String?, s
             "years": ["Brand", "Camera", "Lens", "Country"],
             "countries": ["Brand", "Camera", "Lens"],
         ])
+    }
+
+    /// M20-00b: the pair decides which values get a colour, as data beside the table.
+    @Test func theRuleOfEachPairIsTheSpecs() {
+        var eachBarsOwn: [String] = []
+        for statistic in Statistic.standard {
+            for split in statistic.splits where statistic.splitRule(split) == .eachBarsOwn {
+                eachBarsOwn.append("\(statistic.id) by \(split.name)")
+            }
+        }
+        #expect(eachBarsOwn == ["brands by Camera", "brands by Lens", "cameras by Lens", "phoneCameras by Lens"])
+        let years = Statistic.standard.first { $0.id == "years" }!
+        #expect(years.splits.allSatisfy { years.byMonth().splitRule($0) == .sharedSeries })
     }
 
     @Test func noStatisticIsSplitByItsOwnDimension() {
@@ -149,13 +198,13 @@ private func directCount(_ statistic: Statistic, split: Split, value: String?, s
                 }
                 #expect(inChart == series.total, "\(what): \(series.label)")
                 switch series.kind {
-                case .named:
+                case .named where statistic.splitRule(split) == .sharedSeries:
                     let direct = try directCount(statistic, split: split, value: series.id, store: store, filters: filters)
                     #expect(series.total == direct, "\(what): \(series.label) \(series.total) against \(direct)")
                 case .unknown:
                     let direct = try directCount(statistic, split: split, value: nil, store: store, filters: filters)
                     #expect(series.total == direct, "\(what): unknown \(series.total) against \(direct)")
-                case .other:
+                case .named, .other:
                     break
                 }
             }
@@ -171,15 +220,47 @@ private func directCount(_ statistic: Statistic, split: Split, value: String?, s
         }
     }
 
-    @Test func namedSeriesHoldStillAtAnyRange() throws {
+    /// M20-00c: shared series follow the committed range. With a range, the named
+    /// four are the four largest values in that range, by a direct count.
+    @Test func sharedSeriesAreTheLargestInTheRange() throws {
+        try everyPair { what, statistic, split, filters, drawn in
+            guard statistic.splitRule(split) == .sharedSeries else { return }
+            let direct = try directCounts(statistic, split: split, store: store, filters: filters)
+            var byValue: [String: Int] = [:]
+            for (cell, value) in direct { if let key = cell.split { byValue[key, default: 0] += value } }
+            let largest = byValue.sorted { $0.value != $1.value ? $0.value > $1.value : byteOrder($0.key, $1.key) }
+                .prefix(SplitSummary.namedLimit).map(\.key)
+            let named = drawn.split.series.filter { if case .named = $0.kind { true } else { false } }.map(\.id)
+            #expect(named == largest, "\(what): \(named) against \(largest)")
+            // After a commit the legend never lists a value with no photos.
+            #expect(drawn.split.series.allSatisfy { $0.total > 0 }, "\(what)")
+        }
+    }
+
+    /// M20-00c: between the ticks of a drag the order is kept. Recounting a newer range
+    /// with the order of an older one never changes the named set, and lists a named
+    /// value with no photos left (dimmed) rather than dropping it.
+    @Test func aKeptOrderNeverChangesTheNamedSet() throws {
+        let statistics = Statistics(store: store)
         for source in sources {
             for statistic in Statistic.standard {
-                for split in statistic.splits {
-                    let named = try Self.ranges.map { range in
-                        try drawn(statistic, by: split, store: store, filters: FilterSet(sourceIds: [source.id], dateRange: range))
-                            .split.series.map(\.id)
+                for split in statistic.splits where statistic.splitRule(split) == .sharedSeries {
+                    for (from, to) in [(Self.ranges[0], Self.ranges[1]), (Self.ranges[1], Self.ranges[2]), (Self.ranges[2], Self.ranges[0])] {
+                        let what = "\(source.name) \(statistic.id) by \(split.id)"
+                        let old = FilterSet(sourceIds: [source.id], dateRange: from)
+                        let now = FilterSet(sourceIds: [source.id], dateRange: to)
+                        let order = try statistics.seriesOrder(statistic.dimension, by: split.dimension, filters: old)
+                        let fresh = try drawn(statistic, by: split, store: store, filters: now)
+                        let counts = try statistics.splitCounts(fresh.dimension, by: split.dimension, measure: statistic.measure, filters: now)
+                        let kept = SplitSummary(statistic: fresh.shown.dimension.id == Dimension.month.id ? fresh.shown : fresh.shown.withDimension(fresh.dimension),
+                                                summary: fresh.summary, counts: counts, order: order, split: split)
+                        let named = kept.series.filter { if case .named = $0.kind { true } else { false } }.map(\.id)
+                        #expect(named == Array(order.values.prefix(SplitSummary.namedLimit).map(\.key)), "\(what)")
+                        // The segments still add up to the bars, whatever order they are named in.
+                        for row in fresh.summary.chartRows {
+                            #expect(kept.segments(for: row).reduce(0) { $0 + $1.value } == row.value, "\(what): \(row.label)")
+                        }
                     }
-                    #expect(Set(named.map { $0 }).count == 1, "\(source.name) \(statistic.id) by \(split.id): \(named)")
                 }
             }
         }
@@ -302,5 +383,111 @@ private func directCount(_ statistic: Statistic, split: Split, value: String?, s
         let unknown = byCountry2.split.series.first { $0.kind == .unknown }
         // Every fifth photo and the stray have no country.
         #expect(unknown?.label == "Unknown country" && unknown?.total == 81)
+    }
+
+    /// M20-00b: each bar's own. A bar's named segments are its own four largest values,
+    /// largest first from the axis, by a direct count; a folded bar ranks the sum of
+    /// what it folds. Then Other, then Unknown. Each segment says which value it is.
+    @Test func eachBarsOwnNamesTheBarsFourLargest() throws {
+        var pairs = 0
+        try everyPair { what, statistic, split, filters, drawn in
+            guard statistic.splitRule(split) == .eachBarsOwn else { return }
+            pairs += 1
+            #expect(drawn.split.rule == .eachBarsOwn)
+            let direct = try directCounts(statistic, split: split, store: store, filters: filters)
+            var bars: [String: [String?: Int]] = [:]
+            for (cell, value) in direct {
+                guard let bar = drawn.split.chartRow(for: cell.bar) else { continue }
+                bars[bar, default: [:]][cell.split, default: 0] += value
+            }
+            for row in drawn.summary.chartRows {
+                let cells = bars[row.key] ?? [:]
+                let known = cells.compactMap { key, value in key.map { ($0, value) } }
+                    .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : byteOrder($0.0, $1.0) }
+                let segments = drawn.split.segments(for: row).filter { $0.value > 0 }
+                let named = segments.filter { if case .named = $0.kind { true } else { false } }
+                #expect(named.map(\.key) == known.prefix(SplitSummary.namedLimit).map(\.0), "\(what): \(row.label)")
+                #expect(named.map(\.value) == known.prefix(SplitSummary.namedLimit).map(\.1), "\(what): \(row.label)")
+                #expect(named.enumerated().allSatisfy { $0.element.kind == .named(rank: $0.offset) }, "\(what): \(row.label)")
+                #expect(named.allSatisfy { $0.label == split.label(for: $0.key!) }, "\(what)")
+                let other = known.dropFirst(SplitSummary.namedLimit).reduce(0) { $0 + $1.1 }
+                #expect((segments.first { $0.kind == .other }?.value ?? 0) == other, "\(what): \(row.label)")
+                #expect((segments.first { $0.kind == .unknown }?.value ?? 0) == cells[nil, default: 0], "\(what): \(row.label)")
+                // Stack order: named, then Other, then Unknown.
+                #expect(segments.map(\.kind) == named.map(\.kind) + (other > 0 ? [.other] : []) + (cells[nil, default: 0] > 0 ? [.unknown] : []),
+                        "\(what): \(row.label)")
+            }
+            // The legend names ranks, only those some bar has.
+            let ranks = drawn.summary.chartRows.map { row in
+                drawn.split.segments(for: row).filter { if case .named = $0.kind { $0.value > 0 } else { false } }.count
+            }.max() ?? 0
+            let legend = drawn.split.series.filter { if case .named = $0.kind { true } else { false } }
+            #expect(legend.map(\.label) == Array(["Most used", "Second", "Third", "Fourth"].prefix(ranks)), "\(what)")
+        }
+        // 2 sources × 3 ranges × 4 pairs.
+        #expect(pairs == 24)
+    }
+
+    /// M20-00b: with shared series, a segment stands for its series' value.
+    @Test func sharedSegmentsStandForTheirValue() throws {
+        try everyPair { what, statistic, split, _, drawn in
+            guard statistic.splitRule(split) == .sharedSeries else { return }
+            #expect(drawn.split.rule == .sharedSeries)
+            for row in drawn.summary.chartRows {
+                for segment in drawn.split.segments(for: row) {
+                    let series = drawn.split.series.first { $0.id == segment.series }
+                    #expect(segment.kind == series?.kind && segment.label == series?.label, "\(what)")
+                    if case .named = segment.kind { #expect(segment.key == segment.series, "\(what)") } else { #expect(segment.key == nil) }
+                }
+            }
+        }
+    }
+}
+
+/// M20-00b: a store shaped like a real library, a dozen cameras each with lenses of
+/// their own. One rule for every pair (the chart's four largest lenses) drew most of
+/// Cameras by Lens as "Other lenses"; each bar's own never does.
+@Suite struct EachBarsOwnTests {
+    @Test func noCameraWithAKnownLensIsAllOther() throws {
+        let store = try MediaStore.inMemory()
+        let bodies: [(make: String, model: String)] = [
+            ("FUJIFILM", "X-T3"), ("FUJIFILM", "X100V"), ("Canon", "Canon EOS R6"), ("Canon", "Canon EOS 5D Mark III"),
+            ("NIKON CORPORATION", "NIKON Z 6"), ("NIKON CORPORATION", "NIKON D610"), ("SONY", "ILCE-7M3"), ("SONY", "ILCE-6400"),
+            ("Panasonic", "DC-GX9"), ("OLYMPUS CORPORATION", "E-M10"), ("LEICA CAMERA AG", "LEICA Q2"), ("RICOH IMAGING COMPANY, LTD.", "RICOH GR III"),
+        ]
+        var items: [MediaItem] = []
+        for (index, body) in bodies.enumerated() {
+            // Fewer photos for each camera down the list; each has three lenses of its own, and some photos with none.
+            let photos = 600 - index * 40
+            for n in 0..<photos {
+                var item = MediaItem(sourceItemId: "\(index)-\(n)", kind: .photo)
+                item.captureDate = String(format: "%04d-06-01T10:00:00", 2012 + index % 10)
+                item.makeRaw = body.make
+                item.modelRaw = body.model
+                item.lens = n % 9 == 0 ? nil : "\(body.model) lens \(n % 3 == 0 ? "A" : n % 3 == 1 ? "B" : "C")"
+                items.append(item)
+            }
+        }
+        let id = try store.importSource(ListSource(location: "dozen", items: items)).sourceId
+        let cameras = Statistic.standard.first { $0.id == "cameras" }!
+        let lens = Split(id: "lensName")!
+        #expect(cameras.splitRule(lens) == .eachBarsOwn)
+        let drawn = try drawn(cameras, by: lens, store: store, filters: FilterSet(sourceIds: [id]))
+        #expect(drawn.summary.chartRows.count >= 12)
+        for row in drawn.summary.chartRows {
+            let segments = drawn.split.segments(for: row)
+            let known = segments.filter { $0.kind != .unknown }.reduce(0) { $0 + $1.value }
+            guard known > 0 else { continue }
+            let other = segments.first { $0.kind == .other }?.value ?? 0
+            #expect(other < known, "\(row.label) is all \(lens.otherLabel)")
+            #expect(segments.first?.kind == .named(rank: 0) && (segments.first?.value ?? 0) > 0, "\(row.label)")
+        }
+        // The same chart with one rule for every bar would have been mostly grey.
+        let order = try Statistics(store: store).seriesOrder(cameras.dimension, by: lens.dimension, filters: FilterSet(sourceIds: [id]))
+        let top = Set(order.values.prefix(4).map(\.key))
+        let grey = drawn.summary.chartRows.filter { row in
+            !drawn.split.segments(for: row).contains { $0.key.map(top.contains) ?? false }
+        }
+        #expect(grey.count >= 8)
     }
 }

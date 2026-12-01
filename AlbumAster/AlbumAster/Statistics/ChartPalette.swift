@@ -63,6 +63,15 @@ struct ChartPalette {
         return Dictionary(uniqueKeysWithValues: split.series.map { ($0.id, Self.splitColor($0.kind, accent: accent).color) })
     }
 
+    /// M20-00: the text colour on each series' fill, by the rule for text on an accent
+    /// fill (dark when the fill's luminance is above 0.3), for names inside segments.
+    func splitTextColors(_ split: SplitSummary?) -> [String: Color] {
+        guard let split else { return [:] }
+        return Dictionary(uniqueKeysWithValues: split.series.map { series in
+            (series.id, Self.splitColor(series.kind, accent: accent).luminance > 0.3 ? Theme.panelInk : Theme.ink)
+        })
+    }
+
     static func splitColor(_ kind: SplitSummary.Series.Kind, accent: AccentColors) -> RGB {
         switch kind {
         case .named(let rank): [accent.rgb, neutrals[0], neutrals[1], neutrals[4]][min(rank, 3)]

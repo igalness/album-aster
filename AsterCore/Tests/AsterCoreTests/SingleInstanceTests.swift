@@ -95,8 +95,13 @@ import Testing
     @Test func waitingGetsItOnceReleased() throws {
         let path = lockPath()
         let first = try #require(StoreLock(path: path))
-        // Released from a dispatch queue: the waiting call blocks its own thread, as at launch.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) { first.release() }
+        // Released from a thread of its own: the waiting call blocks its own thread, as at launch.
+        // M20-00: not from a global queue, which the whole suite running in parallel can keep
+        // busy past the wait (it failed about one run in two on M19's code).
+        Thread {
+            Thread.sleep(forTimeInterval: 0.15)
+            first.release()
+        }.start()
         let second = StoreLock.acquire(path: path, waiting: .seconds(5))
         #expect(second != nil)
     }

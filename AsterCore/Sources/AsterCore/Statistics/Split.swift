@@ -55,11 +55,37 @@ public struct Split: Sendable, Hashable, Identifiable {
         "years": ["brand", "camera", "lensName", "country"],
         "countries": ["brand", "camera", "lensName"],
     ]
+
+    /// Which values of a split get a colour (M20-00, after the M19 review). The pair decides.
+    public enum Rule: Sendable, Hashable {
+        /// For pairs where the same values recur across bars: the chart's four largest
+        /// values, a colour meaning one value in every bar.
+        case sharedSeries
+        /// For pairs where a split value belongs to one bar (a lens to its camera): each
+        /// bar's own four largest values, a colour meaning a rank within the bar.
+        case eachBarsOwn
+    }
+
+    /// The pairs that take each bar's own, by statistic id and dimension id, beside
+    /// `table`: every other allowed pair takes shared series.
+    public static let eachBarsOwn: [String: Set<String>] = [
+        "brands": ["camera", "lensName"],
+        "cameras": ["lensName"],
+        "phoneCameras": ["lensName"],
+    ]
+
+    /// The legend's names for the ranks of each bar's own.
+    public static let rankLabels = ["Most used", "Second", "Third", "Fourth"]
 }
 
 extension Statistic {
     /// The splits this statistic allows, in the table's order. Years by month shares Years'.
     public var splits: [Split] { (Split.table[id] ?? []).compactMap(Split.init(id:)) }
+
+    /// Which values get a colour when this statistic is split by `split` (M20-00).
+    public func splitRule(_ split: Split) -> Split.Rule {
+        Split.eachBarsOwn[id]?.contains(split.id) == true ? .eachBarsOwn : .sharedSeries
+    }
 }
 
 /// The photos of one bar with one split value: `splitKey` `nil` for photos with none.
@@ -72,9 +98,10 @@ public struct SplitCount: Sendable, Hashable {
     public let isUnknown: Bool
 }
 
-/// The split dimension's values over a chart's photos, largest first, ignoring the
-/// date range: the order series are named in, so nothing changes colour or place
-/// while a range handle moves.
+/// The split dimension's values over a chart's photos, largest first, in the date
+/// range: the order shared series are named in. Counted when a range is committed
+/// and kept between the ticks of a drag, so nothing changes colour or place while a
+/// handle moves (M20-00c).
 public struct SeriesOrder: Sendable, Hashable {
     /// Known values, largest first, ties by key.
     public let values: [GroupCount]
@@ -137,10 +164,10 @@ extension Statistics {
     private static func textOrder(_ a: String, _ b: String) -> Bool { Array(a.utf8).lexicographicallyPrecedes(b.utf8) }
 
     /// The series order query (M19-03): the split dimension's values, largest first,
-    /// over the photos of the chart (the same sources, media kinds and lens, the
-    /// statistic's inclusion, photos with a value for it) but ignoring the date range.
+    /// over the photos of the chart: the same sources, media kinds, lens and date range
+    /// (since M20-00c), the statistic's inclusion, photos with a value for it.
     public func seriesOrder(_ dimension: Dimension, by split: Dimension, filters: FilterSet = FilterSet()) throws -> SeriesOrder {
-        var (conditions, arguments) = sqlConditions(filters, [.sources, .mediaKinds, .lens])
+        var (conditions, arguments) = sqlConditions(filters, [.sources, .mediaKinds, .lens, .dateRange])
         if let inclusion = dimension.inclusion { conditions.append("(\(inclusion))") }
         conditions.append("(\(dimension.keyExpression)) IS NOT NULL")
         let sql = """
@@ -165,26 +192,44 @@ extension Statistics {
 /// A split chart's numbers, ready to draw (M19-03), lined up with the bars and
 /// rows the statistic's own `StatisticSummary` already gives: folded bars
 /// ("Smaller items", "Earlier"), filled year gaps and Years by month.
+///
+/// Since M20-00 the pair decides which values are named (`Split.Rule`): with shared
+/// series the chart's four largest values, one colour per value in every bar; with
+/// each bar's own every bar's own four largest, one colour per rank.
 public struct SplitSummary: Sendable, Hashable {
-    /// A segment kind: one of the four largest split values, the rest, or none.
+    /// A segment kind, in the legend: a named value (shared series) or a rank (each
+    /// bar's own), the rest, or none.
     public struct Series: Sendable, Hashable, Identifiable {
         public enum Kind: Sendable, Hashable {
-            /// 0 is the largest value of the split over the chart's photos, ignoring the range.
+            /// Shared series: 0 is the largest value of the split in the chart.
+            /// Each bar's own: 0 is each bar's largest value.
             case named(rank: Int)
             case other
             case unknown
         }
-        /// The split value's key, or `SplitSummary.otherId` or `unknownId`.
+        /// The split value's key (shared series), a rank's id (each bar's own,
+        /// `SplitSummary.rankId(_:)`), or `SplitSummary.otherId` or `unknownId`.
         public let id: String
         public let kind: Kind
+        /// The value's name, the rank's ("Most used"), or the Other or Unknown label.
         public let label: String
-        /// Photos of this series in the chart as counted now (with the range): 0 is listed dimmed.
+        /// Photos of this series in the chart as counted now (with the range): 0 is
+        /// listed dimmed, which only happens between the ticks of a drag.
         public let total: Int
     }
 
-    /// One bar's photos of one series.
+    /// One bar's photos of one series, with the value it stands for.
     public struct Segment: Sendable, Hashable {
+        /// The series it is drawn in: its colour and its place in the stack.
         public let series: String
+        public let kind: Series.Kind
+        /// The split value: the series' own with shared series, this bar's value of
+        /// that rank with each bar's own; `nil` for Other and Unknown, and for a rank
+        /// this bar has no value for.
+        public let key: String?
+        /// The value's name, or the Other or Unknown label: for the name inside the
+        /// segment, the hover readout and VoiceOver.
+        public let label: String
         public let value: Int
     }
 
@@ -201,10 +246,14 @@ public struct SplitSummary: Sendable, Hashable {
 
     public static let otherId = "\u{0}other"
     public static let unknownId = "\u{0}unknown"
+    /// The series id of a rank of each bar's own: 0 is "Most used".
+    public static func rankId(_ rank: Int) -> String { "\u{0}rank\(rank)" }
     /// Named series: the app has four colours that are not grey.
     public static let namedLimit = 4
 
     public let split: Split
+    /// Which values are named: from the statistic and the split (`Statistic.splitRule`).
+    public let rule: Split.Rule
     /// The legend, in stack order: named largest first, then Other, then Unknown.
     public let series: [Series]
     /// Each chart row's segments, by row key, in stack order: every series, empty ones included.
@@ -221,54 +270,136 @@ public struct SplitSummary: Sendable, Hashable {
     ///   - statistic: the statistic as summarised (Years by month for a short range).
     ///   - summary: its summary, drawn as bars: a split chart is always bars.
     ///   - counts: `Statistics.splitCounts` with the same dimension and filters.
-    ///   - order: `Statistics.seriesOrder` with the same filters.
+    ///   - order: `Statistics.seriesOrder` for shared series, counted when the range was
+    ///     last committed. Each bar's own does not use it.
     public init(statistic: Statistic, summary: StatisticSummary, counts: [SplitCount], order: SeriesOrder, split: Split) {
         self.split = split
+        rule = statistic.splitRule(split)
         timeline = statistic.fillsYearGaps
         chartKeys = Set(summary.chartRows.map(\.key))
         listKeys = Set(summary.listRows.map(\.key))
 
-        let named = order.values.prefix(Self.namedLimit).map(\.key)
-        let namedSet = Set(named)
-        func seriesId(_ splitKey: String?) -> String {
-            guard let splitKey else { return Self.unknownId }
-            return namedSet.contains(splitKey) ? splitKey : Self.otherId
-        }
-        var ids = named
-        if order.values.count > Self.namedLimit { ids.append(Self.otherId) }
-        if order.unknown > 0 { ids.append(Self.unknownId) }
-        // A value or unknown the order missed (a scan between the two queries) still has a place.
-        for count in counts where !count.isUnknown && !ids.contains(seriesId(count.splitKey)) { ids.append(seriesId(count.splitKey)) }
-
-        var chartCells: [String: [String: Int]] = [:]
+        // Each chart row's and list row's photos by split value, as the summary folds them.
+        var chartCells: [String: [String?: Int]] = [:]
         var listCells: [String: [String?: Int]] = [:]
-        var totals: [String: Int] = [:]
         let mapping = Self.mapping(timeline: timeline, chartKeys: chartKeys, listKeys: listKeys)
         for count in counts where !count.isUnknown {
             guard let row = mapping.chart(count.key) else { continue }
-            let id = seriesId(count.splitKey)
-            chartCells[row, default: [:]][id, default: 0] += count.value
-            totals[id, default: 0] += count.value
+            chartCells[row, default: [:]][count.splitKey, default: 0] += count.value
             listCells[mapping.list(row), default: [:]][count.splitKey, default: 0] += count.value
         }
-        series = ids.map { id in
-            let kind: Series.Kind, label: String
-            switch id {
-            case Self.otherId: (kind, label) = (.other, split.otherLabel)
-            case Self.unknownId: (kind, label) = (.unknown, split.unknownLabel)
-            default: (kind, label) = (.named(rank: named.firstIndex(of: id) ?? 0), split.label(for: id))
-            }
-            return Series(id: id, kind: kind, label: label, total: totals[id] ?? 0)
-        }
-        segments = Dictionary(uniqueKeysWithValues: summary.chartRows.map { row in
-            (row.key, ids.map { Segment(series: $0, value: chartCells[row.key]?[$0] ?? 0) })
-        })
         self.listCells = listCells
+
+        let rows = summary.chartRows.map(\.key)
+        switch rule {
+        case .sharedSeries:
+            (series, segments) = Self.shared(rows: rows, cells: chartCells, order: order, split: split)
+        case .eachBarsOwn:
+            (series, segments) = Self.eachBarsOwn(rows: rows, cells: chartCells, split: split)
+        }
+
         var mostly: [String: Mostly] = [:]
         for row in summary.listRows {
             if let line = Self.mostly(listCells[row.key] ?? [:], split: split) { mostly[row.key] = line }
         }
         self.mostly = mostly
+    }
+
+    /// Shared series: the order's four largest values, a series each; every other known value is Other.
+    private static func shared(rows: [String], cells: [String: [String?: Int]], order: SeriesOrder, split: Split)
+        -> ([Series], [String: [Segment]]) {
+        let named = order.values.prefix(namedLimit).map(\.key)
+        let namedSet = Set(named)
+        func seriesId(_ splitKey: String?) -> String {
+            guard let splitKey else { return unknownId }
+            return namedSet.contains(splitKey) ? splitKey : otherId
+        }
+        var ids = named
+        if order.values.count > namedLimit { ids.append(otherId) }
+        if order.unknown > 0 { ids.append(unknownId) }
+        // A value or unknown the order missed (a scan between the two queries, or a
+        // range moved since the order was counted) still has a place.
+        let missed = Set(cells.values.flatMap(\.keys).map(seriesId)).subtracting(ids)
+        for id in [otherId, unknownId] where missed.contains(id) { ids.append(id) }
+
+        var byRow: [String: [String: Int]] = [:]
+        var totals: [String: Int] = [:]
+        for (row, values) in cells {
+            for (key, value) in values {
+                byRow[row, default: [:]][seriesId(key), default: 0] += value
+                totals[seriesId(key), default: 0] += value
+            }
+        }
+        let series = ids.map { id in
+            let (kind, label) = describe(id, named: named, split: split)
+            return Series(id: id, kind: kind, label: label, total: totals[id] ?? 0)
+        }
+        let segments = Dictionary(uniqueKeysWithValues: rows.map { row in
+            (row, series.map { series in
+                Segment(series: series.id, kind: series.kind, key: namedSet.contains(series.id) ? series.id : nil,
+                        label: series.label, value: byRow[row]?[series.id] ?? 0)
+            })
+        })
+        return (series, segments)
+    }
+
+    /// Each bar's own: each bar's four largest known values, by rank; the rest of its known values are Other.
+    private static func eachBarsOwn(rows: [String], cells: [String: [String?: Int]], split: Split)
+        -> ([Series], [String: [Segment]]) {
+        var ranked: [String: [(key: String, value: Int)]] = [:]
+        var other: [String: Int] = [:]
+        var unknown: [String: Int] = [:]
+        for row in rows {
+            let known = largestFirst(cells[row] ?? [:])
+            ranked[row] = Array(known.prefix(namedLimit))
+            other[row] = known.dropFirst(namedLimit).reduce(0) { $0 + $1.value }
+            unknown[row] = cells[row]?[nil] ?? 0
+        }
+        // Only the ranks some bar actually has, then Other and Unknown if some bar has them.
+        let ranks = ranked.values.map(\.count).max() ?? 0
+        var ids = (0..<ranks).map(rankId)
+        if other.values.contains(where: { $0 > 0 }) { ids.append(otherId) }
+        if unknown.values.contains(where: { $0 > 0 }) { ids.append(unknownId) }
+        var segments: [String: [Segment]] = [:]
+        var totals: [String: Int] = [:]
+        for row in rows {
+            segments[row] = ids.map { id in
+                let segment: Segment
+                switch id {
+                case otherId: segment = Segment(series: id, kind: .other, key: nil, label: split.otherLabel, value: other[row] ?? 0)
+                case unknownId: segment = Segment(series: id, kind: .unknown, key: nil, label: split.unknownLabel, value: unknown[row] ?? 0)
+                default:
+                    let rank = ids.firstIndex(of: id) ?? 0
+                    let value = ranked[row].flatMap { rank < $0.count ? $0[rank] : nil }
+                    segment = Segment(series: id, kind: .named(rank: rank), key: value?.key,
+                                      label: value.map { split.label(for: $0.key) } ?? rankLabels(rank), value: value?.value ?? 0)
+                }
+                totals[id, default: 0] += segment.value
+                return segment
+            }
+        }
+        let series = ids.map { id in
+            let (kind, label) = describe(id, named: (0..<ranks).map(rankId), split: split)
+            return Series(id: id, kind: kind, label: kind == .other || kind == .unknown ? label : rankLabels(ids.firstIndex(of: id) ?? 0),
+                          total: totals[id] ?? 0)
+        }
+        return (series, segments)
+    }
+
+    private static func rankLabels(_ rank: Int) -> String { Split.rankLabels[min(rank, Split.rankLabels.count - 1)] }
+
+    private static func describe(_ id: String, named: [String], split: Split) -> (Series.Kind, String) {
+        switch id {
+        case otherId: (.other, split.otherLabel)
+        case unknownId: (.unknown, split.unknownLabel)
+        default: (.named(rank: named.firstIndex(of: id) ?? 0), split.label(for: id))
+        }
+    }
+
+    /// Known values, largest first, ties in SQLite's text order (by bytes), as the series order has them.
+    private static func largestFirst(_ cells: [String?: Int]) -> [(key: String, value: Int)] {
+        cells.compactMap { key, value in key.flatMap { value > 0 ? (key: $0, value: value) : nil } }
+            .sorted { $0.value != $1.value ? $0.value > $1.value : Array($0.key.utf8).lexicographicallyPrecedes($1.key.utf8) }
     }
 
     /// A bar's segments in stack order; none for a row of another summary.
@@ -288,6 +419,11 @@ public struct SplitSummary: Sendable, Hashable {
         return mapping.chart(groupKey).map(mapping.list)
     }
 
+    /// The chart row (bar) a statistic group key is counted in, as the summary folds it.
+    public func chartRow(for groupKey: String) -> String? {
+        Self.mapping(timeline: timeline, chartKeys: chartKeys, listKeys: listKeys).chart(groupKey)
+    }
+
     /// Where a group lands. A bar of its own if the chart has one; otherwise it was
     /// folded: before the axis ("Earlier") on a timeline, which never folds anything
     /// else, or into "Smaller items" on any other chart. A list row of its own if the
@@ -303,13 +439,15 @@ public struct SplitSummary: Sendable, Hashable {
         return (chart, list)
     }
 
+    /// The row's largest known value, ties as in the stack, so with each bar's own the
+    /// "mostly" line names a bar's accent segment.
     private static func mostly(_ cells: [String?: Int], split: Split) -> Mostly? {
         let total = cells.values.reduce(0, +)
         guard total > 0 else { return nil }
-        let known = cells.compactMap { key, value in key.map { ($0, value) } }.filter { $0.1 > 0 }
-        guard let largest = known.max(by: { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0 > $1.0 }) else {
+        guard let largest = largestFirst(cells).first else {
             return Mostly(key: nil, label: split.unknownLabel, value: total, share: 1)
         }
-        return Mostly(key: largest.0, label: split.label(for: largest.0), value: largest.1, share: Double(largest.1) / Double(total))
+        return Mostly(key: largest.key, label: split.label(for: largest.key), value: largest.value,
+                      share: Double(largest.value) / Double(total))
     }
 }

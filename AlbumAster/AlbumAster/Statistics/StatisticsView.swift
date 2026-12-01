@@ -148,7 +148,7 @@ struct StatisticsView: View {
                 .frame(width: 430)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             ChartPanel(model: model, statistic: statistic, style: style, summary: summary, colors: colors,
-                       split: split, splitColors: palette.splitColors(split),
+                       split: split, splitColors: palette.splitColors(split), splitTextColors: palette.splitTextColors(split),
                        share: model.canShare ? { openShareSheet() } : nil)
                 .frame(minHeight: 0, maxHeight: .infinity)
         }
@@ -565,6 +565,7 @@ private struct ChartPanel: View {
     /// The split's numbers and segment colours (M19-04); `nil` with no split.
     var split: SplitSummary?
     var splitColors: [String: Color] = [:]
+    var splitTextColors: [String: Color] = [:]
     /// Opens the Share image sheet; `nil` while there is nothing to draw (M16-03).
     var share: (() -> Void)?
 
@@ -633,7 +634,7 @@ private struct ChartPanel: View {
                 hoveredKey: Binding(get: { model.hoveredKey }, set: { model.hoveredKey = $0 }),
                 lensCropFactor: model.lensCropFactor,
                 lensPicked: statistic.id == "focalLengths" && model.lens != nil,
-                split: style == .bar ? split : nil, splitColors: splitColors
+                split: style == .bar ? split : nil, splitColors: splitColors, splitTextColors: splitTextColors
             ))
         }
     }

@@ -24,7 +24,8 @@ final class StatisticsModel {
             guard selected != oldValue else { return }
             if isPartial { Task { await refreshLive() } }
             // M15-00: counted for an older range; count it now rather than show old numbers.
-            else if staleForRange.contains(selected.id) { Task { await recountForRange() } }
+            // M20-00c: opening a statistic commits the range for it, series order included.
+            else if staleForRange.contains(selected.id) { Task { await recountForRange(keepOrder: false) } }
         }
     }
     /// The key under the pointer, in the list or the chart.
@@ -125,16 +126,21 @@ final class StatisticsModel {
         return ((Statistics.groups(from: counted.counts, dimension: dimension), dimension.id), counted)
     }
 
-    /// The split query and, unless one is given (the range moved, and the order
-    /// ignores the range), the series order, by the dimension the statistic is counted by.
+    /// The split query and, unless one is given (between the ticks of a drag the order
+    /// is kept, so nothing changes colour), the series order, by the dimension the
+    /// statistic is counted by. The series order honours the range (M20-00c); each
+    /// bar's own needs none, so it is not counted for those pairs.
     nonisolated static func countSplit(_ statistic: Statistic, split: Split, filters: FilterSet, histogram: MonthHistogram,
                                        statistics: Statistics, order: SeriesOrder? = nil) -> SplitCounted {
         var filters = filters
         if statistic.id != "focalLengths" { filters.lens = nil }
         let dimension = dimension(of: statistic, filters: filters, histogram: histogram)
         let counts = (try? statistics.splitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters)) ?? []
-        let order = order ?? (try? statistics.seriesOrder(statistic.dimension, by: split.dimension, filters: filters))
-            ?? SeriesOrder(values: [], unknown: 0)
+        let none = SeriesOrder(values: [], unknown: 0)
+        guard statistic.splitRule(split) == .sharedSeries else {
+            return SplitCounted(split: split.id, dimension: dimension.id, counts: counts, order: none)
+        }
+        let order = order ?? (try? statistics.seriesOrder(statistic.dimension, by: split.dimension, filters: filters)) ?? none
         return SplitCounted(split: split.id, dimension: dimension.id, counts: counts, order: order)
     }
     /// The range as last chosen and remembered for this source (M14-05), open
@@ -506,13 +512,13 @@ final class StatisticsModel {
         }
         switch rangeThrottle.changed(at: .now) {
         case .now:
-            Task { await recountForRange() }
+            Task { await recountForRange(keepOrder: true) }
         case .after(let wait):
             rangeTrailing = Task { [weak self] in
                 try? await Task.sleep(for: wait)
                 guard let self, !Task.isCancelled else { return }
                 self.rangeThrottle.scheduledRefreshRan(at: .now)
-                await self.recountForRange()
+                await self.recountForRange(keepOrder: true)
             }
         case .alreadyScheduled:
             break
@@ -530,16 +536,18 @@ final class StatisticsModel {
     func resetRange() { setRange(nil, final: true) }
 
     /// The statistic showing and the band's count, for the range as it is now.
-    private func recountForRange() async {
+    /// `keepOrder`: a tick of a drag, so a split keeps the series order it has and
+    /// nothing changes colour mid-drag (M20-00c); otherwise the order is counted too.
+    private func recountForRange(keepOrder: Bool) async {
         guard !groups.isEmpty else { return }
         let mine = serial
         liveSerial += 1
         let myLive = liveSerial
         let store = store, statistic = selected, filters = filters, histogram = histogram, photoCount = photoCount
         let generation = rangeGeneration
-        // M19-04: a split re-counts with its bars; its series order ignores the range, so it is kept.
+        // M19-04: a split re-counts with its bars; mid-drag its series order is kept (M20-00c).
         let split = split(for: statistic)
-        let order = splitCounted[statistic.id].flatMap { $0.split == split?.id ? $0.order : nil }
+        let order = keepOrder ? splitCounted[statistic.id].flatMap { $0.split == split?.id ? $0.order : nil } : nil
         let start = ContinuousClock.now
         let result = await Task.detached(priority: .userInitiated) { () -> ((groups: [GroupCount], dimension: String), Int, SplitCounted?) in
             let statistics = Statistics(store: store)

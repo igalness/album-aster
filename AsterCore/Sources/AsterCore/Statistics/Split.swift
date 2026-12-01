@@ -405,6 +405,21 @@ public struct SplitSummary: Sendable, Hashable {
     /// A bar's segments in stack order; none for a row of another summary.
     public func segments(for row: SummaryRow) -> [Segment] { segments[row.key] ?? [] }
 
+    /// A list row's segments, for its strip (M20-01): its bar's, or for a list row the
+    /// chart draws as several bars (the timelines' "Smaller items"), their sums by series.
+    public func listSegments(for row: SummaryRow) -> [Segment] {
+        if let own = segments[row.key] { return own }
+        let mapping = Self.mapping(timeline: timeline, chartKeys: chartKeys, listKeys: listKeys)
+        var values: [String: Int] = [:]
+        for (bar, segments) in segments where mapping.list(bar) == row.key {
+            for segment in segments { values[segment.series, default: 0] += segment.value }
+        }
+        return series.map { series in
+            Segment(series: series.id, kind: series.kind, key: rule == .sharedSeries && series.kind != .other && series.kind != .unknown ? series.id : nil,
+                    label: series.label, value: values[series.id] ?? 0)
+        }
+    }
+
     /// The "mostly" line of several list rows taken together, such as the rows a
     /// share card folds into "Smaller items".
     public func mostly(combining listRowKeys: [String]) -> Mostly? {

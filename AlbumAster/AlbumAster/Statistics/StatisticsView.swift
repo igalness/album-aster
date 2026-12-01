@@ -142,13 +142,15 @@ struct StatisticsView: View {
         let colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
         let split = model.splitSummary(for: model.selected)
+        let splitColors = palette.splitColors(split)
         return HStack(alignment: .top, spacing: 32) {
             StatisticList(model: model, statistic: statistic, summary: summary, colors: colors,
+                          split: style == .bar ? split : nil, splitColors: splitColors,
                           addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd)
                 .frame(width: 430)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             ChartPanel(model: model, statistic: statistic, style: style, summary: summary, colors: colors,
-                       split: split, splitColors: palette.splitColors(split), splitTextColors: palette.splitTextColors(split),
+                       split: split, splitColors: splitColors, splitTextColors: palette.splitTextColors(split),
                        share: model.canShare ? { openShareSheet() } : nil)
                 .frame(minHeight: 0, maxHeight: .infinity)
         }
@@ -251,6 +253,9 @@ private struct StatisticList: View {
     let statistic: Statistic
     let summary: StatisticSummary
     let colors: [String: Color]
+    /// M20-01: with a split, each row's strip and "mostly" line.
+    var split: SplitSummary?
+    var splitColors: [String: Color] = [:]
     var addICloudDetails: (() -> Void)?
     var scrolls = true
     var atEnd = false
@@ -302,7 +307,7 @@ private struct StatisticList: View {
             // Each row once more, hidden, so the layout knows where whole rows end.
             ForEach(summary.listRows) { row in
                 ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
-                        lensBrand: model.lensBrands[row.key], hovered: false)
+                        lensBrand: model.lensBrands[row.key], hovered: false, split: splitLine(row, hover: false))
                     .hidden()
                     .accessibilityHidden(true)
             }
@@ -361,12 +366,18 @@ private struct StatisticList: View {
         VStack(spacing: 0) {
             ForEach(summary.listRows) { row in
                 ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
-                        lensBrand: model.lensBrands[row.key], hovered: isHovered(row))
+                        lensBrand: model.lensBrands[row.key], hovered: isHovered(row), split: splitLine(row, hover: true))
                     .onHover { inside in
                         if inside { model.hoveredKey = row.key } else if model.hoveredKey == row.key { model.hoveredKey = nil }
                     }
             }
         }
+    }
+
+    /// A row's strip and second line with a split on (M20-01).
+    private func splitLine(_ row: SummaryRow, hover: Bool) -> ListRow.SplitLine? {
+        guard let split else { return nil }
+        return ListRow.SplitLine(row: row, split: split, colors: splitColors)
     }
 
     /// A list row lights for its own key, and "Smaller items" for any folded key.
@@ -498,15 +509,46 @@ struct ListRow: View {
     let color: Color
     let lensBrand: String?
     let hovered: Bool
+    /// M20-01: with a split on, the row's strip and its second line.
+    var split: SplitLine?
+
+    /// A row's split: its segments' colours in stack order, and its second line, the "mostly" line.
+    struct SplitLine {
+        let strip: [(color: Color, value: Int)]
+        let text: String?
+
+        init(row: SummaryRow, split: SplitSummary, colors: [String: Color], mostly: SplitSummary.Mostly? = nil) {
+            strip = split.listSegments(for: row).filter { $0.value > 0 }.map { (colors[$0.series] ?? Theme.ink, $0.value) }
+            if let mostly = mostly ?? split.mostly[row.key] {
+                text = mostly.key == nil ? "\(mostly.label) · 100%"
+                    : "Mostly \(mostly.label) · \(Self.percent(mostly.value, of: row.value))"
+            } else {
+                text = nil
+            }
+        }
+
+        /// A whole-number share: "61%".
+        static func percent(_ value: Int, of total: Int) -> String {
+            (total > 0 ? Double(value) / Double(total) : 0).formatted(.percent.precision(.fractionLength(0)))
+        }
+    }
 
     var body: some View {
         HStack(spacing: 12) {
-            SwatchChip(color: color)
+            if let split { SplitStrip(strip: split.strip) } else { SwatchChip(color: color) }
             icon
             VStack(alignment: .leading, spacing: 1) {
                 // Long names wrap to a second line instead of losing their middle.
                 Text(row.label).displayText(20).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                if let subtitle { Text(subtitle).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary).lineLimit(1) }
+                if let split {
+                    // M20-01: the "mostly" line takes the place of the brand and device class.
+                    if let text = split.text {
+                        Text(text).labelText(11, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary).lineLimit(1)
+                            .accessibilityIdentifier("statistics.mostly")
+                    }
+                } else if let subtitle {
+                    Text(subtitle).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary).lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
             Text(row.value.formatted()).font(Typography.display(22)).monospacedDigit()
@@ -514,12 +556,14 @@ struct ListRow: View {
                 .font(Typography.body(12.5)).monospacedDigit().foregroundStyle(Theme.inkSecondary)
                 .frame(width: 52, alignment: .trailing)
         }
-        .padding(.vertical, subtitle == nil ? 8 : 4)
+        .padding(.vertical, hasSecondLine ? 4 : 8)
         .padding(.horizontal, 6)
         .background(hovered ? Theme.rule : .clear)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
         .accessibilityElement(children: .combine)
     }
+
+    private var hasSecondLine: Bool { split.map { $0.text != nil } ?? (subtitle != nil) }
 
     private var hasIcons: Bool { ["cameras", "lenses", "phoneCameras"].contains(statistic.id) }
 
@@ -1005,6 +1049,28 @@ struct SwatchChip: View {
     var body: some View {
         Rectangle().fill(Theme.panel).frame(width: 20, height: 20)
             .overlay(Rectangle().fill(color).frame(width: 12, height: 12))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A list row's split (M20-01): a small stacked strip of its segments, in the bar's
+/// colours and order, on the same paper chip as the swatch it replaces.
+struct SplitStrip: View {
+    let strip: [(color: Color, value: Int)]
+
+    var body: some View {
+        Rectangle().fill(Theme.panel).frame(width: 20, height: 20)
+            .overlay {
+                GeometryReader { geometry in
+                    let total = CGFloat(max(strip.reduce(0) { $0 + $1.value }, 1))
+                    HStack(spacing: 0) {
+                        ForEach(Array(strip.enumerated()), id: \.offset) { _, piece in
+                            Rectangle().fill(piece.color).frame(width: geometry.size.width * CGFloat(piece.value) / total)
+                        }
+                    }
+                }
+                .frame(width: 14, height: 12)
+            }
             .accessibilityHidden(true)
     }
 }

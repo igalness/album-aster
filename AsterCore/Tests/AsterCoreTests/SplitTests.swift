@@ -428,6 +428,23 @@ private struct Cell: Hashable {
         #expect(pairs == 24)
     }
 
+    /// M20-01: each list row's strip. A row the chart draws as a bar has that bar's
+    /// segments; the timelines' "Smaller items", which the chart draws as many bars,
+    /// has their sums. Either way they add up to the row.
+    @Test func listRowsHaveSegmentsThatAddUp() throws {
+        var summed = 0
+        try everyPair { what, _, _, _, drawn in
+            let chartKeys = Set(drawn.summary.chartRows.map(\.key))
+            for row in drawn.summary.listRows {
+                let segments = drawn.split.listSegments(for: row)
+                #expect(segments.reduce(0) { $0 + $1.value } == row.value, "\(what): \(row.label)")
+                #expect(segments.map(\.series) == drawn.split.series.map(\.id), "\(what): \(row.label)")
+                if chartKeys.contains(row.key) { #expect(segments == drawn.split.segments(for: row), "\(what)") } else { summed += 1 }
+            }
+        }
+        #expect(summed > 0)
+    }
+
     /// M20-00b: with shared series, a segment stands for its series' value.
     @Test func sharedSegmentsStandForTheirValue() throws {
         try everyPair { what, statistic, split, _, drawn in

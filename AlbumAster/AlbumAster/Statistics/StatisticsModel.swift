@@ -257,7 +257,7 @@ final class StatisticsModel {
     func countAhead() {
         guard countsAhead, isOnScreen, !dragging, !fullLoadRunning, !isPartial, !scanInProgress, aheadTask == nil else { return }
         let statistic = selected
-        guard groups[statistic.id] != nil, let counted = countedBy[statistic.id], !staleForRange.contains(statistic.id) else { return }
+        guard groups[statistic.id] != nil, countedBy[statistic.id] != nil, !staleForRange.contains(statistic.id) else { return }
         // A chosen split still being counted is the chart being drawn: its count calls this when it lands.
         let chosen = split(for: statistic)
         if let chosen, splitCounted[statistic.id]?.split != chosen.id { return }

@@ -108,4 +108,4 @@ Add `--lens "<lens name>"` to also print the focal lengths of one lens.
 
 - **Country lookup:** uses Natural Earth 1:50m Admin 0 country borders (public domain, naturalearthdata.com), packed by `scripts/make-countries.py` into `AsterCore/Sources/AsterCore/Resources/countries.json`.
 - **Fonts:** Anton and Playfair Display Italic are bundled under the SIL Open Font Licence; the licence texts are in `AlbumAster/AlbumAster/Fonts/`.
-- **App icon:** drawn by `scripts/make-app-icon.swift`.
+- **App icon:** drawn by `scripts/make-app-icon.swift`: the layered `AppIcon.icon` (ground, petals and centre, which macOS 26 and later draw as glass), the flat PNG set in `AppIcon.appiconset`, and the three layers as SVG files for the design folder. `scripts/read-app-icon.swift` reads a built app's icon back at every size.

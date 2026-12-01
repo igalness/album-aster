@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<g fill="#19C3D9">
+  <ellipse cx="512" cy="263.456" rx="67.107" ry="124.272" transform="rotate(0 512 512)"/>
+  <ellipse cx="512" cy="263.456" rx="67.107" ry="124.272" transform="rotate(45 512 512)"/>
+  <ellipse cx="512" cy="263.456" rx="67.107" ry="124.272" transform="rotate(90 512 512)"/>
+  <ellipse cx="512" cy="263.456" rx="67.107" ry="124.272" transform="rotate(135 512 512)"/>
+  <ellipse cx="512" cy="263.456" rx="67.107" ry="124.272" transform="rotate(180 512 512)"/>
+  <ellipse cx="512" cy="263.456" rx="67.107" ry="124.272" transform="rotate(225 512 512)"/>
+  <ellipse cx="512" cy="263.456" rx="67.107" ry="124.272" transform="rotate(270 512 512)"/>
+  <ellipse cx="512" cy="263.456" rx="67.107" ry="124.272" transform="rotate(315 512 512)"/>
+</g>
+</svg>

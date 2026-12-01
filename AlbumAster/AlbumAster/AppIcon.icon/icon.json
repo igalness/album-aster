@@ -1,0 +1,28 @@
+{
+  "fill" : {
+    "solid" : "extended-srgb:0.06667,0.06667,0.06667,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "centre.svg",
+          "name" : "centre"
+        }
+      ]
+    },
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name" : "petals.svg",
+          "name" : "petals"
+        }
+      ]
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}

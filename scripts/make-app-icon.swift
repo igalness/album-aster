@@ -2,14 +2,17 @@
 // Draws the app icon, direction A "Glass Aster", round 2 (approved 1 December 2026):
 // eight cyan petals around a paper-coloured centre on the app's black ground.
 //
-//     swift scripts/make-app-icon.swift <AppIcon.appiconset> <design icon folder>
-//     swift scripts/make-app-icon.swift AlbumAster/AlbumAster/Assets.xcassets/AppIcon.appiconset ../design/icon
+//     swift scripts/make-app-icon.swift <AppIcon.appiconset> <design icon folder> [<AppIcon.icon>]
+//     swift scripts/make-app-icon.swift AlbumAster/AlbumAster/Assets.xcassets/AppIcon.appiconset ../design/icon \
+//         AlbumAster/AlbumAster/AppIcon.icon
 //
 // It writes:
 // - the three layers (ground, petals, centre) as flat SVG files, with no light, gloss or
 //   shadow painted on, into the design icon folder, on the 1024 canvas below;
 // - the flattened PNG set for AppIcon.appiconset, every macOS size: the fallback, which
-//   macOS 15 shows and which must always be a correct flat mark on its own.
+//   macOS 15 shows and which must always be a correct flat mark on its own;
+// - with a third argument, the layered Icon Composer file (M21-04): the ground as its
+//   fill, the petals and the centre as two glass layers, petals below the centre.
 //
 // Geometry, on a 1024 canvas (spec-1.2.0, section 4):
 // - the macOS icon body as before: 824 across, centred, corner radius 185;
@@ -35,11 +38,12 @@ struct Geometry {
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 3 else {
-    print("usage: make-app-icon.swift <AppIcon.appiconset> <design icon folder>")
+    print("usage: make-app-icon.swift <AppIcon.appiconset> <design icon folder> [<AppIcon.icon>]")
     exit(2)
 }
 let iconSet = URL(filePath: arguments[1], directoryHint: .isDirectory)
 let layersFolder = URL(filePath: arguments[2], directoryHint: .isDirectory)
+let composerFile = arguments.count > 3 ? URL(filePath: arguments[3], directoryHint: .isDirectory) : nil
 
 func hex(_ value: UInt32) -> String { String(format: "#%06X", value) }
 
@@ -141,3 +145,32 @@ try JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .
 try Data(#"{"info":{"author":"xcode","version":1}}"#.utf8).write(to: iconSet.deletingLastPathComponent().appending(path: "Contents.json"))
 print("wrote \(images.count) icons to \(iconSet.path)")
 
+// MARK: the layered Icon Composer file (M21-04)
+
+// The format is the one this Mac's Xcode 27.1 and Icon Composer 27.1 write: a folder with
+// `icon.json` and an `Assets` folder of layer images (Xcode's template "Icon Composer
+// Icon.xctemplate", and an Icon Composer file made on this Mac). Its 1024 canvas is the
+// whole icon body: the system masks and insets it itself, so the layers are drawn here
+// with the mark scaled by 1024 / 824, to stand in the body as it does in the flat set.
+if let composerFile {
+    let assets = composerFile.appending(path: "Assets", directoryHint: .isDirectory)
+    try? FileManager.default.removeItem(at: composerFile)
+    try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+    let scale = Geometry.canvas / Geometry.bodySize
+    try petalsSVG(scale: scale, size: Geometry.canvas).write(to: assets.appending(path: "petals.svg"), atomically: true, encoding: .utf8)
+    try centreSVG(scale: scale, size: Geometry.canvas).write(to: assets.appending(path: "centre.svg"), atomically: true, encoding: .utf8)
+    func component(_ shift: UInt32) -> String { String(format: "%.5f", Double((Geometry.ground >> shift) & 0xFF) / 255) }
+    let ground = "extended-srgb:\(component(16)),\(component(8)),\(component(0)),1.00000"
+    // Groups are listed top first: the centre above the petals. Each is one glass layer.
+    let document: [String: Any] = [
+        "fill": ["solid": ground],
+        "groups": [
+            ["layers": [["image-name": "centre.svg", "name": "centre", "glass": true]]],
+            ["layers": [["image-name": "petals.svg", "name": "petals", "glass": true]]],
+        ],
+        "supported-platforms": ["squares": "shared"],
+    ]
+    try JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys])
+        .write(to: composerFile.appending(path: "icon.json"))
+    print("wrote \(composerFile.path)")
+}

@@ -118,6 +118,20 @@ public struct SeriesOrder: Sendable, Hashable {
         self.values = values
         self.unknown = unknown
     }
+
+    /// The order added up from the split counts of the same filters (M20-07): the same
+    /// photos as `Statistics.seriesOrder` counts, since it honours the range, so a split is
+    /// counted with one query. Photos with no value for the statistic are left out, as there.
+    public init(counts: [SplitCount]) {
+        var known: [String: Int] = [:]
+        var unknown = 0
+        for count in counts where !count.isUnknown {
+            if let key = count.splitKey { known[key, default: 0] += count.value } else { unknown += count.value }
+        }
+        values = known.sorted { $0.value != $1.value ? $0.value > $1.value : Array($0.key.utf8).lexicographicallyPrecedes($1.key.utf8) }
+            .map { GroupCount(key: $0.key, value: Double($0.value), isUnknown: false) }
+        self.unknown = unknown
+    }
 }
 
 extension Statistics {

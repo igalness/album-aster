@@ -243,6 +243,17 @@ private struct Cell: Hashable {
         }
     }
 
+    /// M20-07: since the series order honours the range it counts the same photos as the
+    /// split query, so it can be added up from the split counts: one query, not two.
+    @Test func theSeriesOrderCanBeHadFromTheSplitCounts() throws {
+        try everyPair { what, statistic, split, filters, drawn in
+            let statistics = Statistics(store: store)
+            let counts = try statistics.splitCounts(drawn.dimension, by: split.dimension, measure: statistic.measure, filters: filters)
+            let order = try statistics.seriesOrder(statistic.dimension, by: split.dimension, filters: filters)
+            #expect(SeriesOrder(counts: counts) == order, "\(what)")
+        }
+    }
+
     /// M20-00c: between the ticks of a drag the order is kept. Recounting a newer range
     /// with the order of an older one never changes the named set, and lists a named
     /// value with no photos left (dimmed) rather than dropping it.

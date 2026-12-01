@@ -145,8 +145,8 @@ final class StatisticsModel {
 
     /// The split query and, unless one is given (between the ticks of a drag the order
     /// is kept, so nothing changes colour), the series order, by the dimension the
-    /// statistic is counted by. The series order honours the range (M20-00c); each
-    /// bar's own needs none, so it is not counted for those pairs.
+    /// statistic is counted by. The series order honours the range (M20-00c) and is
+    /// added up from the split counts (M20-07); each bar's own needs none.
     nonisolated static func countSplit(_ statistic: Statistic, split: Split, filters: FilterSet, histogram: MonthHistogram,
                                        statistics: Statistics, order: SeriesOrder? = nil) -> SplitCounted {
         var filters = filters
@@ -157,7 +157,9 @@ final class StatisticsModel {
         guard statistic.splitRule(split) == .sharedSeries else {
             return SplitCounted(split: split.id, dimension: dimension.id, counts: counts, order: none)
         }
-        let order = order ?? (try? statistics.seriesOrder(statistic.dimension, by: split.dimension, filters: filters)) ?? none
+        // M20-07: the order for the range is added up from the split counts (the same photos), so
+        // choosing a split or letting go of a handle costs one query, like a tick of a drag.
+        let order = order ?? SeriesOrder(counts: counts)
         return SplitCounted(split: split.id, dimension: dimension.id, counts: counts, order: order)
     }
     /// The range as last chosen and remembered for this source (M14-05), open
@@ -621,23 +623,82 @@ final class StatisticsModel {
         guard let histogram = try? statistics.monthHistogram(filters: filters), let end = histogram.end else { return "no dated photos" }
         let photos = photoCount(store: store, filters: filters)
         filters.dateRange = DateRange(first: end.advanced(by: -(months + 11)), last: end.advanced(by: -12))
-        var timed: [(String, Duration)] = []
+        var timed: [(String, Duration, Duration)] = []
+        func median(_ work: () -> Void) -> Duration {
+            var times: [Duration] = []
+            for _ in 0..<runs {
+                let start = ContinuousClock.now
+                work()
+                times.append(ContinuousClock.now - start)
+            }
+            return times.sorted()[runs / 2]
+        }
         for statistic in Statistic.standard {
             for split in statistic.splits {
                 let order = countSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: statistics).order
-                var times: [Duration] = []
-                for _ in 0..<runs {
-                    let start = ContinuousClock.now
+                // A tick of a drag: the series order kept.
+                let tick = median {
                     _ = countWithSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: statistics, order: order)
                     _ = rangeCount(store: store, filters: filters, photoCount: photos)
-                    times.append(ContinuousClock.now - start)
                 }
-                times.sort()
-                timed.append(("\(statistic.id) by \(split.id)", times[runs / 2]))
+                // M20-00c: letting go, the same with the series order counted for the range.
+                let release = median {
+                    _ = countWithSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: statistics)
+                    _ = rangeCount(store: store, filters: filters, photoCount: photos)
+                }
+                timed.append(("\(statistic.id) by \(split.id) (\(statistic.splitRule(split) == .sharedSeries ? "shared" : "each bar's own"))", tick, release))
             }
         }
-        let lines = timed.sorted { $0.1 > $1.1 }.map { "\($0.0): median \($0.1)" }
+        let lines = timed.sorted { $0.1 > $1.1 }.map { "\($0.0): tick median \($0.1), release median \($0.2)" }
         return (["range \(filters.dateRange!.first!.key) to \(filters.dateRange!.last!.key), \(photos) photos"] + lines).joined(separator: "\n")
+    }
+
+    /// M20-00: on the screen's own model, for every allowed pair: choosing a split on a loaded
+    /// chart until its split summary is there to draw, and letting a handle go on a two-year
+    /// range until the chart showing is split for it (its series order counted for the range).
+    /// Median of `runs`, slowest first.
+    static func timeSplitChoice(store: MediaStore, sourceId: Int64?, runs: Int = 5) async -> String {
+        var lines: [(String, Duration, Duration, Duration, Duration)] = []
+        for statistic in Statistic.standard {
+            for split in statistic.splits {
+                var choose: [Duration] = [], release: [Duration] = []
+                for _ in 0..<runs {
+                    let suite = "time-split-choice"
+                    let defaults = UserDefaults(suiteName: suite)!
+                    defaults.removePersistentDomain(forName: suite)
+                    let model = StatisticsModel(store: store, sourceId: sourceId, sourceName: "", selected: statistic, defaults: defaults)
+                    await model.load()
+                    guard let end = model.histogram.end else { return "no dated photos" }
+                    var start = ContinuousClock.now
+                    model.setSplit(split, for: statistic)
+                    while model.splitSummary(for: statistic) == nil { try? await Task.sleep(for: .milliseconds(1)) }
+                    choose.append(ContinuousClock.now - start)
+                    let range = DateRange(first: end.advanced(by: -35), last: end.advanced(by: -12))
+                    start = ContinuousClock.now
+                    model.setRange(range, final: true)
+                    while model.countedRange != range || model.staleForRange.contains(statistic.id) || model.splitSummary(for: statistic) == nil {
+                        try? await Task.sleep(for: .milliseconds(1))
+                    }
+                    release.append(ContinuousClock.now - start)
+                    while model.loading(range) { try? await Task.sleep(for: .milliseconds(1)) }
+                    defaults.removePersistentDomain(forName: suite)
+                }
+                // What choosing costs in the core, at all time: the split query and the series order query.
+                let filters = FilterSet(sourceIds: sources(store: store, sourceId: sourceId))
+                let statistics = Statistics(store: store)
+                let histogram = (try? statistics.monthHistogram(filters: filters)) ?? MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
+                let dimension = dimension(of: statistic, filters: filters, histogram: histogram)
+                var start = ContinuousClock.now
+                _ = try? statistics.splitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters)
+                let query = ContinuousClock.now - start
+                start = ContinuousClock.now
+                if statistic.splitRule(split) == .sharedSeries { _ = try? statistics.seriesOrder(statistic.dimension, by: split.dimension, filters: filters) }
+                let order = ContinuousClock.now - start
+                lines.append(("\(statistic.id) by \(split.id)", choose.sorted()[runs / 2], release.sorted()[runs / 2], query, order))
+            }
+        }
+        return lines.sorted { $0.1 > $1.1 }
+            .map { "\($0.0): choose \($0.1), release \($0.2); all time split query \($0.3), series order \($0.4)" }.joined(separator: "\n")
     }
 
     /// M15-00: for each statistic, let a handle go on a two-year range, then

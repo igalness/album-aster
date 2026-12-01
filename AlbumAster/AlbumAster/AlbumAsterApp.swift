@@ -178,9 +178,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? LargeInventedSource.addAll(to: store)
                 let photos = ((try? store.sources()) ?? []).reduce(0) { $0 + ((try? store.itemCount(inSource: $1.id, kind: .photo)) ?? 0) }
                 FileHandle.standardError.write(Data("Album Aster: invented store, \(photos) photos, ready in \(ContinuousClock.now - start)\n".utf8))
+                if arguments.contains("-onlySplitChoice") {
+                    let choice = await StatisticsModel.timeSplitChoice(store: store, sourceId: nil)
+                    FileHandle.standardError.write(Data("Album Aster: choose a split and release, All sources\n\(choice)\n".utf8))
+                    exit(0)
+                }
                 FileHandle.standardError.write(Data("Album Aster: re-count All sources\n\(StatisticsModel.timeRecounts(store: store, sourceId: nil))\n".utf8))
                 // M19-04: split re-counts, on the invented store and on the sample library.
                 FileHandle.standardError.write(Data("Album Aster: split re-count All sources\n\(StatisticsModel.timeSplitRecounts(store: store, sourceId: nil))\n".utf8))
+                // M20-00: choosing a split, and letting go of a handle on a split chart, on the screen's model.
+                let choice = await StatisticsModel.timeSplitChoice(store: store, sourceId: nil)
+                FileHandle.standardError.write(Data("Album Aster: choose a split and release, All sources\n\(choice)\n".utf8))
                 if let sample = try? store.importSource(SampleSource()).sourceId {
                     FileHandle.standardError.write(Data("Album Aster: split re-count sample\n\(StatisticsModel.timeSplitRecounts(store: store, sourceId: sample))\n".utf8))
                 }

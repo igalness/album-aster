@@ -178,6 +178,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try? LargeInventedSource.addAll(to: store)
                 let photos = ((try? store.sources()) ?? []).reduce(0) { $0 + ((try? store.itemCount(inSource: $1.id, kind: .photo)) ?? 0) }
                 FileHandle.standardError.write(Data("Album Aster: invented store, \(photos) photos, ready in \(ContinuousClock.now - start)\n".utf8))
+                // M21-01: only the ticks of a drag on a split chart, every pair, for repeated runs.
+                if arguments.contains("-onlySplitRecounts") {
+                    FileHandle.standardError.write(Data("Album Aster: split re-count All sources\n\(StatisticsModel.timeSplitRecounts(store: store, sourceId: nil))\n".utf8))
+                    exit(0)
+                }
                 // M21-00b: counting a statistic's splits ahead: what it costs the plain chart, what it gives.
                 if arguments.contains("-onlyCountAhead") {
                     let ahead = await StatisticsModel.timeCountAhead(store: store, sourceId: nil)

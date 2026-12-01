@@ -49,11 +49,10 @@ struct PhotoStack: View {
         .frame(width: Self.size.width, height: Self.size.height)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: spread)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: stack.id)
-        // Decoration only: clicks reach the tile and its Remove beneath.
+        // Decoration only: clicks reach the tile and its Remove beneath, and
+        // accessibility tools skip it, so the tile is the one thing to press (M19-01).
         .allowsHitTesting(false)
-        .accessibilityElement()
-        .accessibilityLabel(images.count == 1 ? "1 photo" : "\(images.count) photos")
-        .accessibilityIdentifier("tilePhotos")
+        .accessibilityHidden(true)
     }
 
     /// A print: the picture on a paper margin with an ink edge.

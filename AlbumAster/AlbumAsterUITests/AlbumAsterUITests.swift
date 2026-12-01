@@ -338,6 +338,16 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         }
     }
 
+    /// How many sources have saved tile photos, so a tile with photos (M19-01).
+    private static func sourcesWithSavedTilePhotos() -> Int {
+        let home = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
+        let root = URL(filePath: home, directoryHint: .isDirectory)
+            .appending(path: "Library/Containers/com.igalness.albumaster/Data/tmp/isolated-tile-photos", directoryHint: .isDirectory)
+        return ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { source in
+            Int64(source) != nil && (((try? FileManager.default.contentsOfDirectory(atPath: root.appending(path: source).path)) ?? []).contains { $0.hasSuffix(".jpg") })
+        }.count
+    }
+
     /// A switch's value: XCUI gives 1 or 0 for a SwiftUI toggle on macOS, not "On".
     @MainActor private static func isOn(_ toggle: XCUIElement) -> Bool {
         (toggle.value as? Int) == 1 || (toggle.value as? Bool) == true || (toggle.value as? String) == "On" || (toggle.value as? String) == "1"
@@ -352,10 +362,12 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         if app.buttons["back"].waitForExistence(timeout: 20) { app.buttons["back"].click() }
         let folder = element("tile.folder.1")
         XCTAssertTrue(folder.waitForExistence(timeout: 10), "no folder tile")
-        XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForExistence(timeout: 20), "the folder tile shows no photos")
+        // M19-01: the stack is decoration and hidden from accessibility, so what the tiles
+        // show is read where the stacks are drawn from: the saved photos, one folder per source.
+        XCTAssertTrue(waitFor(timeout: 20) { Self.savedTilePhotos() >= 2 }, "the folder tile shows no photos: \(Self.savedTilePhotos())")
+        XCTAssertFalse(folder.descendants(matching: .any)["tilePhotos"].exists, "the photo stack is an accessibility element")
         XCTAssertTrue(element("tile.sample").waitForExistence(timeout: 10))
-        XCTAssertFalse(element("tile.sample").descendants(matching: .any)["tilePhotos"].exists, "the sample shows photos")
-        XCTAssertTrue(waitFor { Self.savedTilePhotos() >= 2 }, "saved photos on disk: \(Self.savedTilePhotos())")
+        XCTAssertEqual(Self.sourcesWithSavedTilePhotos(), 1, "the sample shows photos")
 
         app.buttons["settings"].click()
         let toggle = element("tilePhotos.switch")
@@ -365,15 +377,14 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(waitFor { !Self.isOn(toggle) }, "the switch did not turn off")
         app.buttons["back"].click()
         XCTAssertTrue(folder.waitForExistence(timeout: 5))
-        XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForNonExistence(timeout: 5), "photos still on the folder tile")
-        XCTAssertTrue(waitFor { Self.savedTilePhotos() == 0 }, "saved photos left on disk: \(Self.savedTilePhotos())")
+        XCTAssertTrue(waitFor { Self.savedTilePhotos() == 0 }, "photos still on the folder tile, saved on disk: \(Self.savedTilePhotos())")
 
         // And on again: a new set is picked.
         app.buttons["settings"].click()
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         toggle.click()
         app.buttons["back"].click()
-        XCTAssertTrue(folder.descendants(matching: .any)["tilePhotos"].waitForExistence(timeout: 20), "no photos after turning the switch on")
+        XCTAssertTrue(waitFor(timeout: 20) { Self.savedTilePhotos() >= 2 }, "no photos after turning the switch on")
     }
 
     /// M17-02: a click anywhere on a scanned tile opens its statistics; a click on its

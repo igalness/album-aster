@@ -683,6 +683,14 @@ private enum SourcesChecks {
     typealias C = InteractionCheck
 
     static func run(library: Library) async {
+        // M19-01: the photo stack is decoration, hidden from accessibility; the tile is the one thing to press.
+        let stacked = await C.wait(timeout: 20) { library.tilePhotos.stack(for: library.folders.first?.record?.id) != nil }
+        C.check(stacked, "the folder tile has a photo stack")
+        await C.settle(400)
+        let stackNodes = C.element("tile.folder.1").map { C.descendants($0) }?.filter {
+            $0.axIdentifier == "tilePhotos" || ($0.axLabel ?? "").range(of: #"^\d+ photos?$"#, options: .regularExpression) != nil
+        } ?? []
+        C.check(stackNodes.isEmpty, "the photo stack is hidden from accessibility \(stackNodes.map { "\($0.axRole ?? "-") \($0.axLabel ?? "")" })")
         // A click on the folder tile's body, away from its buttons, opens its statistics.
         let folder = C.element("tile.folder.1")
         // VoiceOver reads the tile's texts as text and its buttons by their names.

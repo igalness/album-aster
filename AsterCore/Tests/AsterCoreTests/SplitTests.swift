@@ -123,6 +123,12 @@ private struct Cell: Hashable {
         #expect(years.splits.allSatisfy { years.byMonth().splitRule($0) == .sharedSeries })
     }
 
+    /// M20-05: the note when no photo in the chart has a value for the split, in its words.
+    @Test func eachSplitSaysWhenNothingHasIt() {
+        #expect(Split.all.map(\.noneHave) == ["None of these photos has a camera brand", "None of these photos has a camera model",
+                                               "None of these photos has a lens name", "None of these photos has a country"])
+    }
+
     @Test func noStatisticIsSplitByItsOwnDimension() {
         for statistic in Statistic.standard {
             #expect(!statistic.splits.contains { $0.dimension.id == statistic.dimension.id }, "\(statistic.id)")
@@ -443,6 +449,27 @@ private struct Cell: Hashable {
             }
         }
         #expect(summed > 0)
+    }
+
+    /// M20-05: nothing to split is when every photo of the chart is Unknown for the split.
+    @Test func nothingToSplitIsAllUnknown() throws {
+        try everyPair { what, _, _, _, drawn in
+            let unknownOnly = drawn.split.series.allSatisfy { $0.kind == .unknown || $0.total == 0 }
+            #expect(drawn.split.nothingToSplit == (drawn.summary.total > 0 && unknownOnly), "\(what)")
+        }
+        // A store where no photo has a country.
+        let store = try MediaStore.inMemory()
+        let items = (0..<20).map { index in
+            var item = MediaItem(sourceItemId: "n\(index)", kind: .photo)
+            item.captureDate = "2020-05-01T10:00:00"
+            item.makeRaw = index % 2 == 0 ? "Canon" : "SONY"
+            item.modelRaw = index % 2 == 0 ? "Canon EOS R6" : "ILCE-7M3"
+            return item
+        }
+        let id = try store.importSource(ListSource(location: "nowhere", items: items)).sourceId
+        let drawn = try drawn(Statistic.standard[1], by: Split(id: "country")!, store: store, filters: FilterSet(sourceIds: [id]))
+        #expect(drawn.split.nothingToSplit)
+        #expect(drawn.split.series.map(\.kind) == [.unknown])
     }
 
     /// M20-00b: with shared series, a segment stands for its series' value.

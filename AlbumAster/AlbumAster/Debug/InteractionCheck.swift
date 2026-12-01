@@ -331,10 +331,15 @@ enum SplitChecks {
         C.check(C.exists("statistics.split") && !C.exists("statistics.legend"), "Cameras has Split by, and no legend with no split")
         await pick("split.lensName")
         C.check(await C.wait { C.exists("statistics.legend") }, "Split by Lens: the legend shows")
-        C.check(splitLabel == "Split by Lens", "the control reads Split by Lens (\(splitLabel))")
+        // M20-05: VoiceOver reads the control and its current choice.
+        let splitValue = C.element("statistics.split").flatMap { $0.axValue } ?? ""
+        C.check(splitLabel == "Split by" && splitValue == "Lens", "the control reads Split by, Lens (\(splitLabel), \(splitValue))")
         // M20-00b: Cameras by Lens takes each bar's own: the legend names ranks, then the leftovers.
         C.check(C.containsText("Most used") && C.containsText("Unknown lens"), "the legend names Most used and Unknown lens")
         C.check(C.containsText("Bar chart of photos by camera, split by lens"), "the bars are split by lens")
+        // M20-05: each bar reads its total, then its segments largest first by name.
+        let spoken = C.elements().compactMap(\.axLabel).first { $0.hasPrefix("X-T3, 650 photos.") } ?? ""
+        C.check(spoken.contains("XF18-55mmF2.8-4 R LM OIS, ") && spoken.hasSuffix("."), "VoiceOver reads a bar and its segments (\(spoken))")
         C.check(C.element("chart.pie").map { !C.isEnabled($0) } ?? false, "with a split, Pie is disabled")
         // Escape closes the open list first; the screen stays.
         await C.press("statistics.split")

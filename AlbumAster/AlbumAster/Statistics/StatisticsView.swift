@@ -365,6 +365,26 @@ private struct StatisticList: View {
             if statistic.id == "focalLengths" {
                 LensPicker(model: model, inline: compact)
             }
+            // M20-05: no photo has a value for the split; the chart is all Unknown grey.
+            if let split, split.nothingToSplit {
+                HStack(alignment: .center, spacing: 14) {
+                    Text(split.split.noneHave).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("statistics.nothingToSplit")
+                    Button { model.setSplit(nil, for: model.selected) } label: {
+                        Text("Remove split").labelText(12, tracking: 0.1)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 30)
+                            .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth))
+                            .frame(minHeight: Theme.minHitTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .accessibilityIdentifier("statistics.removeSplit")
+                }
+            }
         }
     }
 
@@ -910,7 +930,9 @@ struct SplitPicker: View {
         }
         .buttonStyle(.plain)
         .help("Divide each bar by a second dimension")
-        .accessibilityLabel(split.map { "Split by \($0.name)" } ?? "Split by: none")
+        // M20-05: VoiceOver reads the control and its current choice.
+        .accessibilityLabel("Split by")
+        .accessibilityValue(split?.name ?? "None")
         .accessibilityIdentifier("statistics.split")
         .popover(isPresented: Binding(get: { model.splitListOpen }, set: { model.splitListOpen = $0 }), arrowEdge: .bottom) { list }
         // Where the panel draws the list open in a rendered screenshot.

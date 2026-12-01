@@ -15,6 +15,8 @@ public struct Split: Sendable, Hashable, Identifiable {
     public let otherLabel: String
     /// The segment of photos with no value: "Unknown lens".
     public let unknownLabel: String
+    /// When no photo of a chart has a value for the split (M20-05): "None of these photos has a country".
+    public let noneHave: String
     /// The statistic of the split's own dimension, whose labels the segments use.
     private let labels: Statistic
 
@@ -25,8 +27,12 @@ public struct Split: Sendable, Hashable, Identifiable {
         name = statistic.headline
         otherLabel = "Other \(statistic.itemNoun)"
         unknownLabel = statistic.unknownLabel
+        noneHave = "None of these photos has \(Self.field[statistic.dimension.id] ?? "a \(statistic.headline.lowercased())")"
         labels = statistic
     }
+
+    /// The field a photo may lack, as the statistics' own empty notes name it.
+    private static let field = ["brand": "a camera brand", "camera": "a camera model", "lensName": "a lens name", "country": "a country"]
 
     /// The split with this dimension id, if it is one of the four.
     public init?(id: String) {
@@ -400,6 +406,11 @@ public struct SplitSummary: Sendable, Hashable {
     private static func largestFirst(_ cells: [String?: Int]) -> [(key: String, value: Int)] {
         cells.compactMap { key, value in key.flatMap { value > 0 ? (key: $0, value: value) : nil } }
             .sorted { $0.value != $1.value ? $0.value > $1.value : Array($0.key.utf8).lexicographicallyPrecedes($1.key.utf8) }
+    }
+
+    /// No photo of the chart has a value for the split (M20-05): every segment is Unknown.
+    public var nothingToSplit: Bool {
+        series.contains { $0.total > 0 } && series.allSatisfy { $0.kind == .unknown || $0.total == 0 }
     }
 
     /// A bar's segments in stack order; none for a row of another summary.

@@ -75,6 +75,17 @@ struct ChartInput {
         HoveredSegment(series: piece.id, row: split?.rule == .eachBarsOwn ? row.key : nil)
     }
 
+    /// VoiceOver for one bar (M20-05): its total, then its segments largest first with
+    /// their values' names: "X-T3, 650 photos. XF 23mm F2, 412. Other lenses, 88."
+    func spoken(_ row: SummaryRow) -> String {
+        var parts = ["\(row.label), \(row.value.formatted()) \(row.value == 1 ? "photo" : "photos")"]
+        if let split {
+            let segments = split.segments(for: row).filter { $0.value > 0 }
+            parts += segments.sorted { $0.value > $1.value }.map { "\($0.label), \($0.value.formatted())" }
+        }
+        return parts.joined(separator: ". ") + "."
+    }
+
     /// Whether `key` is lit by the current hover (everything is lit with no hover).
     func isLit(_ key: String) -> Bool {
         guard let hovered = hoveredKey.wrappedValue else { return true }
@@ -226,8 +237,7 @@ private struct BarChartView: View {
                         }
                 }
             }
-            .accessibilityLabel("Bar chart of photos by \(input.statistic.headline.lowercased())"
-                                + (input.split.map { ", split by \($0.split.name.lowercased())" } ?? ""))
+            .modifier(SpokenBars(input: input))
     }
 
     /// M20-00: a named segment's value name inside it, where it is wide and tall enough to
@@ -416,6 +426,31 @@ private struct SegmentName: View {
             Color.clear.frame(width: 0, height: 0)
         }
         .frame(width: max(size.width - Self.inset.width * 2, 0), height: max(size.height - Self.inset.height * 2, 0))
+    }
+}
+
+/// VoiceOver for a bar chart (M20-05): one element per bar, its total, then with a
+/// split its segments largest first, by name. The marks themselves are not read.
+private struct SpokenBars: ViewModifier {
+    let input: ChartInput
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let label = "Bar chart of photos by \(input.statistic.headline.lowercased())"
+        if input.split == nil {
+            // 1.1.0's chart, read as Swift Charts reads it.
+            content.accessibilityLabel(label)
+        } else {
+            content
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(label + (input.split.map { ", split by \($0.split.name.lowercased())" } ?? ""))
+            .accessibilityChildren {
+                VStack {
+                    ForEach(input.rows) { row in
+                        Rectangle().accessibilityLabel(input.spoken(row)).accessibilityIdentifier("bar.\(row.key)")
+                    }
+                }
+            }
+        }
     }
 }
 

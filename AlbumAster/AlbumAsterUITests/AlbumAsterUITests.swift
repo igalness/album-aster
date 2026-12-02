@@ -236,6 +236,10 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         let item = app.descendants(matching: .any)["split.\(option)"]
         XCTAssertTrue(item.waitForExistence(timeout: 5), "the Split by list offers \(option)")
         item.click()
+        // M22-00: the list's items lie over the chart, so the click leaves the pointer on the
+        // first bar, and a hovered segment puts its numbers in place of its row's "mostly" line.
+        // Move it off the chart, onto the back button, without clicking.
+        app.buttons["back"].hover()
     }
 
     /// M20-07: opens the sample's statistics on a statistic.

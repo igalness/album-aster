@@ -7,6 +7,10 @@ struct AlbumAsterApp: App {
     @State private var appearance = Appearance(defaults: LaunchEnvironment.defaults)
 
     init() {
+        #if DEBUG
+        // M23-01: a read-only count on the app's own store, before anything opens it.
+        AppDelegate.countPhoneLensesIfAsked()
+        #endif
         // M14-01: before anything opens the store.
         SingleInstanceGuard.enforce()
         Typography.registerFonts()
@@ -96,6 +100,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     #if DEBUG
+    /// M23-01: `-countPhoneLenses` (beside `-timeLargeStore` and its relatives) opens the
+    /// app's own store read-only, prints to standard error, for every camera whose clean
+    /// name starts with "iPhone 13", each stored lens name and focal length, the phone
+    /// camera `CleanUp.phoneCamera(make:model:lens:focalLength:)` gives it, the lens name
+    /// Cameras by Lens shows, and the number of photos, then quits. Counts and lens names
+    /// only: no file name, path, date or place. It reads the store, never a photo library,
+    /// and runs before the library opens the store, so nothing at all is written.
+    static func countPhoneLensesIfAsked() {
+        guard CommandLine.arguments.contains("-countPhoneLenses") else { return }
+        let path = URL.applicationSupportDirectory.appending(path: "Album Aster/library.sqlite").path
+        var lines = ["Album Aster: iPhone 13 lenses in the app's own store, read-only",
+                     "camera\tlens name\tfocal length\tphone camera\tCameras by Lens\tphotos"]
+        do {
+            let store = try MediaStore.readOnly(path: path)
+            for row in try store.phoneLensCensus(cameraPrefix: "iPhone 13") {
+                lines.append([row.camera, row.lens ?? "(none)", row.focalLength.map { "\($0) mm" } ?? "(none)",
+                              row.phoneCamera?.displayName ?? "(none)", row.lensLabel ?? "(none)", String(row.photos)]
+                    .joined(separator: "\t"))
+            }
+        } catch {
+            lines.append("could not read the store: \(error)")
+        }
+        FileHandle.standardError.write(Data((lines.joined(separator: "\n") + "\n").utf8))
+        exit(0)
+    }
+
     /// Launch options for checking the app from the command line. Debug builds
     /// only: a Release build ignores them.
     @MainActor private func runDebugLaunchOptions() {

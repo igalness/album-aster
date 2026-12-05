@@ -48,6 +48,18 @@ public final class MediaStore: Sendable {
         return config
     }
 
+    /// Opens an existing store at `path` read-only (M23-01): no migration and no
+    /// write of any kind, for a one-off read of the app's own store. Every write throws.
+    public static func readOnly(path: String) throws -> MediaStore {
+        var config = configuration()
+        config.readonly = true
+        return MediaStore(readOnly: try DatabaseQueue(path: path, configuration: config))
+    }
+
+    private init(readOnly writer: any DatabaseWriter) {
+        self.writer = writer
+    }
+
     init(writer: any DatabaseWriter) throws {
         self.writer = writer
         try Self.migrator.migrate(writer)

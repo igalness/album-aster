@@ -32,9 +32,10 @@ public struct Split: Sendable, Hashable, Identifiable {
     }
 
     /// The field a photo may lack, as the statistics' own empty notes name it.
-    private static let field = ["brand": "a camera brand", "camera": "a camera model", "lensName": "a lens name", "country": "a country"]
+    private static let field = ["brand": "a camera brand", "camera": "a camera model", "lensName": "a lens name", "country": "a country",
+                                "focalRange": "a focal length"]
 
-    /// The split with this dimension id, if it is one of the four.
+    /// The split with this dimension id, if it is one of the five.
     public init?(id: String) {
         guard let split = Self.all.first(where: { $0.id == id }) else { return nil }
         self = split
@@ -53,24 +54,26 @@ public struct Split: Sendable, Hashable, Identifiable {
         return lens.camera.prefix(1).uppercased() + lens.camera.dropFirst()
     }
 
-    /// The four dimensions with named values and a largest-first order.
-    public static let all: [Split] = ["brands", "cameras", "lenses", "countries"].compactMap { id in
+    /// The four dimensions with named values and a largest-first order, and (M25-04) Focal
+    /// range, whose values are in focal order.
+    public static let all: [Split] = ["brands", "cameras", "lenses", "countries", "focalRanges"].compactMap { id in
         Statistic.standard.first { $0.id == id }.map(Split.init)
     }
 
     /// Which statistic can be split by what, by statistic id and dimension id. Never by
     /// its own dimension; Cameras not by Brand (a camera has one brand, so every bar
     /// would be one segment), nor Lenses (a lens has one brand too, M21-00c); Focal
-    /// lengths not at all in 1.2.0 (it keeps its own chart).
+    /// lengths not at all (it keeps its own chart). M25-04: Focal range last on six
+    /// statistics; Focal ranges is not split by itself.
     public static let table: [String: [String]] = [
-        "brands": ["camera", "lensName", "country"],
-        "cameras": ["lensName", "country"],
-        "phoneCameras": ["brand", "camera", "lensName", "country"],
-        "lenses": ["camera", "country"],
+        "brands": ["camera", "lensName", "country", "focalRange"],
+        "cameras": ["lensName", "country", "focalRange"],
+        "phoneCameras": ["brand", "camera", "lensName", "country", "focalRange"],
+        "lenses": ["camera", "country", "focalRange"],
         "focalRanges": ["brand", "camera", "lensName", "country"],
         "focalLengths": [],
-        "years": ["brand", "camera", "lensName", "country"],
-        "countries": ["brand", "camera", "lensName"],
+        "years": ["brand", "camera", "lensName", "country", "focalRange"],
+        "countries": ["brand", "camera", "lensName", "focalRange"],
     ]
 
     /// Which values of a split get a colour (M20-00, after the M19 review). The pair decides.
@@ -81,6 +84,30 @@ public struct Split: Sendable, Hashable, Identifiable {
         /// For pairs where a split value belongs to one bar (a lens to its camera): each
         /// bar's own four largest values, a colour meaning a rank within the bar.
         case eachBarsOwn
+        /// M25-04, for a split whose values have an order of their own (focal ranges): every
+        /// value with photos is a series, in that order, its colour fixed by its place in it.
+        /// No four largest, no Other; nothing is chosen when a range is committed.
+        case ordered
+    }
+
+    /// The splits that take the ordered rule on every statistic, beside `table`.
+    public static let ordered: Set<String> = ["focalRange"]
+
+    /// The values of an ordered split in their order: the dimension's fixed order.
+    public var orderedKeys: [String] {
+        if case .fixed(let keys) = dimension.ordering { return keys }
+        return []
+    }
+
+    /// The legend's split name when its names do not fit (M25-04): the unit moved into it,
+    /// "Focal range, mm". `nil` for a split whose names have no unit.
+    public var compactName: String? { dimension.id == Dimension.focalRange.id ? "\(name), mm" : nil }
+
+    /// A value's name without its unit, for the legend that does not fit: "Under 18",
+    /// "18–23", "400 and over". Any other split's names are their own.
+    public func compactLabel(for key: String) -> String {
+        guard compactName != nil else { return label(for: key) }
+        return label(for: key).replacingOccurrences(of: " mm", with: "")
     }
 
     /// The pairs that take each bar's own, by statistic id and dimension id, beside
@@ -103,7 +130,8 @@ extension Statistic {
 
     /// Which values get a colour when this statistic is split by `split` (M20-00).
     public func splitRule(_ split: Split) -> Split.Rule {
-        Split.eachBarsOwn[id]?.contains(split.id) == true ? .eachBarsOwn : .sharedSeries
+        if Split.ordered.contains(split.id) { return .ordered }
+        return Split.eachBarsOwn[id]?.contains(split.id) == true ? .eachBarsOwn : .sharedSeries
     }
 }
 
@@ -268,10 +296,13 @@ public struct SplitSummary: Sendable, Hashable {
             /// Shared series: 0 is the largest value of the split in the chart.
             /// Each bar's own: 0 is each bar's largest value.
             case named(rank: Int)
+            /// Ordered (M25-04): a value's place among all `steps` of its split's order,
+            /// 0 the first (the shortest focal range), whichever values the chart has.
+            case ordered(step: Int, steps: Int)
             case other
             case unknown
         }
-        /// The split value's key (shared series), a rank's id (each bar's own,
+        /// The split value's key (shared series and ordered), a rank's id (each bar's own,
         /// `SplitSummary.rankId(_:)`), or `SplitSummary.otherId` or `unknownId`.
         public let id: String
         public let kind: Kind
@@ -362,6 +393,8 @@ public struct SplitSummary: Sendable, Hashable {
             (series, segments) = Self.shared(rows: rows, cells: chartCells, order: order, split: split)
         case .eachBarsOwn:
             (series, segments) = Self.eachBarsOwn(rows: rows, cells: chartCells, split: split, statistic: statistic)
+        case .ordered:
+            (series, segments) = Self.ordered(rows: rows, cells: chartCells, split: split)
         }
 
         var mostly: [String: Mostly] = [:]
@@ -454,6 +487,30 @@ public struct SplitSummary: Sendable, Hashable {
         return (series, segments)
     }
 
+    /// Ordered (M25-04): every value with photos in the chart, in the split's order, then
+    /// Unknown. A value outside the order (none today) goes after the ordered ones, by key.
+    private static func ordered(rows: [String], cells: [String: [String?: Int]], split: Split)
+        -> ([Series], [String: [Segment]]) {
+        var totals: [String?: Int] = [:]
+        for values in cells.values { for (key, value) in values { totals[key, default: 0] += value } }
+        let order = split.orderedKeys
+        let present = totals.compactMap { key, value in key.flatMap { value > 0 ? $0 : nil } }
+        let ranked = present.filter(order.contains).sorted { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! }
+            + present.filter { !order.contains($0) }.sorted { Array($0.utf8).lexicographicallyPrecedes($1.utf8) }
+        var series = ranked.map { key in
+            Series(id: key, kind: .ordered(step: order.firstIndex(of: key) ?? order.count - 1, steps: order.count),
+                   label: split.label(for: key), total: totals[key] ?? 0)
+        }
+        if (totals[nil] ?? 0) > 0 { series.append(Series(id: unknownId, kind: .unknown, label: split.unknownLabel, total: totals[nil] ?? 0)) }
+        let segments = Dictionary(uniqueKeysWithValues: rows.map { row in
+            (row, series.map { series in
+                let key = series.kind == .unknown ? nil : series.id
+                return Segment(series: series.id, kind: series.kind, key: key, label: series.label, value: cells[row]?[key] ?? 0)
+            })
+        })
+        return (series, segments)
+    }
+
     private static func rankLabels(_ rank: Int) -> String { Split.rankLabels[min(rank, Split.rankLabels.count - 1)] }
 
     private static func describe(_ id: String, named: [String], split: Split) -> (Series.Kind, String) {
@@ -493,7 +550,7 @@ public struct SplitSummary: Sendable, Hashable {
             for segment in segments { values[segment.series, default: 0] += segment.value }
         }
         return series.map { series in
-            Segment(series: series.id, kind: series.kind, key: rule == .sharedSeries && series.kind != .other && series.kind != .unknown ? series.id : nil,
+            Segment(series: series.id, kind: series.kind, key: rule != .eachBarsOwn && series.kind != .other && series.kind != .unknown ? series.id : nil,
                     label: series.label, value: values[series.id] ?? 0)
         }
     }

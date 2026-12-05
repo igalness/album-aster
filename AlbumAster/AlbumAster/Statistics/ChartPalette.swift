@@ -64,7 +64,8 @@ struct ChartPalette {
 
     /// M19-04: a split's segment colours, by series id. Named series go by rank within
     /// the split (the accent, then #111111, #3D6BE6 and #9DB4F2), "Other" is the mid
-    /// grey and "Unknown" the palest; all six are existing tokens. A brand split
+    /// grey and "Unknown" the palest; all six are existing tokens. Ordered values (M25-04)
+    /// take the ramp. A brand split
     /// knowingly sets aside a brand's own colour (spec-1.2.0, "Choices for Igal").
     func splitColors(_ split: SplitSummary?) -> [String: Color] {
         guard let split else { return [:] }
@@ -83,9 +84,19 @@ struct ChartPalette {
     static func splitColor(_ kind: SplitSummary.Series.Kind, accent: AccentColors) -> RGB {
         switch kind {
         case .named(let rank): [accent.rgb, neutrals[0], neutrals[1], neutrals[4]][min(rank, 3)]
+        // M25-04: an ordered value's fixed shade, the ramp spread evenly over its order from
+        // the lightest step (25%, the shortest focal range) to the full accent (the longest).
+        case .ordered(let step, let steps): accent.rgb.mixed(with: RGB(hex: 0xF3F1EC), fraction: orderedFraction(step: step, steps: steps))
         case .other: neutrals[2]
         case .unknown: neutrals[5]
         }
+    }
+
+    /// The ramp's share of the accent for step `step` of `steps`: 25% to 100%, evenly.
+    static func orderedFraction(step: Int, steps: Int) -> Double {
+        let lightest = Theme.rampSteps.first ?? 0.25, full = Theme.rampSteps.last ?? 1
+        guard steps > 1 else { return full }
+        return lightest + (full - lightest) * Double(min(max(step, 0), steps - 1)) / Double(steps - 1)
     }
 
     private func color(rank: Int, series: Int) -> RGB {

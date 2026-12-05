@@ -214,4 +214,27 @@ struct LongLensNamesSource: LibrarySource {
         return count
     }
 }
+
+/// M25-05: every one of the nine focal ranges and photos with no focal length, for the
+/// legend of the split by Focal range at its longest. Renders only.
+struct NineFocalRangesSource: LibrarySource {
+    static let kind = "inventedNineRanges"
+    var displayName: String { "Invented nine ranges" }
+    var location: String { "invented-nine-ranges" }
+
+    func scan(_ emit: (MediaItem) throws -> Void) throws -> Int {
+        let lengths: [Double?] = [12, 20, 28, 40, 60, 85, 150, 300, 500, nil]
+        let bodies = [("Canon", "Canon EOS R6"), ("SONY", "ILCE-7M3"), ("NIKON CORPORATION", "NIKON Z 6")]
+        for index in 0..<600 {
+            var item = MediaItem(sourceItemId: "nine-\(index)", kind: .photo)
+            item.captureDate = String(format: "%04d-%02d-01T10:00:00", 2018 + index % 6, 1 + index % 12)
+            (item.makeRaw, item.modelRaw) = bodies[index % 3]
+            item.focalLength = lengths[(index * 7 + index / 3) % lengths.count]
+            item.focalLength35 = item.focalLength
+            item.fileFormat = "JPG"
+            try emit(item)
+        }
+        return 600
+    }
+}
 #endif

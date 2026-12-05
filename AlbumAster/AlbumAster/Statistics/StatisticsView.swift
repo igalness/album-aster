@@ -1162,13 +1162,15 @@ struct SplitLegend: View {
 
     var body: some View {
         ViewThatFits(in: .vertical) {
-            ForEach([22, 16, 12, 8], id: \.self) { limit in
+            ForEach(Self.variants(split.split), id: \.self) { variant in
+                let limit = variant.limit
                 FlowLayout(spacing: 14, lineSpacing: 6) {
-                    Text(split.split.name).labelText(fontSize, tracking: 0.14)
+                    Text(variant.compact ? split.split.compactName ?? split.split.name : split.split.name).labelText(fontSize, tracking: 0.14)
                     ForEach(split.series) { series in
                         HStack(spacing: 6) {
                             Rectangle().fill(colors[series.id] ?? Theme.panelInk).frame(width: 10, height: 10)
-                            Text(SplitLegend.short(series.label, limit: limit)).labelText(fontSize, weight: .regular, tracking: 0.08)
+                            Text(SplitLegend.short(variant.compact && series.kind != .unknown ? split.split.compactLabel(for: series.id) : series.label,
+                                                   limit: limit)).labelText(fontSize, weight: .regular, tracking: 0.08)
                                 .lineLimit(1).fixedSize()
                         }
                         .opacity(series.total == 0 ? 0.4 : 1)
@@ -1186,6 +1188,20 @@ struct SplitLegend: View {
         .foregroundStyle(Theme.panelInk)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("statistics.legend")
+    }
+
+    /// The legend's forms, tried in turn until one fits on two lines: the names cut ever
+    /// shorter. M25-04: a split with a unit (Focal range) first moves the unit into its name
+    /// ("FOCAL RANGE, MM", "UNDER 18", "18–23") before any name is cut.
+    struct Variant: Hashable {
+        let compact: Bool
+        let limit: Int
+    }
+
+    static func variants(_ split: Split) -> [Variant] {
+        let limits = [22, 16, 12, 8]
+        guard split.compactName != nil else { return limits.map { Variant(compact: false, limit: $0) } }
+        return [Variant(compact: false, limit: limits[0])] + limits.map { Variant(compact: true, limit: $0) }
     }
 
     /// The bar labels' rule: a long name cut with an ellipsis.

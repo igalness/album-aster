@@ -98,15 +98,16 @@ private struct Cell: Hashable {
 @Suite struct SplitTableTests {
     @Test func theTableIsTheSpecs() {
         let table = Dictionary(uniqueKeysWithValues: Statistic.standard.map { ($0.id, $0.splits.map(\.name)) })
+        // M25-04: Focal range last on six statistics; not on Focal ranges nor Focal lengths.
         #expect(table == [
-            "brands": ["Camera", "Lens", "Country"],
-            "cameras": ["Lens", "Country"],
-            "phoneCameras": ["Brand", "Camera", "Lens", "Country"],
-            "lenses": ["Camera", "Country"],
+            "brands": ["Camera", "Lens", "Country", "Focal range"],
+            "cameras": ["Lens", "Country", "Focal range"],
+            "phoneCameras": ["Brand", "Camera", "Lens", "Country", "Focal range"],
+            "lenses": ["Camera", "Country", "Focal range"],
             "focalRanges": ["Brand", "Camera", "Lens", "Country"],
             "focalLengths": [],
-            "years": ["Brand", "Camera", "Lens", "Country"],
-            "countries": ["Brand", "Camera", "Lens"],
+            "years": ["Brand", "Camera", "Lens", "Country", "Focal range"],
+            "countries": ["Brand", "Camera", "Lens", "Focal range"],
         ])
     }
 
@@ -120,14 +121,22 @@ private struct Cell: Hashable {
         }
         // M21-00c: Lenses by Camera takes each bar's own too.
         #expect(eachBarsOwn == ["brands by Camera", "brands by Lens", "cameras by Lens", "phoneCameras by Lens", "lenses by Camera"])
+        // M25-04: the third rule, ordered, is Focal range's on every statistic it splits.
+        var ordered: [String] = []
+        for statistic in Statistic.standard + Statistic.standard.filter(\.fillsYearGaps).map({ $0.byMonth() }) {
+            for split in statistic.splits where statistic.splitRule(split) == .ordered { ordered.append("\(statistic.id) by \(split.name)") }
+            #expect(statistic.splits.allSatisfy { ($0.id == "focalRange") == (statistic.splitRule($0) == .ordered) }, "\(statistic.id)")
+        }
+        #expect(ordered.count == 7 && ordered.allSatisfy { $0.hasSuffix(" by Focal range") }, "\(ordered)")
         let years = Statistic.standard.first { $0.id == "years" }!
-        #expect(years.splits.allSatisfy { years.byMonth().splitRule($0) == .sharedSeries })
+        #expect(years.splits.filter { $0.id != "focalRange" }.allSatisfy { years.byMonth().splitRule($0) == .sharedSeries })
     }
 
     /// M20-05: the note when no photo in the chart has a value for the split, in its words.
     @Test func eachSplitSaysWhenNothingHasIt() {
         #expect(Split.all.map(\.noneHave) == ["None of these photos has a camera brand", "None of these photos has a camera model",
-                                               "None of these photos has a lens name", "None of these photos has a country"])
+                                               "None of these photos has a lens name", "None of these photos has a country",
+                                               "None of these photos has a focal length"])
     }
 
     @Test func noStatisticIsSplitByItsOwnDimension() {
@@ -140,7 +149,10 @@ private struct Cell: Hashable {
     }
 
     @Test func theFourSplitDimensionsAreData() {
-        #expect(Split.all.map(\.dimension.id) == ["brand", "camera", "lensName", "country"])
+        #expect(Split.all.map(\.dimension.id) == ["brand", "camera", "lensName", "country", "focalRange"])
+        let focal = Split.all[4]
+        #expect(focal.name == "Focal range" && focal.unknownLabel == "Unknown focal range")
+        #expect(focal.label(for: "24-34") == "24–34 mm" && focal.label(for: "<18") == "Under 18 mm" && focal.label(for: "400+") == "400 mm and over")
         let lens = Split.all[2]
         #expect(lens.name == "Lens" && lens.otherLabel == "Other lenses" && lens.unknownLabel == "Unknown lens")
         #expect(Split.all[3].otherLabel == "Other countries" && Split.all[3].unknownLabel == "Unknown country")
@@ -227,8 +239,9 @@ private struct Cell: Hashable {
                 #expect(segments.map(\.series) == drawn.split.series.map(\.id), "\(what): \(row.label)")
             }
         }
-        // 2 sources × 3 ranges × the table's 22 allowed pairs (M21-00c: Lenses by Brand is gone).
-        #expect(pairs == 132)
+        // 2 sources × 3 ranges × the table's 28 allowed pairs (M21-00c: Lenses by Brand is gone;
+        // M25-04: six by Focal range).
+        #expect(pairs == 168)
     }
 
     @Test func namedSeriesEqualADirectCount() throws {
@@ -239,7 +252,7 @@ private struct Cell: Hashable {
                 }
                 #expect(inChart == series.total, "\(what): \(series.label)")
                 switch series.kind {
-                case .named where statistic.splitRule(split) == .sharedSeries:
+                case .named where statistic.splitRule(split) == .sharedSeries, .ordered:
                     let direct = try directCount(statistic, split: split, value: series.id, store: store, filters: filters)
                     #expect(series.total == direct, "\(what): \(series.label) \(series.total) against \(direct)")
                 case .unknown:
@@ -319,7 +332,9 @@ private struct Cell: Hashable {
     }
 
     @Test func atMostFourNamedThenOtherThenUnknown() throws {
-        try everyPair { what, _, _, _, drawn in
+        try everyPair { what, statistic, split, _, drawn in
+            // The ordered rule names every range (below).
+            guard statistic.splitRule(split) != .ordered else { return }
             let kinds = drawn.split.series.map(\.kind)
             let named = kinds.filter { if case .named = $0 { true } else { false } }.count
             #expect(named <= SplitSummary.namedLimit, "\(what)")
@@ -559,7 +574,7 @@ private struct Cell: Hashable {
                 }
             }
         }
-        #expect(pairs == 132)
+        #expect(pairs == 168)
     }
 
     /// M21-00b: a count ahead that is cancelled stops and gives nothing.
@@ -607,6 +622,152 @@ private struct Cell: Hashable {
                 }
             }
         }
+    }
+}
+
+/// M25-04: split by Focal range, the ordered rule. Every range with photos in the chart is a
+/// series, in focal order, shortest at the axis; no four largest, no Other; Unknown last.
+/// A range's shade is its place among the nine, whichever ranges are present.
+@Suite struct OrderedSplitTests {
+    let store: MediaStore
+    let sources: [(name: String, id: Int64)]
+    let focal = Split(id: "focalRange")!
+
+    init() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        store = try MediaStore.inMemory()
+        let fixture = try store.importSource(LightroomSource(library: Fixture.library, workingDirectory: temp.url)).sourceId
+        let sample = try store.importSource(SampleSource()).sourceId
+        sources = [("fixture", fixture), ("sample", sample)]
+    }
+
+    /// Every statistic split by Focal range, on both sources, all time and two ranges (one
+    /// short enough for Years by month).
+    private func everyPair(_ body: (String, Statistic, FilterSet, Drawn) throws -> Void) throws -> Int {
+        var pairs = 0
+        for source in sources {
+            for range in SplitSummaryTests.ranges {
+                let filters = FilterSet(sourceIds: [source.id], dateRange: range)
+                for statistic in Statistic.standard where statistic.splits.contains(focal) {
+                    pairs += 1
+                    let what = "\(source.name) \(statistic.id) \(range.map { "\($0.first!.key)…\($0.last!.key)" } ?? "all time")"
+                    try body(what, statistic, filters, try drawn(statistic, by: focal, store: store, filters: filters))
+                }
+            }
+        }
+        return pairs
+    }
+
+    @Test func everyRangeWithPhotosIsASeriesInFocalOrderUnknownLast() throws {
+        let pairs = try everyPair { what, statistic, filters, drawn in
+            #expect(drawn.split.rule == .ordered, "\(what)")
+            let direct = try directCounts(statistic, split: focal, store: store, filters: filters)
+            var byRange: [String?: Int] = [:]
+            for (cell, value) in direct { byRange[cell.split, default: 0] += value }
+            let present = CleanUp.focalBuckets.filter { (byRange[$0] ?? 0) > 0 }
+            let unknown = byRange[nil] ?? 0
+            #expect(drawn.split.series.map(\.id) == present + (unknown > 0 ? [SplitSummary.unknownId] : []), "\(what): \(drawn.split.series.map(\.id))")
+            #expect(!drawn.split.series.contains { $0.kind == .other }, "\(what): no Other")
+            for series in drawn.split.series {
+                // Each range's total is a direct count; Unknown's too.
+                let direct = series.kind == .unknown ? unknown : byRange[series.id] ?? -1
+                #expect(series.total == direct, "\(what): \(series.label) \(series.total) against \(direct)")
+                if series.kind != .unknown { #expect(series.label == focal.label(for: series.id), "\(what)") }
+            }
+            for row in drawn.summary.chartRows {
+                let segments = drawn.split.segments(for: row)
+                // Every bar has every series, in focal order, adding up to the bar.
+                #expect(segments.map(\.series) == drawn.split.series.map(\.id), "\(what): \(row.label)")
+                #expect(segments.reduce(0) { $0 + $1.value } == row.value, "\(what): \(row.label)")
+                // A segment stands for its range.
+                for segment in segments {
+                    #expect(segment.key == (segment.kind == .unknown ? nil : segment.series), "\(what)")
+                }
+            }
+            for row in drawn.summary.listRows {
+                let segments = drawn.split.listSegments(for: row)
+                #expect(segments.reduce(0) { $0 + $1.value } == row.value, "\(what): \(row.label)")
+                #expect(segments.allSatisfy { $0.key == ($0.kind == .unknown ? nil : $0.series) }, "\(what)")
+            }
+        }
+        // 2 sources × 3 ranges × 6 statistics.
+        #expect(pairs == 36)
+    }
+
+    /// A range's shade is its place among the nine: the same in every chart, whichever
+    /// ranges are present, and Unknown is Unknown.
+    @Test func aShadeIsTheSameWhicheverRangesArePresent() throws {
+        var kinds: [String: Set<SplitSummary.Series.Kind>] = [:]
+        _ = try everyPair { _, _, _, drawn in
+            for series in drawn.split.series { kinds[series.id, default: []].insert(series.kind) }
+            for row in drawn.summary.chartRows {
+                for segment in drawn.split.segments(for: row) { kinds[segment.series, default: []].insert(segment.kind) }
+            }
+        }
+        // Some chart lacks a range another has, so the check has something to compare.
+        #expect(kinds.count >= 5)
+        for (id, found) in kinds {
+            if id == SplitSummary.unknownId {
+                #expect(found == [.unknown])
+            } else {
+                let step = try #require(CleanUp.focalBuckets.firstIndex(of: id))
+                #expect(found == [.ordered(step: step, steps: CleanUp.focalBuckets.count)], "\(id): \(found)")
+            }
+        }
+    }
+
+    /// Between the ticks of a drag nothing is chosen: the series are the ranges counted
+    /// now, whatever order was counted when the range was committed.
+    @Test func nothingIsChosenWhenARangeIsCommitted() throws {
+        let statistics = Statistics(store: store)
+        let cameras = Statistic.standard.first { $0.id == "cameras" }!
+        for source in sources {
+            let filters = FilterSet(sourceIds: [source.id], dateRange: SplitSummaryTests.ranges[2])
+            let fresh = try drawn(cameras, by: focal, store: store, filters: filters)
+            let counts = try statistics.splitCounts(fresh.dimension, by: focal.dimension, filters: filters)
+            for order in [SeriesOrder(values: [], unknown: 0),
+                          try statistics.seriesOrder(cameras.dimension, by: focal.dimension, filters: FilterSet(sourceIds: [source.id]))] {
+                let kept = SplitSummary(statistic: cameras, summary: fresh.summary, counts: counts, order: order, split: focal)
+                #expect(kept == fresh.split, "\(source.name)")
+            }
+        }
+    }
+
+    /// The mostly line names a range: "MOSTLY 24–34 MM · 61%".
+    @Test func theMostlyLineNamesARange() throws {
+        let sample = FilterSet(sourceIds: [sources[1].id])
+        let cameras = Statistic.standard.first { $0.id == "cameras" }!
+        let drawn = try drawn(cameras, by: focal, store: store, filters: sample)
+        let lines = drawn.summary.listRows.compactMap { drawn.split.mostly[$0.key] }
+        #expect(!lines.isEmpty)
+        #expect(lines.allSatisfy { line in line.key.map { CleanUp.focalBuckets.contains($0) && line.label == focal.label(for: $0) } ?? true })
+    }
+
+    /// The legend's short form when nine names do not fit: the unit in the split's name.
+    @Test func theLegendsShortForm() {
+        #expect(focal.compactName == "Focal range, mm")
+        #expect(CleanUp.focalBuckets.map { focal.compactLabel(for: $0) }
+            == ["Under 18", "18–23", "24–34", "35–49", "50–69", "70–104", "105–199", "200–399", "400 and over"])
+        #expect(Split(id: "lensName")!.compactName == nil)
+        #expect(Split(id: "lensName")!.compactLabel(for: "XF23mmF2 R WR") == "XF23mmF2 R WR")
+    }
+
+    /// Nothing to split: no photo of the chart has a focal length.
+    @Test func noFocalLengthIsNothingToSplit() throws {
+        let store = try MediaStore.inMemory()
+        let items = (0..<12).map { index in
+            var item = MediaItem(sourceItemId: "f\(index)", kind: .photo)
+            item.captureDate = "2020-05-01T10:00:00"
+            item.makeRaw = "Canon"
+            item.modelRaw = "Canon EOS R6"
+            return item
+        }
+        let id = try store.importSource(ListSource(location: "no focal", items: items)).sourceId
+        let drawn = try drawn(Statistic.standard[1], by: focal, store: store, filters: FilterSet(sourceIds: [id]))
+        #expect(drawn.split.nothingToSplit)
+        #expect(drawn.split.series.map(\.kind) == [.unknown])
+        #expect(focal.noneHave == "None of these photos has a focal length")
     }
 }
 

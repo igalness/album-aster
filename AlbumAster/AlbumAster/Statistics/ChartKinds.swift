@@ -247,12 +247,12 @@ private struct BarChartView: View {
             .modifier(SpokenBars(input: input))
     }
 
-    /// M20-00: a named segment's value name inside it, where it is wide and tall enough to
+    /// M20-00: a named (or, M25-04, ordered) segment's value name inside it, where it is wide and tall enough to
     /// hold the name without touching its edges, in the text colour its fill takes by the
     /// accent rule. Never cut: a name that does not fit is not drawn. `along` is the
     /// segment's length in points, `across` the bar's thickness.
     @ViewBuilder private func segmentName(_ piece: ChartInput.Piece, row: SummaryRow, along: CGFloat, across: CGFloat) -> some View {
-        if case .named = piece.segment.kind {
+        if piece.segment.kind != .other, piece.segment.kind != .unknown {
             SegmentName(name: piece.segment.label, color: input.splitTextColors[piece.id] ?? Theme.ink,
                         size: horizontal ? CGSize(width: along, height: across) : CGSize(width: across, height: along))
                 .opacity(input.isLit(piece, in: row) ? 1 : 0.3)

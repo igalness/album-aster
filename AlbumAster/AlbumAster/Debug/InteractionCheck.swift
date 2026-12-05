@@ -364,7 +364,7 @@ enum SplitChecks {
         // M20-03: View › Split By, on the real window.
         await C.key(.character("2"), .command)
         _ = await C.wait(timeout: 2) { C.isSelected("statistic.cameras") }
-        C.check(splitMenuTitles() == ["None", "Lens", "Country"], "View › Split By lists None, Lens, Country on Cameras (\(splitMenuTitles()))")
+        C.check(splitMenuTitles() == ["None", "Lens", "Country", "Focal range"], "View › Split By lists None, Lens, Country, Focal range on Cameras (\(splitMenuTitles()))")
         C.check(splitMenuEnabled() && ticked() == "None", "View › Split By is enabled, None ticked (\(ticked() ?? "-"))")
         chooseInMenu("Lens")
         C.check(await C.wait { C.exists("statistics.legend") && C.containsText("split by lens") }, "View › Split By › Lens splits the chart")

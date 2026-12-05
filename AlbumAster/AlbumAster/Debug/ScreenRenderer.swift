@@ -863,6 +863,62 @@ enum ScreenRenderer {
         add("6-sheet-replace", SaveViewSheet(request: request, exists: { three.savedViews.views.contains(named: $0) }, save: { _ in }, cancel: {},
                                                  drawnForRender: true),
             sizes: sheetSize)
+
+        // M25-04: split by Focal range on the six statistics, and Years by month.
+        let focal = Split(id: "focalRange")!
+        func log(_ name: String, _ model: StatisticsModel) {
+            guard let split = model.splitSummary(for: model.selected) else { return }
+            let mostly = (model.summary(for: model.selected)?.listRows ?? []).prefix(2).compactMap { split.mostly[$0.key] }
+                .map { "MOSTLY \($0.label.uppercased()) · \(Int(($0.share * 100).rounded()))%" }
+            FileHandle.standardError.write(Data("\(name): \(split.series.map(\.label)) \(mostly)\n".utf8))
+        }
+        let short = DateRange(first: month("2022-01"), last: month("2023-06"))
+        let pairs: [(String, String, DateRange?)] = [
+            ("7-cameras-by-focal-range", "cameras", nil), ("8-lenses-by-focal-range", "lenses", nil),
+            ("9-brands-by-focal-range", "brands", nil), ("10-countries-by-focal-range", "countries", nil),
+            ("11-phone-cameras-by-focal-range", "phoneCameras", nil), ("12-years-by-focal-range", "years", nil),
+            ("13-years-by-focal-range-months", "years", short),
+        ]
+        for (name, id, range) in pairs {
+            let model = await make(id, range, .bar)
+            await model.applySplit(focal, for: model.selected)
+            log(name, model)
+            add(name, StatisticsView(model: model, scrolls: false))
+        }
+        // The large invented store at the minimum window: Cameras and Lenses by Focal range.
+        if let store = try? MediaStore.inMemory(), (try? LargeInventedSource.addAll(to: store)) != nil {
+            for (name, id) in [("large/cameras-by-focal-range", "cameras"), ("large/lenses-by-focal-range", "lenses")] {
+                let defaults = freshDefaults("render-m25-\(id)")
+                defaults.set(ChartStyle.bar.rawValue, forKey: "chartStyle.\(id)")
+                let model = StatisticsModel(store: store, sourceId: nil, sourceName: "All sources",
+                                            selected: Statistic.standard.first { $0.id == id }!, defaults: defaults)
+                await model.load()
+                await model.applySplit(focal, for: model.selected)
+                log(name, model)
+                add(name, StatisticsView(model: model, scrolls: false), sizes: [("minimum-window/", ContentView.minimumSize)])
+            }
+        }
+        // Every one of the nine ranges and Unknown, on an invented store: the legend's longest.
+        if let store = try? MediaStore.inMemory() {
+            if (try? store.importSource(NineFocalRangesSource())) != nil {
+                let defaults = freshDefaults("render-m25-nine")
+                defaults.set(ChartStyle.bar.rawValue, forKey: "chartStyle.cameras")
+                let model = StatisticsModel(store: store, sourceId: nil, sourceName: "All sources",
+                                            selected: Statistic.standard.first { $0.id == "cameras" }!, defaults: defaults)
+                await model.load()
+                await model.applySplit(focal, for: model.selected)
+                log("14-legend-all-nine-ranges", model)
+                add("14-legend-all-nine-ranges", StatisticsView(model: model, scrolls: false), sizes: [("minimum-window/", ContentView.minimumSize)])
+            }
+        }
+        // The cards: Cameras and Years by Focal range.
+        for (file, id) in [("cards/cameras-by-focal-range", "cameras"), ("cards/years-by-focal-range", "years")] {
+            let model = await make(id, nil, .bar)
+            await model.applySplit(focal, for: model.selected)
+            guard let view = ShareCardView(model: model, accent: cyan) else { continue }
+            FileHandle.standardError.write(Data("card \(file): \(view.card.context) · \(view.card.rows.count) rows\n".utf8))
+            screens.append(Screen(name: file, size: ShareCardView.size, view: AnyView(view), accent: cyan, scale: ShareCardView.scale))
+        }
         return screens
     }
 

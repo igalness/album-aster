@@ -1046,7 +1046,7 @@ final class StatisticsModel {
                     _ = countWithSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: statistics)
                     _ = rangeCount(store: store, filters: filters, photoCount: photos)
                 }
-                timed.append(("\(statistic.id) by \(split.id) (\(statistic.splitRule(split) == .sharedSeries ? "shared" : "each bar's own"))", tick, release))
+                timed.append(("\(statistic.id) by \(split.id) (\(["sharedSeries": "shared", "eachBarsOwn": "each bar's own", "ordered": "ordered"]["\(statistic.splitRule(split))"] ?? ""))", tick, release))
             }
         }
         let lines = timed.sorted { $0.1 > $1.1 }.map { "\($0.0): tick median \($0.1), release median \($0.2)" }

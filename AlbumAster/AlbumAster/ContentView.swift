@@ -86,6 +86,11 @@ struct ContentView: View {
         .onChange(of: library.completedFirstScan) { _, completed in
             if let completed { firstScanCompleted(completed.id) }
         }
+        // M23-02: a rescan started from a tile completed, with no statistics opened meanwhile;
+        // its statistics open by the first scan's other conditions.
+        .onChange(of: library.completedTileRescan) { _, completed in
+            if let completed { firstScanCompleted(completed.id) }
+        }
         // M16-01: Photos access may have been turned on in System Settings while away.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             library.photosAccessMayHaveChanged()
@@ -122,6 +127,8 @@ struct ContentView: View {
         statistics = model
         screen = .statistics(sourceId: id)
         model.isOnScreen = true
+        // M23-02: a rescan from a tile running now no longer opens its statistics by itself.
+        library.statisticsOpened()
     }
 
     /// Command-R on the statistics screen (M17-03): one real source, while nothing scans.

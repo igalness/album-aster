@@ -147,30 +147,60 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     }
 
     /// M19-01: Rescan on a scanned Lightroom tile runs a scan and ends with Rescan and
-    /// Open again, and the statistics open. On an isolated store with the core's synthetic
-    /// fixture (`-addFixtureLightroom`), never a real library; `-slowLightroom` makes each
-    /// scan of its 13 photos take about four seconds, so the rescan can be seen running.
+    /// Open again. On an isolated store with the core's synthetic fixture
+    /// (`-addFixtureLightroom`), never a real library; `-slowLightroom` makes each scan of
+    /// its 13 photos take about four seconds, so the rescan can be seen running.
+    /// M23-02: left alone on the grid, the rescan opens the statistics when it ends.
     @MainActor func testRescanLightroom() {
         app.terminate()
         app.launchArguments = ["-isolated", "-addFixtureLightroom", "-slowLightroom"]
         app.launch()
-        // M11-01: the first scan opens its statistics by itself; back to the grid.
-        if app.buttons["back"].waitForExistence(timeout: 20) { app.buttons["back"].click() }
-        let tile = element("tile.lightroom")
-        XCTAssertTrue(tile.waitForExistence(timeout: 5))
-        let rescan = tile.button("Rescan")
-        XCTAssertTrue(rescan.waitForExistence(timeout: 10), "the fixture's Lightroom tile is not scanned")
-        rescan.click()
-        // While scanning the tile offers Cancel (and Open: a scan can be opened while it
-        // runs); when done, Rescan and Open again. M20-00: wait for Rescan, which only
-        // comes back at the end, not for Open, which is there throughout.
+        let tile = rescannableLightroomTile()
+        tile.button("Rescan").click()
+        // While scanning the tile offers Cancel (and Open: a scan can be opened while it runs).
         XCTAssertTrue(tile.button("Cancel").waitForExistence(timeout: 5), "rescan did not start")
-        XCTAssertTrue(tile.button("Rescan").waitForExistence(timeout: 30), "rescan did not finish")
-        XCTAssertTrue(tile.button("Open").exists)
-        tile.button("Open").click()
-        XCTAssertTrue(app.staticTexts["statistics.source"].waitForExistence(timeout: 10), "the statistics did not open")
+        // M23-02: nothing else was opened, so its statistics open by themselves when it ends.
+        XCTAssertTrue(app.staticTexts["statistics.source"].waitForExistence(timeout: 30), "the statistics did not open after the rescan")
         XCTAssertTrue(app.staticTexts["statistics.photoCount"].waitForExistence(timeout: 5))
         app.buttons["back"].click()
+        XCTAssertTrue(tile.button("Rescan").waitForExistence(timeout: 5))
+        XCTAssertTrue(tile.button("Open").exists)
+    }
+
+    /// M23-02: a statistics screen opened while a tile's rescan runs (here the sample's,
+    /// opened and left) keeps that rescan from opening its statistics, even though the
+    /// grid is showing again when it ends.
+    @MainActor func testRescanDoesNotOpenAfterAnotherStatisticsScreen() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-addFixtureLightroom", "-slowLightroom", "-addSample"]
+        app.launch()
+        let tile = rescannableLightroomTile()
+        let sample = element("tile.sample")
+        XCTAssertTrue(sample.button("Open").waitForExistence(timeout: 20), "the sample is not added")
+        tile.button("Rescan").click()
+        XCTAssertTrue(tile.button("Cancel").waitForExistence(timeout: 5), "rescan did not start")
+        sample.button("Open").click()
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 10), "the sample's statistics did not open")
+        app.buttons["back"].click()
+        // The rescan ends: Rescan is back on the tile, and the grid stays.
+        XCTAssertTrue(tile.button("Rescan").waitForExistence(timeout: 30), "rescan did not finish")
+        XCTAssertFalse(app.staticTexts["statistics.source"].waitForExistence(timeout: 4), "the statistics opened after the rescan")
+        XCTAssertTrue(app.buttons["settings"].exists)
+    }
+
+    /// The fixture's Lightroom tile, scanned, on the grid. Its first scan may open its
+    /// statistics by itself (M11-01): back to the grid then.
+    @MainActor private func rescannableLightroomTile() -> XCUIElement {
+        let tile = element("tile.lightroom")
+        let rescan = tile.button("Rescan")
+        let back = app.buttons["back"]
+        let deadline = Date.now.addingTimeInterval(30)
+        while Date.now < deadline, !rescan.exists {
+            if back.exists { back.click() }
+            _ = rescan.waitForExistence(timeout: 1)
+        }
+        XCTAssertTrue(rescan.exists, "the fixture's Lightroom tile is not scanned")
+        return tile
     }
 
     /// M19-05: on the sample, Split by Lens on Cameras shows the legend and split bars;

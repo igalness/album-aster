@@ -398,7 +398,7 @@ private struct SourceTile: View {
                      remove: state.kind == .folder ? { library.removeFolder(state.id) } : nil, stack: stack,
                      primary: { openStatistics(record.id, state.name) }) {
                     HStack(spacing: 8) {
-                        TileButton("Rescan", style: .outlineDark) { library.scan(state.id) }
+                        TileButton("Rescan", style: .outlineDark) { library.rescanFromTile(state.id) }
                         TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
                     }
                 }
@@ -517,7 +517,7 @@ private struct ApplePhotosTile: View {
                             VStack(spacing: 8) {
                                 AddICloudDetailsButton { library.choosePhotosLibraryFile() }
                                 HStack(spacing: 8) {
-                                    TileButton("Rescan", style: .outlineDark) { library.scanApplePhotos() }
+                                    TileButton("Rescan", style: .outlineDark) { library.rescanFromTile(library.applePhotos.id) }
                                     TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
                                 }
                             }
@@ -526,7 +526,7 @@ private struct ApplePhotosTile: View {
                         Tile(number: "02", glyph: .applePhotos, name: "Apple Photos",
                              status: limited + Self.doneStatus(state, coverage), filled: true, stack: stack, primary: open) {
                             HStack(spacing: 8) {
-                                TileButton("Rescan", style: .outlineDark) { library.scanApplePhotos() }
+                                TileButton("Rescan", style: .outlineDark) { library.rescanFromTile(library.applePhotos.id) }
                                 TileButton("Open", style: .ground, arrow: true) { openStatistics(record.id, state.name) }
                             }
                         }

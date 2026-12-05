@@ -84,6 +84,11 @@ final class Library {
         let serial: Int
     }
     private(set) var completedFirstScan: CompletedFirstScan?
+    /// M23-02: rescans started from a tile, waiting to complete.
+    private var rescanCompletion = RescanCompletion()
+    /// A source whose rescan, started from its tile, just completed, so its statistics
+    /// can open by themselves (M23-02), by the same conditions as a first scan.
+    private(set) var completedTileRescan: CompletedFirstScan?
     /// How often a first scan commits what it has read.
     nonisolated static let liveCommitInterval = Duration.seconds(1)
     static let headerPausedKey = "applePhotos.headerPaused"
@@ -365,6 +370,7 @@ final class Library {
         let kept = folderBookmarks().filter { data in (resolve(data, refresh: nil) ?? Self.bookmarkedURL(data)).map(Self.folderId) != id }
         defaults.set(kept, forKey: Self.folderBookmarksKey)
         folders.removeAll { $0.id == id }
+        rescanCompletion.forget(id)
         scanGeneration += 1
     }
 
@@ -394,6 +400,7 @@ final class Library {
         headerPass = HeaderPass()
         firstScans = []
         completion.forget()
+        rescanCompletion.forget()
         iCloudOffer = nil
         iCloudOfferAnswer = nil
         readingICloudDetails = false
@@ -487,6 +494,16 @@ final class Library {
     // MARK: scanning
 
     func scanLightroom() { scan(lightroom.id) }
+
+    /// A tile's Rescan button (M23-02): the same scan, and its statistics open when it
+    /// completes, unless a statistics screen is opened before then.
+    func rescanFromTile(_ id: String) {
+        if id == applePhotos.id { scanApplePhotos() } else { scan(id) }
+        if let state = state(id), state.isScanning, state.record != nil { rescanCompletion.startedFromTile(id) }
+    }
+
+    /// A statistics screen opened (M23-02): no rescan running now opens by itself.
+    func statisticsOpened() { rescanCompletion.statisticsOpened() }
 
     /// Scans (or rescans) a source. Lightroom is read in full; a folder reads
     /// only files that are new or changed since its last scan.
@@ -848,7 +865,10 @@ final class Library {
 
     /// Stops reading iCloud details before anything is written, and forgets the
     /// Photos library file, so "Add iCloud details" is offered again.
-    func cancelICloudDetails() { photosDatabaseTask?.cancel() }
+    func cancelICloudDetails() {
+        rescanCompletion.cancelled(applePhotos.id)
+        photosDatabaseTask?.cancel()
+    }
 
     private func forgetPhotosLibraryFile() {
         defaults.removeObject(forKey: Self.photosLibraryBookmarkKey)
@@ -923,6 +943,7 @@ final class Library {
     }
 
     func cancelScan(_ id: String? = nil) {
+        rescanCompletion.cancelled(id ?? lightroom.id)
         scanTasks[id ?? lightroom.id]?.cancel()
     }
 
@@ -971,6 +992,7 @@ final class Library {
         // M15-03: a scan (first or again) picks a new set of tile photos.
         if succeeded, let state = state(id) { tilePhotos.pick(state, store: store) }
         completed(completion.scanEnded(id, wasFirst: wasFirst, sourceExists: succeeded, hasLaterPasses: id == applePhotos.id))
+        rescanCompleted(rescanCompletion.scanEnded(id, succeeded: succeeded && !wasFirst, hasLaterPasses: id == applePhotos.id))
         FileHandle.standardError.write(Data("Album Aster: tile counts refreshed in \(ContinuousClock.now - refreshStart)\n".utf8))
         let state = state(id)
         FileHandle.standardError.write(Data(
@@ -984,11 +1006,17 @@ final class Library {
         guard !applePhotos.isScanning, !readingICloudDetails, headerPass.status != .running else { return }
         let normal = !(headerPass.status == .paused && headerPass.coverage.pending > 0)
         completed(completion.settled(applePhotos.id, normal: normal))
+        rescanCompleted(rescanCompletion.settled(applePhotos.id, normal: normal))
     }
 
     private func completed(_ id: String?) {
         guard let id else { return }
         completedFirstScan = CompletedFirstScan(id: id, serial: (completedFirstScan?.serial ?? 0) + 1)
+    }
+
+    private func rescanCompleted(_ id: String?) {
+        guard let id else { return }
+        completedTileRescan = CompletedFirstScan(id: id, serial: (completedTileRescan?.serial ?? 0) + 1)
     }
 
     /// Anything besides `id` is reading: another source's scan, iCloud details

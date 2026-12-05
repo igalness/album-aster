@@ -1468,6 +1468,41 @@ final class StatisticsModel {
     /// Bumped when a stored choice changes, so views re-read it.
     private(set) var revision = 0
 
+    // MARK: saved views (M25-02)
+
+    /// The screen's choices as a saved view without a name: the statistic showing, its
+    /// remembered kind (kept while a split draws bars), its split, the date range and, on
+    /// Focal lengths, the lens. What Save View… keeps, and what a view's tick is matched against.
+    var savedState: SavedView {
+        _ = revision
+        return SavedView(statistic: selected.id, chartKind: chartStyle(for: selected), split: split(for: selected)?.id,
+                         range: filters.dateRange, lens: selected.id == SavedView.lensStatistic ? lens : nil)
+    }
+
+    /// Opens a saved view: exactly what making its choices by hand would do, through the
+    /// setters the controls use, in their order: the statistic, the lens (on Focal lengths),
+    /// the range, the split, the chart kind. A part the statistic no longer allows is skipped,
+    /// as a stored split is; a range off this source's track is clamped, as a remembered range
+    /// is; a lens this source does not have opens Focal lengths with all lenses.
+    func apply(_ view: SavedView) {
+        guard let statistic = Statistic.standard.first(where: { $0.id == view.statistic }) else { return }
+        selected = statistic
+        if statistic.id == SavedView.lensStatistic {
+            lens = view.lens.flatMap { lens in lenses.contains { $0.key == lens } ? lens : nil }
+        }
+        // A range already showing is not chosen again, as a hand on the band would not.
+        if view.range.flatMap({ $0.clamped(to: histogram) }) != filters.dateRange { setRange(view.range, final: true) }
+        if let id = view.split {
+            if let split = statistic.splits.first(where: { $0.id == id }) { setSplit(split, for: statistic) }
+        } else {
+            setSplit(nil, for: statistic)
+        }
+        // The kind already remembered is not chosen again either.
+        if let kind = view.chartKind, statistic.charts.contains(kind), chartStyle(for: statistic) != kind {
+            setChartStyle(kind, for: statistic)
+        }
+    }
+
     /// The kind the chart panel draws (M24-00): the shown style, except that while Over time's
     /// grid is being counted, the chart that was showing stays (bars, if none was).
     func drawnStyle(for statistic: Statistic) -> ChartStyle {

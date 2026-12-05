@@ -322,6 +322,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M25-02: opening a saved view without the UI (isolated runs only): for views of every
+        // kind, split, range and lens, on the sample and on All sources, a model that opens the
+        // view and a fresh model on which the same choices are made by hand end alike, numbers,
+        // settings and share image included; parts that do not fit are skipped. PASS or FAIL.
+        if arguments.contains("-checkSavedViews"), LaunchEnvironment.isolated {
+            Task { @MainActor [library] in
+                let failures = await SavedViewsCheck.run(library: library)
+                FileHandle.standardError.write(Data("checkSavedViews: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
+                exit(failures.isEmpty ? 0 : 1)
+            }
+            return
+        }
         if arguments.contains("-checkShareImage"), LaunchEnvironment.isolated {
             Task { @MainActor [library] in
                 let failures = await ShareImageCheck.run(library: library)

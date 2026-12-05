@@ -15,6 +15,10 @@ enum Theme {
     /// Fixed chart colours that stay the same whatever the accent.
     static let chartNeutrals: [RGB] = [0x111111, 0x3D6BE6, 0x8C887F, 0x55524C, 0x9DB4F2, 0xCFCBC2].map(RGB.init(hex:))
 
+    /// `ramp.steps` (M23-05): for ordered values, the accent at these fractions over the
+    /// panel colour, lightest first (`ChartPalette.ramp`).
+    static let rampSteps: [Double] = [0.25, 0.5, 0.75, 1.0]
+
     // shape
     static let cornerRadius: CGFloat = 0
     static let ruleWidth: CGFloat = 1.5

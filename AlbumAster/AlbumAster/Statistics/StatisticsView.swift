@@ -302,6 +302,13 @@ private struct StatisticList: View {
                 totalLine(model.lens == nil ? "Photos in this chart" : "Photos with this lens", summary.total)
                     .accessibilityIdentifier("statistics.total")
                 if summary.unknown > 0 { totalLine(statistic.unknownLabel, summary.unknown) }
+                // M23-05: Over time has no column for undated photos; they stay in the rows' counts.
+                if let undated = model.overTimeSummary(for: model.selected)?.undated, undated > 0 {
+                    Text(undated == 1 ? "1 undated photo is not on this chart" : "\(undated.formatted()) undated photos are not on this chart")
+                        .font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("statistics.undatedOffChart")
+                }
                 // M14-04: undated photos are outside every range.
                 if let undated = model.undatedOutside {
                     Text(undated == 1 ? "1 undated photo is outside the range" : "\(undated.formatted()) undated photos are outside the range")
@@ -683,7 +690,7 @@ private struct ChartPanel: View {
                 // M19-04: beside Share image and the switch; not on Focal lengths, which has no split.
                 if !model.selected.splits.isEmpty { SplitPicker(model: model, statistic: model.selected) }
                 ShareImageButton(action: share)
-                ChartSwitch(statistic: statistic, style: style, splitOn: model.split(for: model.selected) != nil) {
+                ChartSwitch(statistic: model.selected, style: style, splitOn: model.split(for: model.selected) != nil) {
                     model.setChartStyle($0, for: statistic)
                 }
             }
@@ -714,6 +721,7 @@ private struct ChartPanel: View {
     }
 
     @Environment(\.splitListDrawnOpen) private var drawnOpen
+    @Environment(\.accentColors) private var accent
 
     @ViewBuilder private var chart: some View {
         if summary.total == 0 {
@@ -744,7 +752,9 @@ private struct ChartPanel: View {
                 lensCropFactor: model.lensCropFactor,
                 lensPicked: statistic.id == "focalLengths" && model.lens != nil,
                 split: style == .bar ? split : nil, splitColors: splitColors, splitTextColors: splitTextColors,
-                hoveredSegment: Binding(get: { model.hoveredSegment }, set: { model.hoveredSegment = $0 })
+                hoveredSegment: Binding(get: { model.hoveredSegment }, set: { model.hoveredSegment = $0 }),
+                overTime: style == .overTime ? model.overTimeSummary(for: model.selected) : nil,
+                ramp: ChartPalette.ramp(accent)
             ))
         }
     }
@@ -776,7 +786,9 @@ private struct ChartPanel: View {
     }
 
     private var caption: String {
-        ChartCaption.text(statistic: statistic, style: style, chartRows: summary.chartRows, lensPicked: model.lens != nil)
+        // M23-05: Over time's columns.
+        if style == .overTime { return model.overTimeSummary(for: model.selected)?.byMonth == true ? "One column per month" : "One column per year" }
+        return ChartCaption.text(statistic: statistic, style: style, chartRows: summary.chartRows, lensPicked: model.lens != nil)
     }
 }
 
@@ -822,25 +834,33 @@ private struct ShareImageButton: View {
     }
 }
 
-/// The Pie / Bars switch on the panel. A style the statistic cannot use is shown greyed.
+/// The chart switch on the panel (M23-05): up to three choices, Pie, Bars and Over time,
+/// only those the statistic has. With a split on, only Bars can be chosen.
 private struct ChartSwitch: View {
     let statistic: Statistic
     let style: ChartStyle
-    /// A split is on: the chart is bars and Pie is disabled (M19-04).
+    /// A split is on: the chart is bars, and Pie and Over time are disabled (M19-04, M23-05).
     var splitOn = false
     let pick: (ChartStyle) -> Void
 
+    static func title(_ style: ChartStyle) -> String {
+        switch style {
+        case .pie: "Pie"
+        case .bar: "Bars"
+        case .overTime: "Over time"
+        }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
-            option(.pie, "Pie")
-            option(.bar, "Bars")
+            ForEach(statistic.switchKinds, id: \.self) { option($0, Self.title($0)) }
         }
         .overlay(Rectangle().stroke(Theme.panelInk, lineWidth: Theme.ruleWidth))
     }
 
     @ViewBuilder private func option(_ option: ChartStyle, _ title: String) -> some View {
         let on = option == style
-        let allowed = statistic.charts.contains(option) && !(splitOn && option == .pie)
+        let allowed = statistic.charts.contains(option) && !(splitOn && option != .bar)
         Button { pick(option) } label: {
             Text(title).labelText(12, tracking: 0.1)
                 .foregroundStyle(on ? Theme.ink : allowed ? Theme.panelInk : Theme.switchInactive)

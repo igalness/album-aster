@@ -28,6 +28,9 @@ struct ChartInput {
     /// M20-02: what segment the pointer is over: its series, and with each bar's own the
     /// bar too (a rank lit in that bar only). A legend item lights its series in every bar.
     var hoveredSegment: Binding<HoveredSegment?> = .constant(nil)
+    /// M23-05: Over time's grid, lined up with `rows`, and its four fills, lightest first.
+    var overTime: OverTimeSummary?
+    var ramp: [Color] = []
 
     /// One stacked segment of a bar, from `start` to `end` on the value axis.
     struct Piece: Identifiable {
@@ -116,7 +119,7 @@ protocol ChartKind: Sendable {
 }
 
 enum ChartKinds {
-    static let registered: [any ChartKind] = [PieChartKind(), BarChartKind()]
+    static let registered: [any ChartKind] = [PieChartKind(), BarChartKind(), OverTimeChartKind()]
 
     static func kind(for style: ChartStyle) -> (any ChartKind)? {
         registered.first { $0.style == style }
@@ -638,4 +641,138 @@ private struct FocalLengthsView: View {
     static func format(_ mm: Double) -> String {
         mm < 10 && mm != mm.rounded() ? String(format: "%.1f", mm) : String(Int(mm.rounded()))
     }
+}
+
+// MARK: over time (M23-05)
+
+/// Over time (M23-05): a grid with a row per bar of the statistic and a column per bar
+/// of Years, a darker cell for more photos, under its one-line legend. Drawn from the
+/// `OverTimeSummary` alone, so it draws off screen (the share card, renders) as on screen.
+struct OverTimeChartKind: ChartKind {
+    let style = ChartStyle.overTime
+    func canDraw(_ statistic: Statistic) -> Bool { statistic.hasOverTime }
+    func makeChart(_ input: ChartInput) -> AnyView {
+        guard let overTime = input.overTime else { return AnyView(Color.clear) }
+        return AnyView(OverTimeChart(statistic: input.statistic, summary: overTime, ramp: input.ramp, axisLabels: input.axisLabels))
+    }
+}
+
+/// The grid and its legend. The columns that fit at this width: when there are more,
+/// the oldest fold into "Earlier" (`OverTimeSummary.fitting(columns:)`), and the legend
+/// names the largest cell of the grid as drawn.
+struct OverTimeChart: View {
+    let statistic: Statistic
+    let summary: OverTimeSummary
+    /// The four fills, lightest first: the accent at 25%, 50%, 75% and 100% over the panel.
+    let ramp: [Color]
+    /// At most about this many column names, as under Years' bars.
+    var axisLabels = 14
+
+    /// The panel-coloured gap between cells.
+    static let gap: CGFloat = 2
+    /// A column narrower than this folds the oldest into "Earlier".
+    static let minimumColumn: CGFloat = 14
+    /// Wider columns or taller rows than these leave the rest of the panel empty.
+    static let maximumColumn: CGFloat = 72
+    static let maximumRow: CGFloat = 36
+    /// Between the row names and the grid.
+    static let namesGap: CGFloat = 10
+    /// The column names under the grid.
+    static let labelsHeight: CGFloat = 22
+    static let legendHeight: CGFloat = 16
+    static let legendGap: CGFloat = 12
+
+    var body: some View {
+        GeometryReader { geometry in
+            let names = namesWidth
+            let room = max(geometry.size.width - names - Self.namesGap, 0)
+            let fitting = summary.fitting(columns: Self.columnsThatFit(room))
+            VStack(alignment: .leading, spacing: Self.legendGap) {
+                OverTimeLegend(summary: fitting, ramp: ramp)
+                    .frame(height: Self.legendHeight, alignment: .leading)
+                grid(fitting, names: names, size: CGSize(width: geometry.size.width,
+                                                         height: max(geometry.size.height - Self.legendHeight - Self.legendGap, 0)))
+            }
+        }
+    }
+
+    /// How many columns of at least `minimumColumn` fit in `width`.
+    static func columnsThatFit(_ width: CGFloat) -> Int { max(2, Int((width + gap) / minimumColumn)) }
+
+    /// About how wide the longest row name is, in 12-point type, as beside horizontal bars.
+    private var namesWidth: CGFloat {
+        CGFloat(summary.rows.map { BarChartView.short($0.row.label).count }.max() ?? 0) * 6.6 + 8
+    }
+
+    private func grid(_ grid: OverTimeSummary, names: CGFloat, size: CGSize) -> some View {
+        let columns = CGFloat(max(grid.columns.count, 1)), rows = CGFloat(max(grid.rows.count, 1))
+        let column = min(Self.maximumColumn, (size.width - names - Self.namesGap) / columns)
+        let row = min(Self.maximumRow, max(size.height - Self.labelsHeight, 0) / rows)
+        let left = names + Self.namesGap
+        let labels = labelledColumns(grid, column: column)
+        return Canvas { context, _ in
+            for (r, line) in grid.rows.enumerated() {
+                let y = CGFloat(r) * row
+                context.draw(Text(BarChartView.short(line.row.label)).font(Typography.body(12)).foregroundStyle(Theme.panelInk),
+                             at: CGPoint(x: names, y: y + (row - Self.gap) / 2), anchor: .trailing)
+                for (c, level) in line.levels.enumerated() {
+                    let cell = CGRect(x: left + CGFloat(c) * column, y: y, width: column - Self.gap, height: row - Self.gap)
+                    if level > 0 {
+                        context.fill(Path(cell), with: .color(ramp[min(level, ramp.count) - 1]))
+                    } else {
+                        // An empty cell: the panel, with a small dot, so the grid's shape shows.
+                        let dot = min(3, cell.width / 3, cell.height / 3)
+                        context.fill(Path(ellipseIn: CGRect(x: cell.midX - dot / 2, y: cell.midY - dot / 2, width: dot, height: dot)),
+                                     with: .color(Theme.gridLine))
+                    }
+                }
+            }
+            let bottom = rows * row + 4
+            for c in labels {
+                context.draw(Text(grid.columns[c].label).font(Typography.body(12)).foregroundStyle(Theme.panelInkSecondary),
+                             at: CGPoint(x: left + CGFloat(c) * column + (column - Self.gap) / 2, y: bottom), anchor: .top)
+            }
+        }
+        .frame(width: size.width, height: rows * row + Self.labelsHeight, alignment: .topLeading)
+        .accessibilityElement()
+        .accessibilityLabel("Over time chart of photos by \(statistic.headline.lowercased()), "
+                            + "\(grid.rows.count) rows, \(grid.columns.count) \(grid.byMonth ? "months" : "years")")
+        .accessibilityIdentifier("statistics.overTime")
+    }
+
+    /// The columns whose names are written: with many, only every n-th, as under Years'
+    /// bars, and never so close that two names touch.
+    private func labelledColumns(_ grid: OverTimeSummary, column: CGFloat) -> [Int] {
+        let count = grid.columns.count
+        let widest = CGFloat(grid.columns.map(\.label.count).max() ?? 0) * 6.6 + 8
+        let step = max(1, Int((Double(count) / Double(axisLabels)).rounded(.up)), Int((widest / max(column, 1)).rounded(.up)))
+        return (0..<count).filter { $0.isMultiple(of: step) }
+    }
+}
+
+/// The grid's legend, one line: "FEWER", the four fills, "MORE", then the largest cell
+/// in words ("MOST: 1,204 IN 2022").
+struct OverTimeLegend: View {
+    let summary: OverTimeSummary
+    let ramp: [Color]
+    var fontSize: CGFloat = 11
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Fewer")
+            ForEach(Array(ramp.enumerated()), id: \.offset) { _, fill in
+                Rectangle().fill(fill).frame(width: 12, height: 10)
+            }
+            Text("More")
+            if let most = summary.mostLine {
+                Text(most).padding(.leading, 12)
+            }
+        }
+        .labelText(fontSize, weight: .regular, tracking: 0.08)
+        .lineLimit(1)
+        .foregroundStyle(Theme.panelInk)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("statistics.overTimeLegend")
+    }
+
 }

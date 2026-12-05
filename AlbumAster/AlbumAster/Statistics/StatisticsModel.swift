@@ -25,6 +25,8 @@ final class StatisticsModel {
             // M21-00b: what was counted ahead was for the statistic that was showing.
             discardAhead()
             Task { await countSplitIfNeeded() }
+            // M23-05: Over time remembered for it, and not counted for these filters yet.
+            Task { await countOverTimeIfNeeded() }
             if isPartial { Task { await refreshLive() } }
             // M15-00: counted for an older range; count it now rather than show old numbers.
             // M20-00c: opening a statistic commits the range for it, series order included.
@@ -103,7 +105,11 @@ final class StatisticsModel {
         if let left = splitCounted[statistic.id] { keepAhead(left, for: statistic) }
         splitCounted[statistic.id] = nil
         revision += 1
-        guard let split else { return }
+        // M23-05: None brings back the remembered kind; Over time is counted if it is not yet.
+        guard let split else {
+            Task { await countOverTimeIfNeeded() }
+            return
+        }
         // M21-00b: counted ahead for these filters: drawn from that, with no query.
         if let ready = countedAhead(split, for: statistic) {
             withAnimation(Self.change) { splitCounted[statistic.id] = ready }
@@ -199,6 +205,109 @@ final class StatisticsModel {
         let order = order ?? SeriesOrder(counts: counts)
         return SplitCounted(split: split.id, dimension: dimension.id, counts: counts, order: order)
     }
+    // MARK: over time (M23-05)
+
+    /// The Years statistic, whose bars are Over time's columns.
+    nonisolated static let years = Statistic.standard.first { $0.fillsYearGaps }!
+
+    /// What one statistic's Over time was counted from: the statistic by its own key and by
+    /// the year or month (the split query with `Dimension.year` or `.month`), and Years' groups
+    /// for the same filters, from which the columns come.
+    struct OverTimeCounted: Sendable, Equatable {
+        /// The dimension the statistic was counted by.
+        let dimension: String
+        /// `year`, or `month` for a range of 24 months or fewer: as Years is counted.
+        let time: String
+        let counts: [SplitCount]
+        let years: [GroupCount]
+    }
+    /// The two reads of `countOverTime` run side by side, each writing its own field once.
+    private final class OverTimeReads: @unchecked Sendable {
+        var counts: [SplitCount] = []
+        var years: [GroupCount] = []
+    }
+    /// Each statistic drawn over time, as last counted with its groups.
+    private var overTimeCounted: [String: OverTimeCounted] = [:]
+
+    /// Over time for `statistic`: the split query by the time dimension Years is counted by for
+    /// these filters (months for a range of 24 months or fewer), and Years' own groups.
+    nonisolated static func countOverTime(_ statistic: Statistic, filters: FilterSet, histogram: MonthHistogram,
+                                          statistics: Statistics) -> OverTimeCounted {
+        var filters = filters
+        filters.lens = nil
+        let counted = dimension(of: statistic, filters: filters, histogram: histogram)
+        let time = dimension(of: years, filters: filters, histogram: histogram)
+        // Years' groups added up from the same counts: one query in all.
+        if counted.inclusion == nil && statistic.measure == years.measure {
+            let counts = (try? statistics.splitCounts(counted, by: time, measure: statistic.measure, filters: filters)) ?? []
+            return OverTimeCounted(dimension: counted.id, time: time.id, counts: counts,
+                                   years: Statistics.splitGroups(from: counts, split: time))
+        }
+        // A statistic that counts only some photos (Phone cameras: phones only) needs Years' own
+        // query; the two read side by side (the app's store allows reads at the same time).
+        let both = OverTimeReads()
+        DispatchQueue.concurrentPerform(iterations: 2) { index in
+            if index == 0 {
+                both.counts = (try? statistics.splitCounts(counted, by: time, measure: statistic.measure, filters: filters)) ?? []
+            } else {
+                both.years = (try? statistics.groupedCounts(time, measure: years.measure, filters: filters)) ?? []
+            }
+        }
+        return OverTimeCounted(dimension: counted.id, time: time.id, counts: both.counts, years: both.years)
+    }
+
+    /// A statistic's groups with its Over time: the bars added up from the over-time counts
+    /// (`Statistics.groups(from:)`, the same numbers as `groupedCounts`), so the grid and the
+    /// list always agree and a re-count while a handle moves is one query for the chart.
+    nonisolated static func countWithOverTime(_ statistic: Statistic, filters: FilterSet, histogram: MonthHistogram,
+                                              statistics: Statistics) -> ((groups: [GroupCount], dimension: String), OverTimeCounted) {
+        let counted = countOverTime(statistic, filters: filters, histogram: histogram, statistics: statistics)
+        var unlensed = filters
+        unlensed.lens = nil
+        let dimension = dimension(of: statistic, filters: unlensed, histogram: histogram)
+        return ((Statistics.groups(from: counted.counts, dimension: dimension), dimension.id), counted)
+    }
+
+    /// Photos inside the range, from Years' groups counted for Over time: the same numbers
+    /// as `rangeCount(store:filters:photoCount:)`, without its query.
+    nonisolated static func rangeCount(_ overTime: OverTimeCounted, filters: FilterSet, photoCount: Int) -> Int {
+        guard filters.dateRange != nil else { return photoCount }
+        return overTime.years.reduce(0) { $0 + Int($1.value) }
+    }
+
+    /// The statistic is drawn over time: chosen, and no split on.
+    func showsOverTime(_ statistic: Statistic) -> Bool { shownStyle(for: statistic) == .overTime }
+
+    /// M23-05: Over time chosen for the statistic showing (here, on another source's screen,
+    /// or by None turning a split off), counted if it is not yet.
+    func countOverTimeIfNeeded() async {
+        let statistic = selected
+        guard showsOverTime(statistic), overTimeCounted[statistic.id] == nil, !groups.isEmpty else { return }
+        let mine = serial
+        let store = store, filters = filters, histogram = histogram
+        let (counted, overTime) = await Task.detached(priority: .userInitiated) {
+            Self.countWithOverTime(statistic, filters: filters, histogram: histogram, statistics: Statistics(store: store))
+        }.value
+        guard mine == serial, filters == self.filters, showsOverTime(statistic), overTimeCounted[statistic.id] == nil else { return }
+        withAnimation(Self.change) {
+            groups[statistic.id] = counted.groups
+            countedBy[statistic.id] = counted.dimension
+            overTimeCounted[statistic.id] = overTime
+        }
+    }
+
+    /// The grid of the statistic drawn over time, lined up with its bars; `nil` when it is not
+    /// drawn over time, or until it is counted.
+    func overTimeSummary(for statistic: Statistic) -> OverTimeSummary? {
+        guard showsOverTime(statistic), let counted = overTimeCounted[statistic.id], counted.dimension == countedBy[statistic.id],
+              let (_, summary) = summarised(statistic) else { return nil }
+        // Years summarised as Years is: the same folding, gaps, Earlier and months.
+        let byMonth = counted.time == Dimension.month.id
+        let years = StatisticSummary(groups: counted.years, statistic: byMonth ? Self.years.byMonth() : Self.years, chart: .bar,
+                                     timeAxis: timeAxis(for: Self.years, byMonth: byMonth))
+        return OverTimeSummary(summary: summary, years: years, counts: counted.counts)
+    }
+
     // MARK: counting ahead (M21-00b)
 
     /// The model whose statistics are on screen: only it counts ahead. Set by the window;
@@ -485,6 +594,8 @@ final class StatisticsModel {
         let filters = filters, chosen = chosenRange
         let first = selected
         let firstSplit = split(for: first), splits = chosenSplits
+        // M23-05: the statistics drawn over time, counted with their grids.
+        let overTimes = Set(Statistic.standard.filter(showsOverTime).map(\.id))
         let firstLoad = groups.isEmpty
         let generation = rangeGeneration
         // M15-00: the statistic on screen and the band's count first, so the chart and
@@ -499,8 +610,12 @@ final class StatisticsModel {
             var ranged = filters
             ranged.dateRange = chosen?.clamped(to: histogram)
             let photoCount = Self.photoCount(store: store, filters: ranged)
-            return Quick(histogram: histogram, counted: Self.count(first, filters: ranged, histogram: histogram, statistics: statistics),
+            let overTime = overTimes.contains(first.id)
+                ? Self.countWithOverTime(first, filters: ranged, histogram: histogram, statistics: statistics) : nil
+            return Quick(histogram: histogram,
+                         counted: overTime?.0 ?? Self.count(first, filters: ranged, histogram: histogram, statistics: statistics),
                          split: firstSplit.map { Self.countSplit(first, split: $0, filters: ranged, histogram: histogram, statistics: statistics) },
+                         overTime: overTime?.1,
                          brandOrder: allBrands, range: ranged.dateRange, photoCount: photoCount,
                          rangeCount: Self.rangeCount(store: store, filters: ranged, photoCount: photoCount))
         }.value
@@ -513,6 +628,7 @@ final class StatisticsModel {
                 groups[first.id] = quick.counted.groups
                 countedBy[first.id] = quick.counted.dimension
                 if splitChoice(first.id) == quick.split?.split { splitCounted[first.id] = quick.split }
+                overTimeCounted[first.id] = showsOverTime(first) ? quick.overTime : nil
                 staleForRange.remove(first.id)
             }
             photoCount = quick.photoCount
@@ -520,7 +636,7 @@ final class StatisticsModel {
             countedRange = quick.range
         }
         let rangeOnly = rangeOnly && !firstLoad
-        let kept = Loaded(groups: [:], countedBy: [:], splits: [:], allLenses: lenses, lensBrands: lensBrands, photoCount: 0, rangeCount: 0,
+        let kept = Loaded(groups: [:], countedBy: [:], splits: [:], overTimes: [:], allLenses: lenses, lensBrands: lensBrands, photoCount: 0, rangeCount: 0,
                           brandOrder: brandOrder, sourceCount: sourceCount, coverage: headerCoverage, lensCropFactor: nil,
                           histogram: histogram, range: nil)
         let result = await Task.detached(priority: .userInitiated) { () -> Loaded in
@@ -533,9 +649,17 @@ final class StatisticsModel {
             var groups: [String: [GroupCount]] = [:]
             var countedBy: [String: String] = [:]
             var splitCounts: [String: SplitCounted] = [:]
+            var overTimeCounts: [String: OverTimeCounted] = [:]
             // The statistic showing was counted a moment ago, for the same range.
             for statistic in Statistic.standard where !(rangeOnly && statistic.id == first.id) {
-                let counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
+                let counted: (groups: [GroupCount], dimension: String)
+                if overTimes.contains(statistic.id) {
+                    let overTime: OverTimeCounted
+                    (counted, overTime) = Self.countWithOverTime(statistic, filters: filters, histogram: histogram, statistics: statistics)
+                    overTimeCounts[statistic.id] = overTime
+                } else {
+                    counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
+                }
                 groups[statistic.id] = counted.groups
                 countedBy[statistic.id] = counted.dimension
                 if let split = splits[statistic.id] {
@@ -555,6 +679,7 @@ final class StatisticsModel {
                 loaded.groups = groups
                 loaded.countedBy = countedBy
                 loaded.splits = splitCounts
+                loaded.overTimes = overTimeCounts
                 loaded.lensCropFactor = crop
                 loaded.photoCount = photoCount
                 loaded.rangeCount = Self.rangeCount(store: store, filters: filters, photoCount: photoCount)
@@ -565,7 +690,7 @@ final class StatisticsModel {
             // The lens picker lists every lens of the source, whatever the range (M14-04).
             let allLenses = filters.dateRange == nil ? groups["lenses"] ?? []
                 : (try? statistics.groupedCounts(.lensName, filters: unranged)) ?? []
-            return Loaded(groups: groups, countedBy: countedBy, splits: splitCounts, allLenses: allLenses,
+            return Loaded(groups: groups, countedBy: countedBy, splits: splitCounts, overTimes: overTimeCounts, allLenses: allLenses,
                           // Colours hold still whatever the range: a lens keeps its brand's colour.
                           lensBrands: (try? statistics.lensBrands(filters: unranged)) ?? [:],
                           photoCount: photoCount,
@@ -579,13 +704,19 @@ final class StatisticsModel {
         var loaded = result.groups
         var loadedBy = result.countedBy
         var loadedSplits = result.splits
+        var loadedOverTimes = result.overTimes
         if rangeOnly {
             loaded[first.id] = groups[first.id]
             loadedBy[first.id] = countedBy[first.id]
             loadedSplits[first.id] = splitCounted[first.id]
+            loadedOverTimes[first.id] = overTimeCounted[first.id]
         }
         // A split chosen or changed while counting is counted on its own.
         for (id, counted) in loadedSplits where splitChoice(id) != counted.split { loadedSplits[id] = nil }
+        // Over time chosen or left while counting: counted on its own, or not kept.
+        for id in loadedOverTimes.keys where !Statistic.standard.contains(where: { $0.id == id && showsOverTime($0) }) {
+            loadedOverTimes[id] = nil
+        }
         // The lens changed while counting: its own reload has the right focal lengths.
         if self.lens != filters.lens {
             loaded["focalLengths"] = groups["focalLengths"]
@@ -595,6 +726,7 @@ final class StatisticsModel {
             groups = loaded
             countedBy = loadedBy
             splitCounted = loadedSplits
+            overTimeCounted = loadedOverTimes
             lensBrands = result.lensBrands
             photoCount = result.photoCount
             rangeCount = result.rangeCount
@@ -610,12 +742,15 @@ final class StatisticsModel {
         }
         fullLoadRunning = false
         countAhead()
+        // M23-05: Over time chosen while this load counted.
+        await countOverTimeIfNeeded()
     }
 
     private struct Quick: Sendable {
         var histogram: MonthHistogram
         var counted: (groups: [GroupCount], dimension: String)
         var split: SplitCounted?
+        var overTime: OverTimeCounted?
         var brandOrder: [String]?
         var range: DateRange?
         var photoCount: Int
@@ -626,6 +761,7 @@ final class StatisticsModel {
         var groups: [String: [GroupCount]]
         var countedBy: [String: String]
         var splits: [String: SplitCounted]
+        var overTimes: [String: OverTimeCounted]
         var allLenses: [GroupCount]
         var lensBrands: [String: String]
         var photoCount: Int
@@ -727,18 +863,25 @@ final class StatisticsModel {
         // M19-04: a split re-counts with its bars; mid-drag its series order is kept (M20-00c).
         let split = split(for: statistic)
         let order = keepOrder ? splitCounted[statistic.id].flatMap { $0.split == split?.id ? $0.order : nil } : nil
+        // M23-05: Over time re-counts with its bars, the grid and the list from one query.
+        let overTime = showsOverTime(statistic)
         let start = ContinuousClock.now
-        let result = await Task.detached(priority: .userInitiated) { () -> ((groups: [GroupCount], dimension: String), Int, SplitCounted?) in
+        let result = await Task.detached(priority: .userInitiated) { () -> ((groups: [GroupCount], dimension: String), Int, SplitCounted?, OverTimeCounted?) in
             let statistics = Statistics(store: store)
+            if overTime {
+                let (counted, overTime) = Self.countWithOverTime(statistic, filters: filters, histogram: histogram, statistics: statistics)
+                return (counted, Self.rangeCount(overTime, filters: filters, photoCount: photoCount), nil, overTime)
+            }
             let (counted, splitCounted) = Self.countWithSplit(statistic, split: split, filters: filters, histogram: histogram,
                                                               statistics: statistics, order: order)
-            return (counted, Self.rangeCount(store: store, filters: filters, photoCount: photoCount), splitCounted)
+            return (counted, Self.rangeCount(store: store, filters: filters, photoCount: photoCount), splitCounted, nil)
         }.value
         lastRecount = ContinuousClock.now - start
         guard mine == serial, myLive == liveSerial, filters == self.filters, generation == rangeGeneration else { return }
         groups[statistic.id] = result.0.groups
         countedBy[statistic.id] = result.0.dimension
         splitCounted[statistic.id] = splitChoice(statistic.id) == result.2?.split ? result.2 : nil
+        overTimeCounted[statistic.id] = showsOverTime(statistic) ? result.3 : nil
         staleForRange.remove(statistic.id)
         rangeCount = result.1
         countedRange = filters.dateRange
@@ -812,6 +955,45 @@ final class StatisticsModel {
         }
         let lines = timed.sorted { $0.1 > $1.1 }.map { "\($0.0): tick median \($0.1), release median \($0.2)" }
         return (["range \(filters.dateRange!.first!.key) to \(filters.dateRange!.last!.key), \(photos) photos"] + lines).joined(separator: "\n")
+    }
+
+    /// M23-05: a tick of a drag on an Over time chart, for every statistic that has one: the
+    /// re-count (`countWithOverTime`, the statistic by year or month, and Years' groups), the
+    /// photos in the range, and the grid built from them as the screen builds it. Two ranges
+    /// ending a year before the last photo: `months` (24 or fewer: months as columns) and
+    /// three years (years as columns). Median of `runs`, slowest first.
+    nonisolated static func timeOverTimeRecounts(store: MediaStore, sourceId: Int64?, months: Int = 24, runs: Int = 7) -> String {
+        let base = FilterSet(sourceIds: sources(store: store, sourceId: sourceId))
+        let statistics = Statistics(store: store)
+        guard let histogram = try? statistics.monthHistogram(filters: base), let end = histogram.end, let start = histogram.start else {
+            return "no dated photos"
+        }
+        let photos = photoCount(store: store, filters: base)
+        var lines: [(String, Duration)] = []
+        for span in [months, 36] {
+            var filters = base
+            filters.dateRange = DateRange(first: end.advanced(by: -(span + 11)), last: end.advanced(by: -12))
+            for statistic in Statistic.standard where statistic.hasOverTime {
+                var times: [Duration] = []
+                var shape = ""
+                for _ in 0..<runs {
+                    let begin = ContinuousClock.now
+                    let (counted, overTime) = countWithOverTime(statistic, filters: filters, histogram: histogram, statistics: statistics)
+                    let inRange = rangeCount(overTime, filters: filters, photoCount: photos)
+                    assert(inRange == rangeCount(store: store, filters: filters, photoCount: photos))
+                    let byMonth = overTime.time == Dimension.month.id
+                    let summary = StatisticSummary(groups: counted.groups, statistic: statistic, chart: .overTime)
+                    let years = StatisticSummary(groups: overTime.years, statistic: byMonth ? Self.years.byMonth() : Self.years, chart: .bar,
+                                                 timeAxis: TimeAxis(start: start, months: byMonth ? filters.dateRange!.resolved(in: histogram) : nil))
+                    let grid = OverTimeSummary(summary: summary, years: years, counts: overTime.counts)
+                    times.append(ContinuousClock.now - begin)
+                    shape = "\(grid.rows.count) × \(grid.columns.count)"
+                }
+                let range = filters.dateRange!
+                lines.append(("\(statistic.id) over time, \(range.first!.key) to \(range.last!.key) (\(shape))", times.sorted()[runs / 2]))
+            }
+        }
+        return (["\(photos) photos"] + lines.sorted { $0.1 > $1.1 }.map { "\($0.0): tick median \($0.1)" }).joined(separator: "\n")
     }
 
     /// M20-00: on the screen's own model, for every allowed pair: choosing a split on a loaded
@@ -1075,6 +1257,7 @@ final class StatisticsModel {
         liveSerial += 1
         let myLive = liveSerial
         let store = store, sourceId = sourceId, statistic = selected, split = split(for: selected)
+        let overTime = showsOverTime(selected)
         var filters = filters
         filters.sourceIds = await Task.detached { Self.sources(store: store, sourceId: sourceId) }.value
         let asked = filters, chosen = chosenRange, generation = rangeGeneration
@@ -1084,10 +1267,11 @@ final class StatisticsModel {
             // A range set during a first scan is kept as the track grows.
             var filters = filters
             filters.dateRange = chosen?.clamped(to: histogram)
-            let counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
+            let withOverTime = overTime ? Self.countWithOverTime(statistic, filters: filters, histogram: histogram, statistics: statistics) : nil
+            let counted = withOverTime?.0 ?? Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
             let splitCounted = split.map { Self.countSplit(statistic, split: $0, filters: filters, histogram: histogram, statistics: statistics) }
             let photoCount = Self.photoCount(store: store, filters: filters)
-            return Refreshed(range: filters.dateRange, counted: counted, split: splitCounted, photoCount: photoCount,
+            return Refreshed(range: filters.dateRange, counted: counted, split: splitCounted, overTime: withOverTime?.1, photoCount: photoCount,
                              rangeCount: Self.rangeCount(store: store, filters: filters, photoCount: photoCount),
                              coverage: Self.coverage(store: store, sourceId: sourceId),
                              sourceCount: ((try? store.sources()) ?? []).count, histogram: histogram)
@@ -1100,6 +1284,7 @@ final class StatisticsModel {
             groups[statistic.id] = result.counted.groups
             countedBy[statistic.id] = result.counted.dimension
             splitCounted[statistic.id] = splitChoice(statistic.id) == result.split?.split ? result.split : nil
+            overTimeCounted[statistic.id] = showsOverTime(statistic) ? result.overTime : nil
             photoCount = result.photoCount
             rangeCount = result.rangeCount
             countedRange = result.range
@@ -1113,6 +1298,7 @@ final class StatisticsModel {
         var range: DateRange?
         var counted: (groups: [GroupCount], dimension: String)
         var split: SplitCounted?
+        var overTime: OverTimeCounted?
         var photoCount: Int
         var rangeCount: Int
         var coverage: ApplePhotosHeaderPass.Coverage?
@@ -1152,6 +1338,8 @@ final class StatisticsModel {
         guard statistic.charts.contains(style) else { return }
         defaults.set(style.rawValue, forKey: "chartStyle.\(statistic.id)")
         revision += 1
+        // M23-05: the grid is counted when Over time is chosen, if it is not yet.
+        if style == .overTime { Task { await countOverTimeIfNeeded() } }
     }
 
     /// Bumped when a stored choice changes, so views re-read it.
@@ -1184,15 +1372,18 @@ final class StatisticsModel {
         _ = revision
         guard let groups = groups[statistic.id] else { return nil }
         let shown = shown(statistic)
-        // With a range, Years folds only what lies before the track, and by month fills the whole range.
-        var timeAxis: TimeAxis?
-        if statistic.fillsYearGaps, let range = filters.dateRange, let start = histogram.start {
-            timeAxis = TimeAxis(start: start, months: shown.dimension.id == Dimension.month.id ? range.resolved(in: histogram) : nil)
-        }
+        let timeAxis = timeAxis(for: statistic, byMonth: shown.dimension.id == Dimension.month.id)
         // Summarised by the dimension actually counted: with all lenses, focal
         // lengths are 35mm equivalents and their long tail folds (M6-06).
         let counted = shown.dimension.id == Dimension.month.id ? shown : shown.withDimension(statistic.dimension(lens: lens))
         return (counted, StatisticSummary(groups: groups, statistic: counted, chart: shownStyle(for: statistic), timeAxis: timeAxis))
+    }
+
+    /// With a range, Years folds only what lies before the track, and by month fills the whole
+    /// range (M14-02). Also the time axis of Over time's columns (M23-05).
+    private func timeAxis(for statistic: Statistic, byMonth: Bool) -> TimeAxis? {
+        guard statistic.fillsYearGaps, let range = filters.dateRange, let start = histogram.start else { return nil }
+        return TimeAxis(start: start, months: byMonth ? range.resolved(in: histogram) : nil)
     }
 
     var isLoaded: Bool { !groups.isEmpty }

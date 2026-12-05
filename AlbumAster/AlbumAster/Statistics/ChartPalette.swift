@@ -18,7 +18,15 @@ struct ChartPalette {
     private var partners: [RGB] { [accent.tint, Self.neutrals[3], Self.neutrals[4], Self.neutrals[5]] }
     static let other = Theme.chartNeutrals[5]
 
+    /// M23-05: the ramp of tokens.json for ordered values, lightest first: the accent at
+    /// 25%, 50%, 75% and 100% over the panel colour. Over time's four fills.
+    static func ramp(_ accent: AccentColors) -> [Color] {
+        Theme.rampSteps.map { accent.rgb.mixed(with: RGB(hex: 0xF3F1EC), fraction: $0).color }
+    }
+
     func colors(for rows: [SummaryRow], style: ChartStyle) -> [String: Color] {
+        // M23-05: Over time's list rows are coloured as with Bars (until M24's strips).
+        let style = style == .overTime ? .bar : style
         var result: [String: Color] = [:]
         let ordered = statistic.dimension.ordering != .countDescending
         if style == .bar && ordered {

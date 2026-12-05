@@ -84,9 +84,11 @@ final class AlbumAsterUITests: XCTestCase {
         XCTAssertFalse(pie.isSelected)
         pie.click()
         XCTAssertTrue(pie.isSelected)
-        // Years is bar only: its pie option is disabled.
+        // Years is bar only: M23-05, the switch shows only the kinds a statistic has, so Bars alone.
         app.buttons["statistic.years"].click()
-        XCTAssertFalse(app.buttons["chart.pie"].isEnabled)
+        XCTAssertTrue(app.buttons["chart.bar"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["chart.pie"].exists)
+        XCTAssertFalse(app.buttons["chart.overTime"].exists)
         app.buttons["statistic.brands"].click()
         // Leave the remembered choice as it was.
         (wasPie ? app.buttons["chart.pie"] : app.buttons["chart.bar"]).click()

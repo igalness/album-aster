@@ -215,6 +215,15 @@ extension Statistics {
         return Self.fixedOrder(groups, dimension)
     }
 
+    /// The split dimension's groups, exactly as `groupedCounts` gives them, added up from the
+    /// split counts (M23-05): for Over time, Years' groups by year or month from the counts the
+    /// grid is drawn from. Equal to `groupedCounts(split)` only when the statistic counted has
+    /// no inclusion (every statistic but Phone cameras): photos it leaves out are not counted.
+    public static func splitGroups(from counts: [SplitCount], split: Dimension) -> [GroupCount] {
+        groups(from: counts.map { SplitCount(key: $0.splitKey ?? split.unknownKey, splitKey: nil, value: $0.value, isUnknown: false) },
+               dimension: split)
+    }
+
     /// SQLite's text order: by bytes.
     private static func textOrder(_ a: String, _ b: String) -> Bool { Array(a.utf8).lexicographicallyPrecedes(b.utf8) }
 

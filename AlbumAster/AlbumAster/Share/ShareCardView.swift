@@ -168,7 +168,9 @@ extension ShareCardView {
         guard let card = model.shareCard(), let summary = model.summary(for: model.selected) else { return nil }
         let statistic = model.shown(model.selected)
         // As drawn on screen: bars while a split is on (M19-04), with the split (M20-06).
-        let style = model.shownStyle(for: model.selected)
+        // Over time's card is M24's: until then an Over time chart shares as its bars.
+        let shownStyle = model.shownStyle(for: model.selected)
+        let style = shownStyle == .overTime ? .bar : shownStyle
         let split = model.splitSummary(for: model.selected)
         // The screen's colours: the same palette over the same rows.
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)

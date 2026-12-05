@@ -168,6 +168,22 @@ private struct Pair: Hashable {
         #expect(cases == 36)
     }
 
+    /// Years' own groups, added up from the over-time counts (`Statistics.splitGroups`), are
+    /// exactly what Years' query gives, for every statistic without an inclusion: so a tick of a
+    /// drag needs one query. Phone cameras counts phones only, so it cannot.
+    @Test func yearsGroupsAddUpFromTheCounts() throws {
+        _ = try everyCase { what, statistic, filters, drawn in
+            let time = drawn.byMonth ? Dimension.month : Dimension.year
+            let fromCounts = Statistics.splitGroups(from: drawn.counts, split: time)
+            let own = try Statistics(store: store).groupedCounts(time, filters: filters)
+            if statistic.dimension.inclusion == nil {
+                #expect(fromCounts == own, "\(what)")
+            } else {
+                #expect(fromCounts.reduce(0) { $0 + $1.value } <= own.reduce(0) { $0 + $1.value }, "\(what)")
+            }
+        }
+    }
+
     @Test func theColumnsAreTheYearsBars() throws {
         _ = try everyCase { what, _, filters, drawn in
             let grid = drawn.overTime
@@ -317,6 +333,8 @@ private struct Pair: Hashable {
         #expect(grid.largest == OverTimeSummary.Cell(row: grid.rows.firstIndex { $0.row.label == "X-E4" }!, column: 2, count: 300))
         #expect(grid.undated == 2)
         #expect(grid.columns.map(\.longLabel) == ["Earlier", "2019", "2020", "2021"])
+        // The legend's words for the largest cell (M23-05).
+        #expect(grid.mostLine == "Most: 300 in 2020")
     }
 
     @Test func oneColumnStillDraws() throws {
@@ -338,6 +356,7 @@ private struct Pair: Hashable {
         #expect(grid.columns.map(\.label) == ["FEB 21", "MAR 21"])
         #expect(grid.columns.map(\.longLabel) == ["FEB 2021", "MAR 2021"])
         #expect(grid.rows.map(\.cells) == [[1, 1]])
+        #expect(grid.mostLine == "Most: 1 in FEB 2021")
     }
 
     @Test func anEmptyRangeHasRowsOfNothing() throws {
@@ -348,6 +367,7 @@ private struct Pair: Hashable {
         let grid = try drawn(cameras, store: store, filters: ranged).overTime
         #expect(grid.rows.isEmpty)
         #expect(grid.largest == nil)
+        #expect(grid.mostLine == nil)
     }
 
     /// When the columns do not fit, the oldest fold into "Earlier" until they do.
@@ -373,6 +393,8 @@ private struct Pair: Hashable {
         // Levels and the largest cell are worked out again over the folded grid.
         let largest = folded.rows.flatMap(\.cells).max()!
         #expect(folded.largest?.count == largest && folded.largest?.column == 0)
+        // The largest cell in "Earlier" is named by the first year after it.
+        #expect(folded.mostLine == "Most: \(largest.formatted()) before 2015")
         #expect(folded.rows.allSatisfy { $0.levels == $0.cells.map { OverTimeSummary.level($0, of: largest) } })
         // A grid with an Earlier column already folds into it.
         let again = folded.fitting(columns: 5)

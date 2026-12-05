@@ -146,6 +146,17 @@ public struct OverTimeSummary: Sendable, Hashable {
         return OverTimeSummary(columns: [earlier] + kept, byMonth: byMonth, rows: newRows)
     }
 
+    /// The legend's words for the largest cell: "Most: 1,204 in 2022", "Most: 96 in AUG 2024";
+    /// in "Earlier", "Most: 12 before 2001". `nil` with no photos. Drawn in capitals.
+    public var mostLine: String? {
+        guard let cell = largest else { return nil }
+        let column = columns[cell.column]
+        let when = column.isEarlier
+            ? columns.dropFirst().first.map { "before \($0.longLabel)" } ?? "earlier"
+            : "in \(column.longLabel)"
+        return "Most: \(cell.count.formatted()) \(when)"
+    }
+
     /// The row of a statistic's bar.
     public func row(for key: String) -> Row? { rows.first { $0.row.key == key } }
 }

@@ -154,7 +154,17 @@ struct SettingsView: View {
         section("05 About") {
             HStack(alignment: .center, spacing: 24) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Album Aster · \(Self.versionLine)").accessibilityIdentifier("about.version")
+                    HStack(alignment: .firstTextBaseline, spacing: 14) {
+                        Text("Album Aster · \(Self.versionLine)").accessibilityIdentifier("about.version")
+                        // M23-03: the Direct build only, beside the version: opens the website.
+                        if let page = Distribution.current.updatesPage {
+                            Button("Check for updates") { NSWorkspace.shared.open(page) }
+                                .buttonStyle(.link)
+                                .foregroundStyle(accent.accent)
+                                .help("Opens albumaster.com, which states the current version")
+                                .accessibilityIdentifier("about.checkForUpdates")
+                        }
+                    }
                     Text(Self.privacyLine).foregroundStyle(Theme.inkSecondary).accessibilityIdentifier("about.privacy")
                 }
                 .font(Typography.body(13)).lineSpacing(3)

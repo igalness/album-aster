@@ -879,8 +879,11 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
 final class AlbumAsterDistributionUITests: XCTestCase {
     #if DISTRIBUTION_DIRECT
     private static let expectedSuffix = " · Direct download"
+    /// M23-03: Check for Updates… exists in the Direct build only.
+    private static let checksForUpdates = true
     #else
     private static let expectedSuffix = ""
+    private static let checksForUpdates = false
     #endif
 
     @MainActor func testAboutNamesTheDistribution() throws {
@@ -897,7 +900,18 @@ final class AlbumAsterDistributionUITests: XCTestCase {
         let line = try XCTUnwrap(version.value as? String)
         let pattern = "^Album Aster · Version [0-9.]+ \\([0-9]+\\)" + NSRegularExpression.escapedPattern(for: Self.expectedSuffix) + "$"
         XCTAssertNotNil(line.range(of: pattern, options: .regularExpression), "About reads \"\(line)\"")
+        // M23-03: the link beside the version, in the Direct build only. Not pressed.
+        XCTAssertEqual(app.descendants(matching: .any)["about.checkForUpdates"].exists, Self.checksForUpdates,
+                       "Check for updates in About")
         app.buttons["back"].click()
         XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 5))
+        // M23-03: Album Aster › Check for Updates…, in the Direct build only. The menu is
+        // opened to look and closed with Escape; the item is never pressed.
+        let appMenu = app.menuBars.menuBarItems["Album Aster"]
+        XCTAssertTrue(appMenu.waitForExistence(timeout: 5))
+        appMenu.click()
+        XCTAssertTrue(appMenu.menuItems["About Album Aster"].waitForExistence(timeout: 5), "the app menu did not open")
+        XCTAssertEqual(appMenu.menuItems["Check for Updates…"].exists, Self.checksForUpdates, "Check for Updates… in the app menu")
+        app.typeKey(.escape, modifierFlags: [])
     }
 }

@@ -24,7 +24,10 @@ struct AlbumAsterApp: App {
                 .preferredColorScheme(.dark)
         }
         .defaultSize(ContentView.defaultSize)
-        .commands { ViewCommands() }
+        .commands {
+            ViewCommands()
+            UpdateCommands()
+        }
     }
 
     #if DEBUG
@@ -41,6 +44,18 @@ struct AlbumAsterApp: App {
     #else
     var body: some Scene { mainWindow }
     #endif
+}
+
+/// Album Aster › Check for Updates…, under About (M23-03), in the Direct build only:
+/// it opens the website in the user's browser. The App Store build has no such item.
+struct UpdateCommands: Commands {
+    var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            if let page = Distribution.current.updatesPage {
+                Button("Check for Updates…") { NSWorkspace.shared.open(page) }
+            }
+        }
+    }
 }
 
 #if DEBUG

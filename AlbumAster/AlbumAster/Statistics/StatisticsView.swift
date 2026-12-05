@@ -142,8 +142,10 @@ struct StatisticsView: View {
     private func content(_ summary: StatisticSummary) -> some View {
         // Years with a short range is drawn by month (M14-02).
         let statistic = model.shown(model.selected)
-        // Bars while a split is on; the remembered style comes back without it (M19-04).
-        let style = model.shownStyle(for: model.selected)
+        // Bars while a split is on; the remembered style comes back without it (M19-04). M24-00:
+        // the chart showing stays until Over time's grid is counted; the switch shows the choice.
+        let chosen = model.shownStyle(for: model.selected)
+        let style = model.drawnStyle(for: model.selected)
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
         let colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
@@ -155,7 +157,7 @@ struct StatisticsView: View {
                           addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd)
                 .frame(width: 430)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
-            ChartPanel(model: model, statistic: statistic, style: style, summary: summary, colors: colors,
+            ChartPanel(model: model, statistic: statistic, style: style, chosen: chosen, summary: summary, colors: colors,
                        split: split, splitColors: splitColors, splitTextColors: palette.splitTextColors(split),
                        share: model.canShare ? { openShareSheet() } : nil)
                 .frame(minHeight: 0, maxHeight: .infinity)
@@ -672,7 +674,10 @@ struct ListRow: View {
 private struct ChartPanel: View {
     let model: StatisticsModel
     let statistic: Statistic
+    /// The kind drawn.
     let style: ChartStyle
+    /// The kind chosen, which the switch shows: Over time while its grid is still counted (M24-00).
+    let chosen: ChartStyle
     let summary: StatisticSummary
     let colors: [String: Color]
     /// The split's numbers and segment colours (M19-04); `nil` with no split.
@@ -690,8 +695,11 @@ private struct ChartPanel: View {
                 // M19-04: beside Share image and the switch; not on Focal lengths, which has no split.
                 if !model.selected.splits.isEmpty { SplitPicker(model: model, statistic: model.selected) }
                 ShareImageButton(action: share)
-                ChartSwitch(statistic: model.selected, style: style, splitOn: model.split(for: model.selected) != nil) {
-                    model.setChartStyle($0, for: statistic)
+                // M24-00: a statistic with one chart kind shows no switch.
+                if model.selected.switchKinds.count > 1 {
+                    ChartSwitch(statistic: model.selected, style: chosen, splitOn: model.split(for: model.selected) != nil) {
+                        model.setChartStyle($0, for: statistic)
+                    }
                 }
             }
             // The legend under the top controls, at most two lines (M19-04).

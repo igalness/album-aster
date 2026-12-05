@@ -84,12 +84,15 @@ final class AlbumAsterUITests: XCTestCase {
         XCTAssertFalse(pie.isSelected)
         pie.click()
         XCTAssertTrue(pie.isSelected)
-        // Years is bar only: M23-05, the switch shows only the kinds a statistic has, so Bars alone.
+        // Years is bar only: M24-00, a statistic with one chart kind shows no switch at all;
+        // Share image stays.
         app.buttons["statistic.years"].click()
-        XCTAssertTrue(app.buttons["chart.bar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["statistics.shareImage"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["chart.bar"].exists)
         XCTAssertFalse(app.buttons["chart.pie"].exists)
         XCTAssertFalse(app.buttons["chart.overTime"].exists)
         app.buttons["statistic.brands"].click()
+        XCTAssertTrue(app.buttons["chart.pie"].waitForExistence(timeout: 5))
         // Leave the remembered choice as it was.
         (wasPie ? app.buttons["chart.pie"] : app.buttons["chart.bar"]).click()
         back()

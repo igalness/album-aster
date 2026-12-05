@@ -758,6 +758,42 @@ enum ScreenRenderer {
         return screens
     }
 
+    /// Everything rendered for M24: the M23 set again under its file names, so before and
+    /// after compare by name; Lenses over time with a range of three years (three columns
+    /// filling the panel); Years and Focal lengths with no switch; and from the large invented
+    /// store with its long lens names, Lenses over time at the smallest window.
+    static func m24Screens() async -> [Screen] {
+        var screens = await m23Screens()
+        guard let make = sampleModels("m24") else { return screens }
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let sizes = [("", CGSize(width: 1440, height: 900)), ("minimum-window/", ContentView.minimumSize)]
+        func add(_ name: String, _ model: StatisticsModel, sizes: [(String, CGSize)] = sizes) {
+            if let grid = model.overTimeSummary(for: model.selected) {
+                FileHandle.standardError.write(Data(("\(name): \(grid.rows.count) rows × \(grid.columns.count) columns"
+                    + " (\(grid.columns.first?.label ?? "") to \(grid.columns.last?.label ?? "")), \(grid.mostLine ?? "no most line")\n").utf8))
+            }
+            for (folder, size) in sizes {
+                screens.append(Screen(name: folder + name, size: size, view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
+            }
+        }
+        let threeYears = DateRange(first: Month(key: "2021-01")!, last: Month(key: "2023-12")!)
+        add("10-lenses-over-time-three-years", await make("lenses", threeYears, .overTime))
+        add("11-years-no-switch", await make("years", nil, nil))
+        add("12-focalLengths-no-switch", await make("focalLengths", nil, nil))
+        // The long lens names in capitals (M21's renders only) on Lenses over time: no name runs
+        // off the panel's left edge.
+        if let store = try? MediaStore.inMemory(), (try? LargeInventedSource.addAll(to: store)) != nil,
+           (try? store.importSource(LongLensNamesSource())) != nil {
+            let lenses = Statistic.standard.first { $0.id == "lenses" }!
+            let defaults = freshDefaults("render-m24-long-names")
+            defaults.set(ChartStyle.overTime.rawValue, forKey: "chartStyle.lenses")
+            let model = StatisticsModel(store: store, sourceId: nil, sourceName: "All sources", selected: lenses, defaults: defaults)
+            await model.load()
+            add("large/lenses-over-time-long-names", model, sizes: [("minimum-window/", ContentView.minimumSize), ("", CGSize(width: 1440, height: 900))])
+        }
+        return screens
+    }
+
     /// M20-06: the split share cards, each beside its plain card.
     static func splitCardScreens(_ make: (String, DateRange?, ChartStyle?) async -> StatisticsModel) async -> [Screen] {
         let cyan = AccentColors(rgb: AccentChoice.default.rgb)

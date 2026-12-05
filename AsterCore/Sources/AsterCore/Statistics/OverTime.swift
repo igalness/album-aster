@@ -30,7 +30,7 @@ public struct OverTimeSummary: Sendable, Hashable {
         public let row: SummaryRow
         /// Photos in each column, in column order.
         public let cells: [Int]
-        /// Each cell's level on the grid's one scale: 0 empty, 1 to 4 the fills (`level(_:of:)`).
+        /// Each cell's level on the grid's one scale: 0 empty, 1 to 4 the fills (`level(_:smallest:largest:)`).
         public let levels: [Int]
         /// Photos of the row with no date: in its count, on no column.
         public let undated: Int
@@ -58,8 +58,12 @@ public struct OverTimeSummary: Sendable, Hashable {
     public let columns: [Column]
     /// In the bar chart's order, "Smaller items" last where the bars fold.
     public let rows: [Row]
-    /// The cell with the most photos, first in row then column order; `nil` when no cell has any.
+    /// The cell with the most photos, first in row then column order, among the cells of named
+    /// rows in real columns (M24-00: never "Smaller items" or "Earlier", which are sums of many);
+    /// `nil` when no such cell has photos.
     public let largest: Cell?
+    /// The fewest photos in such a cell that has any: the other end of the scale.
+    public let smallest: Int?
     /// The columns are months, as Years draws them for a range of 24 months or fewer.
     public let byMonth: Bool
 
@@ -69,13 +73,18 @@ public struct OverTimeSummary: Sendable, Hashable {
     /// The fills, from the lightest: four, over the empty cell.
     public static let fills = 4
 
-    /// A cell's level on the grid's one scale: 0 for no photos; else the square root of
-    /// (count ÷ largest count) rounded up to the next quarter, as levels 1 to 4. So a cell
-    /// with one photo is at least the lightest fill, and only cells near the largest are full.
-    public static func level(_ count: Int, of largest: Int) -> Int {
-        guard count > 0, largest > 0 else { return 0 }
-        // The smallest level L with (L/4)² ≥ count/largest, in whole numbers.
-        return (1...fills).first { $0 * $0 * largest >= fills * fills * count } ?? fills
+    /// A cell's level on the grid's one scale, in equal steps of "times more" (M24-00): 0 for no
+    /// photos; else 1 + the whole part of 4 × log(count ÷ smallest) ÷ log(largest ÷ smallest),
+    /// from 1 to 4, where `smallest` and `largest` are the grid's smallest and largest cells
+    /// with photos. With cells from 1 to 10,000 the fills are 1 to 9, 10 to 99, 100 to 999 and
+    /// 1,000 and over. When the two are equal every cell with photos is full. A folded sum
+    /// above the largest is full, one below the smallest the lightest fill.
+    public static func level(_ count: Int, smallest: Int, largest: Int) -> Int {
+        guard count > 0 else { return 0 }
+        guard largest > smallest, smallest > 0 else { return fills }
+        let steps = Double(fills) * log(Double(count) / Double(smallest)) / log(Double(largest) / Double(smallest))
+        // A hair over, so a count on a band's edge (10 of 1 to 10,000) is not lost to rounding.
+        return min(fills, max(1, 1 + Int((steps + 1e-9).rounded(.down))))
     }
 
     /// - Parameters:
@@ -106,27 +115,45 @@ public struct OverTimeSummary: Sendable, Hashable {
             cells[row, default: Array(repeating: 0, count: columns.count)][column] += count.value
         }
         let byMonth = columns.contains { Month(key: $0.key) != nil }
-        self.init(columns: columns, byMonth: byMonth, rows: summary.chartRows.map { row in
-            (row, cells[row.key] ?? Array(repeating: 0, count: columns.count), undated[row.key] ?? 0)
-        })
+        var rows = summary.chartRows.map { row in
+            (row: row, cells: cells[row.key] ?? Array(repeating: 0, count: columns.count), undated: undated[row.key] ?? 0)
+        }
+        // M24-00: columns at either end with no photo in any row are not drawn; gaps between stay.
+        let used = columns.indices.filter { index in rows.contains { $0.cells[index] > 0 } }
+        var drawn = columns
+        if let first = used.first, let last = used.last {
+            drawn = Array(columns[first...last])
+            rows = rows.map { ($0.row, Array($0.cells[first...last]), $0.undated) }
+        } else {
+            drawn = []
+            rows = rows.map { ($0.row, [], $0.undated) }
+        }
+        self.init(columns: drawn, byMonth: byMonth, rows: rows)
     }
 
     private init(columns: [Column], byMonth: Bool, rows: [(row: SummaryRow, cells: [Int], undated: Int)]) {
         self.columns = columns
         self.byMonth = byMonth
+        // M24-00: the scale is set by named rows in real columns; "Smaller items" and "Earlier"
+        // take their levels from it.
         var largest: Cell?
-        for (r, row) in rows.enumerated() {
-            for (c, count) in row.cells.enumerated() where count > (largest?.count ?? 0) {
-                largest = Cell(row: r, column: c, count: count)
+        var smallest: Int?
+        for (r, row) in rows.enumerated() where !row.row.isOther {
+            for (c, count) in row.cells.enumerated() where count > 0 && !columns[c].isEarlier {
+                if count > (largest?.count ?? 0) { largest = Cell(row: r, column: c, count: count) }
+                smallest = min(smallest ?? count, count)
             }
         }
         self.largest = largest
-        let most = largest?.count ?? 0
+        self.smallest = smallest
+        // With no such cell (only folded cells have photos), the folded cells set their own scale.
+        let every = rows.flatMap(\.cells).filter { $0 > 0 }
+        let low = smallest ?? every.min() ?? 0, high = largest?.count ?? every.max() ?? 0
         self.rows = rows.map { row in
             let dated = row.cells.indices.filter { row.cells[$0] > 0 }
             let top = row.cells.max() ?? 0
-            return Row(row: row.row, cells: row.cells, levels: row.cells.map { Self.level($0, of: most) }, undated: row.undated,
-                       first: dated.first, last: dated.last, busiest: top > 0 ? row.cells.firstIndex(of: top) : nil)
+            return Row(row: row.row, cells: row.cells, levels: row.cells.map { Self.level($0, smallest: low, largest: high) },
+                       undated: row.undated, first: dated.first, last: dated.last, busiest: top > 0 ? row.cells.firstIndex(of: top) : nil)
         }
     }
 
@@ -146,15 +173,12 @@ public struct OverTimeSummary: Sendable, Hashable {
         return OverTimeSummary(columns: [earlier] + kept, byMonth: byMonth, rows: newRows)
     }
 
-    /// The legend's words for the largest cell: "Most: 1,204 in 2022", "Most: 96 in AUG 2024";
-    /// in "Earlier", "Most: 12 before 2001". `nil` with no photos. Drawn in capitals.
+    /// The legend's words for the largest cell: "Most: 1,204 in 2022", "Most: 96 in AUG 2024".
+    /// Always a named row in a real column (M24-00); `nil` when no such cell has photos, and
+    /// the line is left out. Drawn in capitals.
     public var mostLine: String? {
         guard let cell = largest else { return nil }
-        let column = columns[cell.column]
-        let when = column.isEarlier
-            ? columns.dropFirst().first.map { "before \($0.longLabel)" } ?? "earlier"
-            : "in \(column.longLabel)"
-        return "Most: \(cell.count.formatted()) \(when)"
+        return "Most: \(cell.count.formatted()) in \(columns[cell.column].longLabel)"
     }
 
     /// The row of a statistic's bar.

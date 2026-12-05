@@ -107,17 +107,36 @@ private struct Pair: Hashable {
         #expect(yearsStatistic.switchKinds == [.bar])
     }
 
-    /// The level rule: empty for zero, else the square root of (count ÷ largest), rounded up
-    /// to the next quarter, as levels 1 to 4.
+    /// M24-00: the level rule goes by multiples: level = 1 + the whole part of
+    /// 4 × log(count ÷ smallest) ÷ log(largest ÷ smallest), at most 4; empty for zero; all
+    /// full when the smallest and the largest are equal. Counts clear of a band's edge.
     @Test(arguments: [
-        (0, 1204, 0), (1, 1204, 1), (75, 1204, 1), (76, 1204, 2), (301, 1204, 2), (302, 1204, 3),
-        (677, 1204, 3), (678, 1204, 4), (1204, 1204, 4), (1, 1, 4), (1, 16, 1), (4, 16, 2), (9, 16, 3), (10, 16, 4),
-        (1, 8000, 1), (40, 4000, 1), (250, 4000, 1), (251, 4000, 2),
+        // Cells from 1 to 10,000: 1 to 9, 10 to 99, 100 to 999, 1,000 and over.
+        (0, 1, 10_000, 0), (1, 1, 10_000, 1), (5, 1, 10_000, 1), (8, 1, 10_000, 1), (12, 1, 10_000, 2), (50, 1, 10_000, 2),
+        (90, 1, 10_000, 2), (120, 1, 10_000, 3), (800, 1, 10_000, 3), (1_200, 1, 10_000, 4), (10_000, 1, 10_000, 4),
+        // Cells from 5 to 130: about 5 to 11, 12 to 25, 26 to 57, 58 and over.
+        (5, 5, 130, 1), (10, 5, 130, 1), (13, 5, 130, 2), (24, 5, 130, 2), (28, 5, 130, 3), (55, 5, 130, 3),
+        (60, 5, 130, 4), (130, 5, 130, 4),
+        // All equal: full. Folded sums outside the bands: above the largest full, below the smallest lightest.
+        (7, 7, 7, 4), (500, 5, 130, 4), (2, 5, 130, 1),
     ])
-    func levelRule(count: Int, largest: Int, level: Int) {
-        #expect(OverTimeSummary.level(count, of: largest) == level)
-        // Any cell with a photo is at least the lightest fill.
-        if count > 0 { #expect(OverTimeSummary.level(count, of: largest) >= 1) }
+    func levelRule(count: Int, smallest: Int, largest: Int, level: Int) {
+        #expect(OverTimeSummary.level(count, smallest: smallest, largest: largest) == level)
+    }
+
+    /// The rule's shape: the largest is full, the smallest the lightest (unless all are equal),
+    /// no cell with photos is empty, and a larger count never has a lower level.
+    @Test func levelsNeverGoDown() {
+        for (smallest, largest) in [(1, 10_000), (5, 130), (1, 2), (40, 6_546), (3, 3)] {
+            #expect(OverTimeSummary.level(largest, smallest: smallest, largest: largest) == 4)
+            #expect(OverTimeSummary.level(smallest, smallest: smallest, largest: largest) == (smallest == largest ? 4 : 1))
+            var previous = 0
+            for count in 1...largest {
+                let level = OverTimeSummary.level(count, smallest: smallest, largest: largest)
+                #expect(level >= max(previous, 1) && level <= 4, "\(count) of \(smallest)…\(largest)")
+                previous = level
+            }
+        }
     }
 }
 
@@ -187,13 +206,30 @@ private struct Pair: Hashable {
     @Test func theColumnsAreTheYearsBars() throws {
         _ = try everyCase { what, _, filters, drawn in
             let grid = drawn.overTime
-            #expect(grid.columns.map(\.key) == drawn.years.chartRows.map(\.key), "\(what)")
-            #expect(grid.columns.map(\.label) == drawn.years.chartRows.map(\.label), "\(what)")
+            // M24-00: Years' bars, less any column at either end with no photo in any row.
+            let bars = drawn.years.chartRows
+            if let first = grid.columns.first, let start = bars.firstIndex(where: { $0.key == first.key }) {
+                let drawnBars = Array(bars[start..<(start + grid.columns.count)])
+                #expect(grid.columns.map(\.key) == drawnBars.map(\.key), "\(what)")
+                #expect(grid.columns.map(\.label) == drawnBars.map(\.label), "\(what)")
+            } else {
+                #expect(grid.columns.isEmpty, "\(what): a column that is not a Years bar")
+            }
+            if !grid.columns.isEmpty {
+                let total = { (index: Int) in grid.rows.reduce(0) { $0 + $1.cells[index] } }
+                #expect(total(0) > 0 && total(grid.columns.count - 1) > 0, "\(what): an empty column at an end")
+            }
             #expect(grid.byMonth == drawn.byMonth, "\(what)")
-            // Months for the short range only; every month of it, empty ones included.
+            // Months for the short range only; every month between the first and the last drawn,
+            // empty ones included (M24-00: empty months at either end are not drawn).
             if let range = filters.dateRange, drawn.byMonth {
                 let months = grid.columns.filter { !$0.isEarlier }.map(\.key)
-                #expect(months == Array(range.first!...range.last!).map(\.key), "\(what)")
+                let all = Array(range.first!...range.last!).map(\.key)
+                if let first = months.first, let start = all.firstIndex(of: first) {
+                    #expect(months == Array(all[start..<min(all.count, start + months.count)]), "\(what)")
+                } else {
+                    #expect(months.isEmpty, "\(what)")
+                }
             } else {
                 // One per year from the first to the last, empty years included.
                 let years = grid.columns.filter { !$0.isEarlier }.compactMap { Int($0.key) }
@@ -206,25 +242,32 @@ private struct Pair: Hashable {
         _ = try everyCase { what, statistic, filters, drawn in
             let grid = drawn.overTime
             let direct = try directCounts(statistic, byMonth: drawn.byMonth, store: store, filters: filters)
-            let columnKeys = Set(grid.columns.map(\.key))
+            // Years' bars, before the empty ends are dropped.
+            let barKeys = Set(drawn.years.chartRows.map(\.key))
             var expected: [String: Int] = [:]
             for (pair, count) in direct {
                 guard let time = pair.time else { continue }
-                expected[columnKeys.contains(time) ? time : SummaryRow.earlierKey, default: 0] += count
+                expected[barKeys.contains(time) ? time : SummaryRow.earlierKey, default: 0] += count
             }
-            for (index, column) in grid.columns.enumerated() {
-                #expect(grid.rows.reduce(0) { $0 + $1.cells[index] } == expected[column.key] ?? 0, "\(what): \(column.label)")
+            let drawnColumn = { (key: String) in grid.columns.firstIndex { $0.key == key } }
+            let cells = { (key: String) in drawnColumn(key).map { index in grid.rows.reduce(0) { $0 + $1.cells[index] } } ?? 0 }
+            for column in grid.columns {
+                #expect(cells(column.key) == expected[column.key] ?? 0, "\(what): \(column.label)")
+            }
+            // A Years bar that is not drawn has no photo with a value for the statistic.
+            for bar in drawn.years.chartRows where drawnColumn(bar.key) == nil {
+                #expect((expected[bar.key] ?? 0) == 0, "\(what): \(bar.label) dropped with photos")
             }
             // Statistics without an inclusion count every photo: each column is the Years bar itself.
             if statistic.dimension.inclusion == nil {
                 let unknown = try Statistics(store: store).splitCounts(statistic.dimension, by: drawn.byMonth ? .month : .year, filters: filters)
                     .filter(\.isUnknown)
-                for (index, bar) in drawn.years.chartRows.enumerated() {
+                for bar in drawn.years.chartRows where drawnColumn(bar.key) != nil {
                     let unknownInColumn = unknown.filter { count in
                         guard let key = count.splitKey else { return false }
-                        return (columnKeys.contains(key) ? key : SummaryRow.earlierKey) == bar.key
+                        return (barKeys.contains(key) ? key : SummaryRow.earlierKey) == bar.key
                     }.reduce(0) { $0 + $1.value }
-                    #expect(grid.rows.reduce(0) { $0 + $1.cells[index] } + unknownInColumn == bar.value, "\(what): \(bar.label)")
+                    #expect(cells(bar.key) + unknownInColumn == bar.value, "\(what): \(bar.label)")
                 }
             }
         }
@@ -239,7 +282,10 @@ private struct Pair: Hashable {
                 var cells = Array(repeating: 0, count: columnKeys.count)
                 for (pair, count) in direct where pair.bar == row.row.key {
                     guard let time = pair.time else { continue }
-                    let index = columnKeys.firstIndex(of: time) ?? columnKeys.firstIndex(of: SummaryRow.earlierKey)!
+                    guard let index = columnKeys.firstIndex(of: time) ?? columnKeys.firstIndex(of: SummaryRow.earlierKey) else {
+                        Issue.record("\(what): \(row.row.label) has photos in \(time), which is not drawn")
+                        continue
+                    }
                     cells[index] += count
                 }
                 #expect(row.cells == cells, "\(what): \(row.row.label)")
@@ -256,14 +302,21 @@ private struct Pair: Hashable {
     @Test func levelsFollowTheRuleOverTheWholeGrid() throws {
         _ = try everyCase { what, _, _, drawn in
             let grid = drawn.overTime
-            let largest = grid.rows.flatMap(\.cells).max() ?? 0
-            #expect(grid.largest?.count == (largest > 0 ? largest : nil), "\(what)")
+            // M24-00: the scale is set by the cells of named rows in real columns only.
+            let scale = grid.rows.filter { !$0.row.isOther }.flatMap { row in
+                row.cells.enumerated().filter { !grid.columns[$0.offset].isEarlier && $0.element > 0 }.map(\.element)
+            }
+            #expect(grid.largest?.count == scale.max(), "\(what)")
+            #expect(grid.smallest == scale.min(), "\(what)")
             if let cell = grid.largest {
-                #expect(grid.rows[cell.row].cells[cell.column] == largest, "\(what)")
+                #expect(!grid.rows[cell.row].row.isOther && !grid.columns[cell.column].isEarlier, "\(what)")
+                #expect(grid.rows[cell.row].cells[cell.column] == cell.count, "\(what)")
                 #expect(grid.rows[cell.row].levels[cell.column] == 4, "\(what): the largest cell is at the full fill")
             }
             for row in grid.rows {
-                #expect(row.levels == row.cells.map { OverTimeSummary.level($0, of: largest) }, "\(what): \(row.row.label)")
+                if let smallest = scale.min(), let largest = scale.max() {
+                    #expect(row.levels == row.cells.map { OverTimeSummary.level($0, smallest: smallest, largest: largest) }, "\(what): \(row.row.label)")
+                }
                 #expect(zip(row.cells, row.levels).allSatisfy { ($0 == 0) == ($1 == 0) }, "\(what): no cell with photos is empty")
             }
         }
@@ -292,11 +345,12 @@ private struct Pair: Hashable {
 /// Undated photos, an empty year and a stray old year that folds into "Earlier", on a
 /// small store of invented photos, where every number can be counted by hand.
 @Suite struct OverTimeEdgeTests {
-    private func photo(_ id: String, _ date: String?, model: String) -> MediaItem {
+    private func photo(_ id: String, _ date: String?, model: String, lens: String? = nil) -> MediaItem {
         var item = MediaItem(sourceItemId: id, kind: .photo)
         item.captureDate = date
         item.makeRaw = "FUJIFILM"
         item.modelRaw = model
+        item.lens = lens
         return item
     }
 
@@ -370,6 +424,69 @@ private struct Pair: Hashable {
         #expect(grid.mostLine == nil)
     }
 
+    /// M24-00: columns at either end with no photo in any row are not drawn; empty columns
+    /// in between stay. Here the Years bars run from an "Earlier" 1990 and 2015 to 2021, but
+    /// only 2017 to 2020 have photos with a lens.
+    @Test func emptyEndsAreNotDrawn() throws {
+        var items: [MediaItem] = []
+        for n in 0..<400 { items.append(photo("u\(n)", "2015-0\(n % 9 + 1)-01T10:00:00", model: "X-T3")) }
+        items.append(photo("old", "1990-01-01T10:00:00", model: "X-T3"))
+        for n in 0..<5 { items.append(photo("a\(n)", "2017-03-01T10:00:00", model: "X-T3", lens: "XF23mmF2 R WR")) }
+        for n in 0..<3 { items.append(photo("b\(n)", "2020-03-01T10:00:00", model: "X-T3", lens: "XF35mmF2 R WR")) }
+        items.append(photo("c0", "2021-03-01T10:00:00", model: "X-T3"))
+        let (store, filters) = try store(items)
+        let lenses = Statistic.standard.first { $0.id == "lenses" }!
+        let drawn = try drawn(lenses, store: store, filters: filters)
+        #expect(drawn.years.chartRows.first?.key == SummaryRow.earlierKey)
+        let grid = drawn.overTime
+        #expect(grid.columns.map(\.label) == ["2017", "2018", "2019", "2020"])
+        #expect(grid.rows.map(\.cells) == [[5, 0, 0, 0], [0, 0, 0, 3]])
+    }
+
+    /// M24-00: "Smaller items" and "Earlier" are sums of many: photos added to them never change
+    /// another cell's level or the "MOST" line, and "MOST" never names one of their cells.
+    @Test func foldedRowsAndColumnsDoNotSetTheScale() throws {
+        // Twenty cameras: the bars keep twelve and fold eight into "Smaller items". `extraFolded`
+        // photos go to each folded camera in 2018: each stays smaller than the twelfth camera,
+        // but their sum is far above every named cell.
+        func items(extraFolded: Int, extraEarlier: Int) -> [MediaItem] {
+            var items: [MediaItem] = []
+            for camera in 1...20 {
+                for year in 2016...2021 {
+                    let count = camera <= 12 ? (camera * 3 + year - 2016) : 1
+                    for n in 0..<count { items.append(photo("\(camera)-\(year)-\(n)", "\(year)-05-01T10:00:00", model: "M\(camera)")) }
+                }
+            }
+            // A stray old year, folded into "Earlier" by Years' 0.5% rule.
+            items.append(photo("old-0", "1990-01-01T10:00:00", model: "M5"))
+            for n in 0..<extraEarlier { items.append(photo("old-\(n + 1)", "1991-01-01T10:00:00", model: "M1")) }
+            for camera in 13...20 {
+                for n in 0..<extraFolded { items.append(photo("folded-\(camera)-\(n)", "2018-05-01T10:00:00", model: "M\(camera)")) }
+            }
+            return items
+        }
+        let cameras = cameras
+        func grid(_ extraFolded: Int, _ extraEarlier: Int) throws -> OverTimeSummary {
+            let (store, filters) = try store(items(extraFolded: extraFolded, extraEarlier: extraEarlier))
+            return try drawn(cameras, store: store, filters: filters).overTime
+        }
+        let plain = try grid(0, 0)
+        #expect(plain.rows.last?.row.isOther == true)
+        #expect(plain.columns.first?.isEarlier == true)
+        let named = { (grid: OverTimeSummary) in grid.rows.filter { !$0.row.isOther }.map { Array($0.levels.dropFirst()) } }
+        // The folded row far above every named cell, and "Earlier" with more photos.
+        for changed in [try grid(20, 0), try grid(0, 2), try grid(20, 2)] {
+            #expect(changed.columns == plain.columns)
+            #expect(named(changed) == named(plain))
+            #expect(changed.mostLine == plain.mostLine)
+            #expect(changed.largest == plain.largest)
+        }
+        let heavy = try grid(20, 0)
+        let folded = try #require(heavy.rows.last)
+        #expect(folded.levels[heavy.columns.firstIndex { $0.key == "2018" }!] == 4, "a sum above the largest is full")
+        #expect(heavy.mostLine == "Most: 41 in 2021")
+    }
+
     /// When the columns do not fit, the oldest fold into "Earlier" until they do.
     @Test func foldingToFit() throws {
         var items: [MediaItem] = []
@@ -390,12 +507,14 @@ private struct Pair: Hashable {
             #expect(Array(row.cells.dropFirst()) == Array(before.cells.suffix(7)))
             #expect(row.undated == before.undated)
         }
-        // Levels and the largest cell are worked out again over the folded grid.
-        let largest = folded.rows.flatMap(\.cells).max()!
-        #expect(folded.largest?.count == largest && folded.largest?.column == 0)
-        // The largest cell in "Earlier" is named by the first year after it.
-        #expect(folded.mostLine == "Most: \(largest.formatted()) before 2015")
-        #expect(folded.rows.allSatisfy { $0.levels == $0.cells.map { OverTimeSummary.level($0, of: largest) } })
+        // Levels and the largest cell are worked out again over the folded grid, without "Earlier".
+        let real = folded.rows.flatMap { $0.cells.dropFirst() }.filter { $0 > 0 }
+        #expect(folded.largest?.count == real.max() && folded.largest?.column != 0)
+        #expect(folded.smallest == real.min())
+        #expect(folded.mostLine == "Most: \(real.max()!.formatted()) in 2021")
+        // "Earlier", a sum of five years, is above the largest real cell: full.
+        #expect(folded.rows.allSatisfy { $0.levels[0] == 4 })
+        #expect(folded.rows.allSatisfy { $0.levels == $0.cells.map { OverTimeSummary.level($0, smallest: real.min()!, largest: real.max()!) } })
         // A grid with an Earlier column already folds into it.
         let again = folded.fitting(columns: 5)
         #expect(again.columns.map(\.label) == ["Earlier", "2018", "2019", "2020", "2021"])

@@ -299,13 +299,17 @@ final class StatisticsModel {
     /// The grid of the statistic drawn over time, lined up with its bars; `nil` when it is not
     /// drawn over time, or until it is counted.
     func overTimeSummary(for statistic: Statistic) -> OverTimeSummary? {
-        guard showsOverTime(statistic), let counted = overTimeCounted[statistic.id], counted.dimension == countedBy[statistic.id],
-              let (_, summary) = summarised(statistic) else { return nil }
+        guard overTimeReady(statistic), let counted = overTimeCounted[statistic.id], let (_, summary) = summarised(statistic) else { return nil }
         // Years summarised as Years is: the same folding, gaps, Earlier and months.
         let byMonth = counted.time == Dimension.month.id
         let years = StatisticSummary(groups: counted.years, statistic: byMonth ? Self.years.byMonth() : Self.years, chart: .bar,
                                      timeAxis: timeAxis(for: Self.years, byMonth: byMonth))
         return OverTimeSummary(summary: summary, years: years, counts: counted.counts)
+    }
+
+    /// Over time is shown and its counts are there for the bars showing.
+    private func overTimeReady(_ statistic: Statistic) -> Bool {
+        showsOverTime(statistic) && overTimeCounted[statistic.id].map { $0.dimension == countedBy[statistic.id] } == true
     }
 
     // MARK: counting ahead (M21-00b)
@@ -1336,6 +1340,9 @@ final class StatisticsModel {
 
     func setChartStyle(_ style: ChartStyle, for statistic: Statistic) {
         guard statistic.charts.contains(style) else { return }
+        // M24-00: the chart showing stays until the grid is counted.
+        let showing = drawnStyle(for: statistic)
+        if style == .overTime, showing != .overTime { drawnBeforeOverTime[statistic.id] = showing }
         defaults.set(style.rawValue, forKey: "chartStyle.\(statistic.id)")
         revision += 1
         // M23-05: the grid is counted when Over time is chosen, if it is not yet.
@@ -1344,6 +1351,16 @@ final class StatisticsModel {
 
     /// Bumped when a stored choice changes, so views re-read it.
     private(set) var revision = 0
+
+    /// The kind the chart panel draws (M24-00): the shown style, except that while Over time's
+    /// grid is being counted, the chart that was showing stays (bars, if none was).
+    func drawnStyle(for statistic: Statistic) -> ChartStyle {
+        let shown = shownStyle(for: statistic)
+        guard shown == .overTime, !overTimeReady(statistic) else { return shown }
+        return drawnBeforeOverTime[statistic.id] ?? .bar
+    }
+    /// The kind each statistic was drawn in when Over time was chosen.
+    private var drawnBeforeOverTime: [String: ChartStyle] = [:]
 
     /// The style the statistic is drawn in: bars while a split is on (a pie cannot
     /// show one), else the remembered choice, which a split never overwrites (M19-04).
@@ -1376,7 +1393,7 @@ final class StatisticsModel {
         // Summarised by the dimension actually counted: with all lenses, focal
         // lengths are 35mm equivalents and their long tail folds (M6-06).
         let counted = shown.dimension.id == Dimension.month.id ? shown : shown.withDimension(statistic.dimension(lens: lens))
-        return (counted, StatisticSummary(groups: groups, statistic: counted, chart: shownStyle(for: statistic), timeAxis: timeAxis))
+        return (counted, StatisticSummary(groups: groups, statistic: counted, chart: drawnStyle(for: statistic), timeAxis: timeAxis))
     }
 
     /// With a range, Years folds only what lies before the track, and by month fills the whole

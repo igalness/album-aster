@@ -406,6 +406,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // the new mark, and the store screenshots.
             if arguments.contains("m21") { return await ScreenRenderer.m21Screens() }
             if arguments.contains("m23") { return await ScreenRenderer.m23Screens() }
+            // `-renderScreens m24` renders the M24 screens: the M23 set again, the list, hover, the
+            // long lens names, no switch, and the Over time cards.
+            if arguments.contains("m24") { return await ScreenRenderer.m24Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

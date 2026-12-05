@@ -3,6 +3,12 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m24" it renders the "m23" set again under the same file names, then
+# Lenses over time with a range of three years, Years and Focal lengths with no
+# switch, the list with span lines and strips, a hovered cell, the Over time
+# share cards (cards/), and Lenses over time with the long lens names of the
+# large invented store at the minimum window.
+#
 # With "m23" it renders Over time (M23-05): six statistics over time, Lenses over
 # time with a range of 24 months or fewer, Cameras as Bars and the switch, at
 # 2880 x 1800 and at the minimum window, from the sample; and Lenses and Cameras

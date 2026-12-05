@@ -1,3 +1,4 @@
+import AppKit
 import AsterCore
 import Charts
 import SwiftUI
@@ -672,9 +673,8 @@ struct OverTimeChart: View {
     static let gap: CGFloat = 2
     /// A column narrower than this folds the oldest into "Earlier".
     static let minimumColumn: CGFloat = 14
-    /// Wider columns or taller rows than these leave the rest of the panel empty.
-    static let maximumColumn: CGFloat = 72
-    static let maximumRow: CGFloat = 36
+    /// The names column is at most this share of the chart's width (M24-00).
+    static let namesShare: CGFloat = 0.4
     /// Between the row names and the grid.
     static let namesGap: CGFloat = 10
     /// The column names under the grid.
@@ -684,7 +684,7 @@ struct OverTimeChart: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let names = namesWidth
+            let names = Self.namesWidth(summary.rows.map(\.row.label), chart: geometry.size.width)
             let room = max(geometry.size.width - names - Self.namesGap, 0)
             let fitting = summary.fitting(columns: Self.columnsThatFit(room))
             VStack(alignment: .leading, spacing: Self.legendGap) {
@@ -699,21 +699,51 @@ struct OverTimeChart: View {
     /// How many columns of at least `minimumColumn` fit in `width`.
     static func columnsThatFit(_ width: CGFloat) -> Int { max(2, Int((width + gap) / minimumColumn)) }
 
-    /// About how wide the longest row name is, in 12-point type, as beside horizontal bars.
-    private var namesWidth: CGFloat {
-        CGFloat(summary.rows.map { BarChartView.short($0.row.label).count }.max() ?? 0) * 6.6 + 8
+    // MARK: row names (M24-00)
+
+    /// The type row names are drawn in: `Typography.body(12)`, the system font at 12 points.
+    static let namesFont = NSFont.systemFont(ofSize: 12)
+
+    /// How wide `text` is drawn in the row names' type.
+    static func measured(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: namesFont]).width)
+    }
+
+    /// Room kept at the names column's left edge, against rounding between the measure and the drawing.
+    static let namesInset: CGFloat = 2
+
+    /// The names column: as wide as the widest shortened name really is, up to two fifths
+    /// of the chart's width.
+    static func namesWidth(_ labels: [String], chart width: CGFloat) -> CGFloat {
+        let widest = labels.map { measured(BarChartView.short($0)) }.max() ?? 0
+        return max(0, min(widest + namesInset, (width * namesShare).rounded(.down)))
+    }
+
+    /// A row's name as drawn: shortened as bar labels are, then cut further, with "…", until
+    /// it fits in `width`, so no pixel of it is drawn outside the chart.
+    static func fittedName(_ label: String, within width: CGFloat) -> String {
+        var name = BarChartView.short(label)
+        guard measured(name) > width else { return name }
+        var kept = name.hasSuffix("…") ? String(name.dropLast()) : name
+        repeat {
+            kept = String(kept.dropLast()).trimmingCharacters(in: .whitespaces)
+            name = kept.isEmpty ? "" : kept + "…"
+        } while !name.isEmpty && measured(name) > width
+        return name
     }
 
     private func grid(_ grid: OverTimeSummary, names: CGFloat, size: CGSize) -> some View {
+        // M24-00: the grid fills its panel; a cell takes whatever shape that gives.
         let columns = CGFloat(max(grid.columns.count, 1)), rows = CGFloat(max(grid.rows.count, 1))
-        let column = min(Self.maximumColumn, (size.width - names - Self.namesGap) / columns)
-        let row = min(Self.maximumRow, max(size.height - Self.labelsHeight, 0) / rows)
+        let column = max(size.width - names - Self.namesGap, 0) / columns
+        let row = max(size.height - Self.labelsHeight, 0) / rows
         let left = names + Self.namesGap
         let labels = labelledColumns(grid, column: column)
+        let drawnNames = grid.rows.map { Self.fittedName($0.row.label, within: names - Self.namesInset) }
         return Canvas { context, _ in
             for (r, line) in grid.rows.enumerated() {
                 let y = CGFloat(r) * row
-                context.draw(Text(BarChartView.short(line.row.label)).font(Typography.body(12)).foregroundStyle(Theme.panelInk),
+                context.draw(Text(drawnNames[r]).font(Typography.body(12)).foregroundStyle(Theme.panelInk),
                              at: CGPoint(x: names, y: y + (row - Self.gap) / 2), anchor: .trailing)
                 for (c, level) in line.levels.enumerated() {
                     let cell = CGRect(x: left + CGFloat(c) * column, y: y, width: column - Self.gap, height: row - Self.gap)

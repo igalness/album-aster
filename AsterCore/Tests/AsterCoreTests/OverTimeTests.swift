@@ -295,6 +295,16 @@ private struct Pair: Hashable {
                 // The busiest column; the earliest of equals.
                 let most = cells.max() ?? 0
                 #expect(row.busiest == (most > 0 ? cells.firstIndex(of: most) : nil), "\(what): \(row.row.label) busiest")
+                // M24-01: the list's span line in words, from the same direct count.
+                let words = grid.spanLine(for: row)
+                if let first = with.first, let last = with.last, let busiest = cells.firstIndex(of: most) {
+                    let name = { (index: Int) in grid.columns[index].longLabel }
+                    let span = first == last ? "\(name(first)) only" : "\(name(first)) – \(name(last))"
+                    #expect(words?.span == span, "\(what): \(row.row.label) span")
+                    #expect(words?.busiest == (first == last ? nil : name(busiest)), "\(what): \(row.row.label) busiest words")
+                } else {
+                    #expect(words == nil, "\(what): \(row.row.label) has no dated photo")
+                }
             }
         }
     }
@@ -422,6 +432,60 @@ private struct Pair: Hashable {
         #expect(grid.rows.isEmpty)
         #expect(grid.largest == nil)
         #expect(grid.mostLine == nil)
+    }
+
+    /// M24-01: the list's second line, its shorter forms, and the words for VoiceOver and hover.
+    @Test func spanLines() throws {
+        var items: [MediaItem] = []
+        // X-T3: 2019 ×2, 2022 ×6, 2025 ×1, and one undated. X100V: 2021 ×4 only. GR III: undated only.
+        for n in 0..<2 { items.append(photo("a\(n)", "2019-05-0\(n + 1)T10:00:00", model: "X-T3")) }
+        for n in 0..<6 { items.append(photo("b\(n)", "2022-07-0\(n + 1)T10:00:00", model: "X-T3")) }
+        items.append(photo("c0", "2025-01-01T10:00:00", model: "X-T3"))
+        items.append(photo("c1", nil, model: "X-T3"))
+        for n in 0..<4 { items.append(photo("d\(n)", "2021-03-0\(n + 1)T10:00:00", model: "X100V")) }
+        items.append(photo("e0", nil, model: "GR III"))
+        let (store, filters) = try store(items)
+        let grid = try drawn(cameras, store: store, filters: filters).overTime
+        let xt3 = try #require(grid.row(for: grid.rows.first { $0.row.label.contains("X-T3") }!.row.key))
+        let line = try #require(grid.spanLine(for: xt3))
+        #expect(line.span == "2019 – 2025" && line.busiest == "2022")
+        #expect(line.full == "2019 – 2025 · most in 2022")
+        #expect(line.shorter == ["2019 – 2025 · most in 2022", "2019 – 2025 · 2022", "2019 – 2025"])
+        #expect(line.spoken == "2019 to 2025, most in 2022")
+        let x100v = try #require(grid.rows.first { $0.row.label.contains("X100V") })
+        #expect(grid.spanLine(for: x100v)?.full == "2021 only")
+        #expect(grid.spanLine(for: x100v)?.shorter == ["2021 only"])
+        #expect(grid.spanLine(for: x100v)?.spoken == "2021 only")
+        let gr = try #require(grid.rows.first { $0.row.label.contains("GR") })
+        #expect(grid.spanLine(for: gr) == nil)
+        // A cell's words for hover, the share being of the row's count (its undated photos too).
+        let column2022 = try #require(grid.columns.firstIndex { $0.key == "2022" })
+        #expect(xt3.row.value == 10)
+        #expect(grid.cellLine(row: xt3, column: column2022) == "2022 · 6 · 60%")
+        #expect(grid.cellLine(row: xt3, column: column2022 - 1) == "2021 · 0")
+        #expect(grid.spokenCell(row: xt3, column: column2022) == "2022, 6 photos")
+        #expect(grid.spokenCell(row: xt3, column: column2022 - 1) == "2021, no photos")
+        let column2021 = try #require(grid.columns.firstIndex { $0.key == "2021" })
+        #expect(grid.spokenCell(row: x100v, column: column2021) == "2021, 4 photos")
+    }
+
+    /// With months as columns, the line names months: "MAR 2024 – JAN 2025 · most in AUG 2024".
+    @Test func spanLinesByMonth() throws {
+        var items: [MediaItem] = []
+        items.append(photo("a0", "2024-03-10T10:00:00", model: "X-T3"))
+        for n in 0..<3 { items.append(photo("b\(n)", "2024-08-0\(n + 1)T10:00:00", model: "X-T3")) }
+        items.append(photo("c0", "2025-01-10T10:00:00", model: "X-T3"))
+        // Outside the range, so the range narrows the library.
+        items.append(photo("z0", "2019-01-10T10:00:00", model: "X100V"))
+        let (store, all) = try store(items)
+        var filters = all
+        filters.dateRange = DateRange(first: Month(key: "2024-01")!, last: Month(key: "2025-06")!)
+        let grid = try drawn(cameras, store: store, filters: filters).overTime
+        #expect(grid.byMonth)
+        let row = try #require(grid.rows.first)
+        let line = try #require(grid.spanLine(for: row))
+        #expect(line.full == "MAR 2024 – JAN 2025 · most in AUG 2024")
+        #expect(line.spoken == "March 2024 to January 2025, most in August 2024")
     }
 
     /// M24-00: columns at either end with no photo in any row are not drawn; empty columns

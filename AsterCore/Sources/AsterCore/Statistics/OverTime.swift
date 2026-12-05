@@ -20,6 +20,8 @@ public struct OverTimeSummary: Sendable, Hashable {
         public let label: String
         /// In words, for "MOST IN AUG 2024" and the span line: "2019", "MAR 2019", "Earlier".
         public let longLabel: String
+        /// For VoiceOver: "2019", "March 2019", "Earlier".
+        public var spokenLabel: String { Month(key: key)?.spokenLabel ?? longLabel }
         public var id: String { key }
         public var isEarlier: Bool { key == SummaryRow.earlierKey }
     }
@@ -183,4 +185,68 @@ public struct OverTimeSummary: Sendable, Hashable {
 
     /// The row of a statistic's bar.
     public func row(for key: String) -> Row? { rows.first { $0.row.key == key } }
+
+    // MARK: words (M24-01, M24-02)
+
+    /// A row's second line in the list (M24-01): its span and its busiest column,
+    /// "2019 – 2025 · most in 2022", or "2021 only". Drawn in capitals.
+    public struct SpanLine: Sendable, Hashable {
+        /// "2019 – 2025", "MAR 2024 – JAN 2025", or "2021 only". Never cut.
+        public let span: String
+        /// The busiest column's name; `nil` for a row in one column only.
+        public let busiest: String?
+        /// "most in 2022", or "most before 2015" when the busiest is "Earlier".
+        let mostPhrase: String?
+        /// "2022", or "before 2015".
+        let busiestShort: String?
+        /// For VoiceOver: "2019 to 2025, most in 2022"; "March 2024 to January 2025, most in August 2024".
+        public let spoken: String
+
+        /// The whole line: "2019 – 2025 · most in 2022".
+        public var full: String { shorter[0] }
+
+        /// The line, then its shorter forms when it does not fit: "most in" goes first, then
+        /// the busiest column; the span is kept.
+        public var shorter: [String] {
+            guard let mostPhrase, let busiestShort else { return [span] }
+            return ["\(span) · \(mostPhrase)", "\(span) · \(busiestShort)", span]
+        }
+    }
+
+    /// The span line of `row`; `nil` for a row with no dated photo, which keeps the line it has with Bars.
+    public func spanLine(for row: Row) -> SpanLine? {
+        guard let first = row.first, let last = row.last, let busiest = row.busiest else { return nil }
+        let name = { (index: Int) in self.columns[index].longLabel }
+        let spoken = { (index: Int) in self.columns[index].spokenLabel }
+        guard first != last else {
+            return SpanLine(span: "\(name(first)) only", busiest: nil, mostPhrase: nil, busiestShort: nil, spoken: "\(spoken(first)) only")
+        }
+        // "Earlier" is named by the first column after it, as the legend once did.
+        let short = columns[busiest].isEarlier ? "before \(columns.count > 1 ? name(1) : name(busiest))" : name(busiest)
+        let phrase = columns[busiest].isEarlier ? "most \(short)" : "most in \(short)"
+        let spokenShort = columns[busiest].isEarlier ? "before \(columns.count > 1 ? spoken(1) : spoken(busiest))" : "in \(spoken(busiest))"
+        return SpanLine(span: "\(name(first)) – \(name(last))", busiest: name(busiest), mostPhrase: phrase, busiestShort: short,
+                        spoken: "\(spoken(first)) to \(spoken(last)), most \(spokenShort)")
+    }
+
+    /// A cell's numbers, for hover (M24-02): "2023 · 1,204 · 31%", the share being of the
+    /// row's count; an empty cell "2023 · 0".
+    public func cellLine(row: Row, column: Int) -> String {
+        let count = row.cells[column]
+        let name = columns[column].longLabel
+        guard count > 0 else { return "\(name) · 0" }
+        let share = row.row.value > 0 ? Double(count) / Double(row.row.value) : 0
+        return "\(name) · \(count.formatted()) · \(share.formatted(.percent.precision(.fractionLength(0))))"
+    }
+
+    /// A cell for VoiceOver (M24-02): "2022, 240 photos"; "2021, no photos".
+    public func spokenCell(row: Row, column: Int) -> String {
+        let count = row.cells[column]
+        let name = columns[column].spokenLabel
+        switch count {
+        case 0: return "\(name), no photos"
+        case 1: return "\(name), 1 photo"
+        default: return "\(name), \(count.formatted()) photos"
+        }
+    }
 }

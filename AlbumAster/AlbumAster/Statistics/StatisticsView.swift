@@ -154,6 +154,7 @@ struct StatisticsView: View {
         return HStack(alignment: .top, spacing: 32) {
             StatisticList(model: model, statistic: statistic, summary: summary, colors: colors,
                           split: style == .bar ? split : nil, splitColors: splitColors,
+                          overTime: style == .overTime ? model.overTimeSummary(for: model.selected) : nil,
                           addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd)
                 .frame(width: 430)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
@@ -264,6 +265,8 @@ private struct StatisticList: View {
     /// M20-01: with a split, each row's strip and "mostly" line.
     var split: SplitSummary?
     var splitColors: [String: Color] = [:]
+    /// M24-01: with Over time drawn, each row's strip of cells and its span line.
+    var overTime: OverTimeSummary?
     var addICloudDetails: (() -> Void)?
     var scrolls = true
     var atEnd = false
@@ -322,7 +325,8 @@ private struct StatisticList: View {
             // Each row once more, hidden, so the layout knows where whole rows end.
             ForEach(summary.listRows) { row in
                 ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
-                        lensBrand: model.lensBrands[row.key], hovered: false, split: splitLine(row, hover: false))
+                        lensBrand: model.lensBrands[row.key], hovered: false, split: splitLine(row, hover: false),
+                        overTime: overTimeLine(row, hover: false))
                     .hidden()
                     .accessibilityHidden(true)
             }
@@ -401,7 +405,8 @@ private struct StatisticList: View {
         VStack(spacing: 0) {
             ForEach(summary.listRows) { row in
                 ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
-                        lensBrand: model.lensBrands[row.key], hovered: isHovered(row), split: splitLine(row, hover: true))
+                        lensBrand: model.lensBrands[row.key], hovered: isHovered(row), split: splitLine(row, hover: true),
+                        overTime: overTimeLine(row, hover: true))
                     .onHover { inside in
                         // A list row lights its whole bar (M20-02).
                         model.hoveredSegment = nil
@@ -409,6 +414,14 @@ private struct StatisticList: View {
                     }
             }
         }
+    }
+
+    /// A row's strip of cells and its span line with Over time drawn (M24-01).
+    private func overTimeLine(_ row: SummaryRow, hover: Bool) -> ListRow.OverTimeLine? {
+        guard let overTime, let line = overTime.row(for: row.key) else { return nil }
+        let ramp = ChartPalette.ramp(accent)
+        let cells = line.levels.map { $0 > 0 ? ramp[min($0, ramp.count) - 1] : nil }
+        return ListRow.OverTimeLine(cells: cells, forms: overTime.spanLine(for: line)?.shorter ?? [])
     }
 
     /// A row's strip and second line with a split on (M20-01). While a segment of the
@@ -553,6 +566,16 @@ struct ListRow: View {
     let hovered: Bool
     /// M20-01: with a split on, the row's strip and its second line.
     var split: SplitLine?
+    /// M24-01: with Over time drawn, the row's strip of cells and its span line.
+    var overTime: OverTimeLine?
+
+    /// A row over time: its cells in the grid's fills and order (`nil` for an empty cell), and
+    /// its second line, widest first ("2019 – 2025 · most in 2022", then shorter, the span
+    /// last and never cut); none for a row with no dated photo, which keeps its Bars line.
+    struct OverTimeLine {
+        let cells: [Color?]
+        let forms: [String]
+    }
 
     /// A row's split: its segments' colours in stack order, and its second line, the
     /// "mostly" line or, while one of its bar's segments is hovered, that segment's numbers.
@@ -586,7 +609,9 @@ struct ListRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            if let split { SplitStrip(strip: split.strip) } else { SwatchChip(color: color) }
+            if let split { SplitStrip(strip: split.strip) }
+            else if let overTime { OverTimeStrip(cells: overTime.cells) }
+            else { SwatchChip(color: color) }
             icon
             VStack(alignment: .leading, spacing: 1) {
                 // Long names wrap to a second line instead of losing their middle.
@@ -617,6 +642,16 @@ struct ListRow: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("statistics.mostly")
                     }
+                } else if let overTime, !overTime.forms.isEmpty {
+                    // M24-01: the span line takes the place of the brand and device class. The
+                    // whole line if it fits; else without "most in"; else the span alone.
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(overTime.forms, id: \.self) { form in
+                            Text(form).lineLimit(1).fixedSize()
+                        }
+                    }
+                    .labelText(11, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary)
+                    .accessibilityIdentifier("statistics.span")
                 } else if let subtitle {
                     Text(subtitle).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary).lineLimit(1)
                 }
@@ -634,7 +669,11 @@ struct ListRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var hasSecondLine: Bool { split.map { $0.text != nil } ?? (subtitle != nil) }
+    private var hasSecondLine: Bool {
+        if let split { return split.text != nil }
+        if let overTime, !overTime.forms.isEmpty { return true }
+        return subtitle != nil
+    }
 
     private var hasIcons: Bool { ["cameras", "lenses", "phoneCameras"].contains(statistic.id) }
 
@@ -1152,6 +1191,25 @@ struct SwatchChip: View {
     var body: some View {
         Rectangle().fill(Theme.panel).frame(width: 20, height: 20)
             .overlay(Rectangle().fill(color).frame(width: 12, height: 12))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A list row over time (M24-01): its cells side by side, in the grid's fills and order,
+/// empty cells included (left as the paper), at the place and size of the split's strip.
+struct OverTimeStrip: View {
+    let cells: [Color?]
+
+    var body: some View {
+        Rectangle().fill(Theme.panel).frame(width: 20, height: 20)
+            .overlay {
+                HStack(spacing: 0) {
+                    ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                        Rectangle().fill(cell ?? Theme.panel)
+                    }
+                }
+                .frame(width: 14, height: 12)
+            }
             .accessibilityHidden(true)
     }
 }

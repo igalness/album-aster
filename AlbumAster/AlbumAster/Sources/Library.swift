@@ -183,7 +183,7 @@ final class Library {
         }
         hasPhotosLibraryFile = defaults.data(forKey: Self.photosLibraryBookmarkKey) != nil
         // A first scan the app quit in the middle of left part of a source behind.
-        try? store.removeIncompleteImports()
+        _ = try? store.removeIncompleteImports()
         refresh()
         noticeInterruptedScans()
         resumeHeaderPassIfNeeded()

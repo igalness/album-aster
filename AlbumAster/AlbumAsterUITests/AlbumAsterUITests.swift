@@ -404,6 +404,55 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].click()
     }
 
+    /// M24-05: with Over time on Cameras each list row shows its span line; hovering a cell gives
+    /// its row that cell's numbers and leaving puts the span back; Command-E (View › Next Chart
+    /// Kind) steps Pie, Bars, Over time and round again; Years shows no switch; the share sheet
+    /// opens on an Over time chart.
+    @MainActor func testOverTimeListHoverAndKeys() {
+        openSample("cameras")
+        XCTAssertTrue(app.buttons["chart.overTime"].waitForExistence(timeout: 5), "no Over time in the switch")
+        // Command-E: the next kind, round again. (This Mac's keyboard layout has no "e": the menu.)
+        let kinds = ["chart.pie", "chart.bar", "chart.overTime"]
+        let first = kinds.firstIndex { app.buttons[$0].isSelected } ?? 0
+        for step in 1...3 {
+            let next = kinds[(first + step) % kinds.count]
+            chooseInViewMenu("Next Chart Kind")
+            XCTAssertTrue(waitFor { self.app.buttons[next].isSelected }, "Command-E did not step to \(next) (step \(step))")
+        }
+        if !app.buttons["chart.overTime"].isSelected {
+            app.buttons["chart.overTime"].click()
+        }
+        offTheChart()
+        XCTAssertTrue(element("statistics.overTime").waitForExistence(timeout: 5), "Over time draws no grid")
+        // Every row's second line is its span: the sample's four cameras.
+        let spans = app.descendants(matching: .any).matching(identifier: "statistics.span")
+        XCTAssertTrue(waitFor { spans.count == 4 }, "not every row has its span line (\(spans.count))")
+        XCTAssertTrue(textShown("2019 – 2025 · most in 2022"), "X-T3's span line")
+        XCTAssertTrue(textShown("2021 – 2025 · most in 2024"), "iPhone 13's span line")
+        XCTAssertFalse(textShown("Fujifilm · mirrorless", timeout: 1), "the brand line stays with Over time")
+        // Hover X-T3's cell in 2022 (its row is the second, 2022 the seventh column from 2016).
+        let cell = element("overTime.cell.1.6")
+        XCTAssertTrue(cell.waitForExistence(timeout: 5), "the grid's cells are not elements")
+        XCTAssertEqual(cell.label, "2022, 120 photos")
+        cell.hover()
+        XCTAssertTrue(textShown("2022 · 120 · 18%"), "hovering a cell did not give its row the cell's numbers")
+        XCTAssertFalse(textShown("2019 – 2025 · most in 2022", timeout: 1), "the span line stays while its cell is hovered")
+        offTheChart()
+        XCTAssertTrue(textShown("2019 – 2025 · most in 2022"), "leaving the grid did not put the span line back")
+        XCTAssertFalse(textShown("2022 · 120 · 18%", timeout: 1))
+        // The share sheet opens on an Over time chart.
+        app.buttons["statistics.shareImage"].click()
+        XCTAssertTrue(app.buttons["share.copy"].waitForExistence(timeout: 10), "the share sheet did not open on Over time")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["share.copy"].waitForNonExistence(timeout: 5))
+        // Years has one kind: no switch.
+        app.buttons["statistic.years"].click()
+        XCTAssertTrue(app.buttons["statistics.shareImage"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["chart.bar"].exists, "Years shows a switch")
+        XCTAssertFalse(app.buttons["chart.pie"].exists || app.buttons["chart.overTime"].exists)
+        app.buttons["back"].click()
+    }
+
     /// M23-06: after a click on the chart switch, the pointer leaves the chart (as `pickSplit`
     /// does), so no hover changes what the next check reads.
     @MainActor private func offTheChart() { app.buttons["back"].hover() }
@@ -696,7 +745,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
 
     /// M17-03: the statistics shortcuts. Command-number and the arrows change statistic,
     /// stopping at the ends; a focused range handle takes the arrows and the first
-    /// Escape; Command-E switches pie and bars; Shift-Command-S opens the sheet and
+    /// Escape; Command-E steps to the next chart kind (M24-02); Shift-Command-S opens the sheet and
     /// Escape closes it; Escape goes back.
     @MainActor func testStatisticsShortcuts() {
         element("tile.trySample").click()

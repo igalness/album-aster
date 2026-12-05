@@ -142,6 +142,55 @@ enum ShareImageCheck {
             }
         }
         check(splitNamed.isEmpty, "no split card of the folder names it or a path \(splitNamed)")
+        // M24-04: Over time cards. Every statistic with Over time, all time and two ranges (one by
+        // month): the tall panel, "Over time" in the context line, the screen's grid, and each row's
+        // cells and undated photos adding up to its count, the card's own "Smaller items" too.
+        var overTimeCards = 0
+        for range in ranges {
+            for statistic in Statistic.standard where statistic.hasOverTime {
+                let what = "\(statistic.id) over time \(range.map { "\($0.first!.key)…\($0.last!.key)" } ?? "all time")"
+                defaults.set(ChartStyle.overTime.rawValue, forKey: "chartStyle.\(statistic.id)")
+                defer { defaults.removeObject(forKey: "chartStyle.\(statistic.id)") }
+                let shown = await model(sampleId, "Sample", sample: true, statistic, range: range)
+                await shown.countOverTimeIfNeeded()
+                guard let card = shown.shareCard() else { continue }
+                guard let view = ShareCardView(model: shown, accent: accent), let grid = view.overTime else {
+                    check(false, "\(what): the card draws the grid")
+                    continue
+                }
+                var same = card.layout == .tallPanel && card.context.hasSuffix(" · Over time")
+                    && card.context.contains("\(card.total.formatted()) photos")
+                    && grid == shown.overTimeSummary(for: statistic)
+                    && card.chartRows == grid.rows.map(\.row)
+                for row in card.rows {
+                    let line = grid.cardRow(row, of: card.rows)
+                    same = same && line.cells.reduce(0, +) + line.undated == row.value
+                }
+                if !same { check(false, "\(what): the Over time card's numbers agree (\(card.context))") }
+                overTimeCards += 1
+                // The sheet's image (preview, Copy, Share, drag-out) is this card, in the tall panel.
+                if range == nil, statistic.id == "cameras" {
+                    let sheet = ShareImage.make(model: shown, accent: accent)?.png
+                    check(sheet.map(pixelSize) == CGSize(width: 2400, height: 1800)
+                          && sheet == ShareCardView(model: shown, accent: accent, layoutOverride: .tallPanel)?.png(accent: accent)
+                          && sheet != ShareCardView(model: shown, accent: accent, layoutOverride: .standard)?.png(accent: accent),
+                          "the share image of Cameras over time is its card, in the tall panel")
+                    ShareImage.cleanUp()
+                }
+            }
+        }
+        check(overTimeCards >= 17, "every Over time card's numbers agree with the screen and each other (\(overTimeCards) cards)")
+        var overTimeNamed: [String] = []
+        for statistic in Statistic.standard where statistic.hasOverTime {
+            defaults.set(ChartStyle.overTime.rawValue, forKey: "chartStyle.\(statistic.id)")
+            let shown = await model(folderId, folder.name, sample: false, statistic, range: nil)
+            await shown.countOverTimeIfNeeded()
+            for text in shown.shareCard()?.texts ?? [] where text.contains("Invented trips") || text.contains("/") {
+                overTimeNamed.append("\(statistic.id): \(text)")
+            }
+            defaults.removeObject(forKey: "chartStyle.\(statistic.id)")
+        }
+        check(overTimeNamed.isEmpty, "no Over time card of the folder names it or a path \(overTimeNamed)")
         // The image, the clipboard and the file.
         let cameras = await model(sampleId, "Sample", sample: true, Statistic.standard.first { $0.id == "cameras" }!, range: nil)
         guard let image = ShareImage.make(model: cameras, accent: accent) else {

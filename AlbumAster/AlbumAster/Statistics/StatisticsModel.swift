@@ -1533,7 +1533,9 @@ final class StatisticsModel {
                          isSample: isSample, isPartial: isPartial,
                          lens: selected.id == "focalLengths" ? lens : nil,
                          // M20-06: a split card names its split, once it is counted for the bars showing.
-                         split: splitSummary(for: selected)?.split)
+                         split: splitSummary(for: selected)?.split,
+                         // M24-04: an Over time card names the kind and takes the tall panel.
+                         style: drawnStyle(for: selected))
     }
 
     /// The Share image button works: the statistic showing has something to draw.

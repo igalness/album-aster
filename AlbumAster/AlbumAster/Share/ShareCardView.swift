@@ -24,6 +24,8 @@ struct ShareCardView: View {
     var split: SplitSummary?
     var splitColors: [String: Color] = [:]
     var splitTextColors: [String: Color] = [:]
+    /// M24-04: an Over time card's grid, as on screen.
+    var overTime: OverTimeSummary?
     /// Review renders only: another layout than the card's own (M17-00).
     var layoutOverride: Layout?
 
@@ -69,8 +71,11 @@ struct ShareCardView: View {
             Text("Photos by").font(Typography.serif(30)).padding(.bottom, 6)
             Text(card.headline).headlineText(92).foregroundStyle(accent.accent)
                 .lineLimit(1).minimumScaleFactor(0.5)
+            // M24-04: in the tall panel's 400-point column a long line ("… · OVER TIME") takes a
+            // second line rather than losing its end.
             Text(card.context).labelText(14, tracking: 0.14).foregroundStyle(Theme.inkSecondary)
-                .lineLimit(1).minimumScaleFactor(0.7)
+                .lineLimit(layout == .tallPanel ? 2 : 1).minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: layout == .tallPanel)
                 .padding(.top, 16)
         }
     }
@@ -79,7 +84,7 @@ struct ShareCardView: View {
         VStack(spacing: 0) {
             ForEach(card.rows) { row in
                 ListRow(statistic: statistic, row: row, color: colors[row.key] ?? ChartPalette.other.color,
-                        lensBrand: lensBrands[row.key], hovered: false, split: splitLine(row))
+                        lensBrand: lensBrands[row.key], hovered: false, split: splitLine(row), overTime: overTimeLine(row))
             }
         }
         .overlay(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
@@ -92,6 +97,21 @@ struct ShareCardView: View {
         let keys = row.isOther && !card.foldedKeys.isEmpty ? card.foldedKeys : [row.key]
         return ListRow.SplitLine(row: row, split: split, colors: splitColors,
                                  segments: split.listSegments(combining: keys), mostly: split.mostly(combining: keys))
+    }
+
+    /// A row's strip of cells and span line (M24-04), the card's own "Smaller items" added
+    /// up from the grid rows the card does not name (`OverTimeSummary.cardRow`).
+    private func overTimeLine(_ row: SummaryRow) -> ListRow.OverTimeLine? {
+        guard let overTime else { return nil }
+        let line = overTime.cardRow(row, of: card.rows)
+        let ramp = ChartPalette.ramp(accent)
+        return ListRow.OverTimeLine(cells: line.levels.map { $0 > 0 ? ramp[min($0, ramp.count) - 1] : nil },
+                                    forms: overTime.spanLine(for: line)?.shorter ?? [])
+    }
+
+    private var caption: String {
+        if let overTime { return overTime.byMonth ? "One column per month" : "One column per year" }
+        return ChartCaption.text(statistic: statistic, style: style, chartRows: card.chartRows, lensPicked: card.lens != nil)
     }
 
     private var panel: some View {
@@ -108,7 +128,7 @@ struct ShareCardView: View {
                 SplitLegend(split: split, colors: splitColors)
             }
             chart.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Text(ChartCaption.text(statistic: statistic, style: style, chartRows: card.chartRows, lensPicked: card.lens != nil))
+            Text(caption)
                 .labelText(11, weight: .regular, tracking: 0.12).foregroundStyle(Theme.panelInkSecondary)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -142,7 +162,8 @@ struct ShareCardView: View {
                 lensPicked: card.lens != nil,
                 axisLabels: 7,
                 headroom: card.lens != nil ? 1.25 : 1,
-                split: style == .bar ? split : nil, splitColors: splitColors, splitTextColors: splitTextColors
+                split: style == .bar ? split : nil, splitColors: splitColors, splitTextColors: splitTextColors,
+                overTime: overTime, ramp: ChartPalette.ramp(accent)
             ))
             // Room for the classic primes' labels, which stack upwards where they crowd.
             .padding(.top, statistic.id == "focalLengths" ? 22 : 0)
@@ -167,10 +188,9 @@ extension ShareCardView {
     @MainActor init?(model: StatisticsModel, accent: AccentColors, layoutOverride: Layout? = nil) {
         guard let card = model.shareCard(), let summary = model.summary(for: model.selected) else { return nil }
         let statistic = model.shown(model.selected)
-        // As drawn on screen: bars while a split is on (M19-04), with the split (M20-06).
-        // Over time's card is M24's: until then an Over time chart shares as its bars.
-        let shownStyle = model.shownStyle(for: model.selected)
-        let style = shownStyle == .overTime ? .bar : shownStyle
+        // As drawn on screen: bars while a split is on (M19-04), with the split (M20-06);
+        // Over time with its grid (M24-04), once the grid is counted.
+        let style = model.drawnStyle(for: model.selected)
         let split = model.splitSummary(for: model.selected)
         // The screen's colours: the same palette over the same rows.
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
@@ -179,6 +199,7 @@ extension ShareCardView {
         self.init(card: card, statistic: statistic, style: style, colors: colors,
                   lensBrands: model.lensBrands, lensCropFactor: model.lensCropFactor,
                   split: split, splitColors: palette.splitColors(split), splitTextColors: palette.splitTextColors(split),
+                  overTime: style == .overTime ? model.overTimeSummary(for: model.selected) : nil,
                   layoutOverride: layoutOverride)
     }
 

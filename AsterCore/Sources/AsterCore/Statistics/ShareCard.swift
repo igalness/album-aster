@@ -19,9 +19,10 @@ public struct ShareCard: Sendable, Hashable {
         case tallPanel
 
         /// The one place a card's layout is chosen: the timelines (Years, and Years
-        /// by month) take the tall panel, every other statistic the standard layout.
-        public init(for statistic: Statistic) {
-            self = statistic.fillsYearGaps ? .tallPanel : .standard
+        /// by month) and every Over time chart (M24-04) take the tall panel, every other
+        /// chart the standard layout.
+        public init(for statistic: Statistic, style: ChartStyle = .bar) {
+            self = statistic.fillsYearGaps || style == .overTime ? .tallPanel : .standard
         }
     }
 
@@ -54,8 +55,11 @@ public struct ShareCard: Sendable, Hashable {
     ///   - isRange: a range is set, so the span reads as months rather than years.
     ///   - isPartial: a first scan is still filling the numbers in.
     ///   - split: the split on, named last in the context line: "SPLIT BY LENS" (M20-06).
+    ///   - style: the kind drawn; Over time is named last in the context line, "OVER TIME",
+    ///     and takes the tall panel (M24-04).
     public init(statistic: Statistic, summary: StatisticSummary, span: ClosedRange<Month>?,
-                isRange: Bool, isSample: Bool, isPartial: Bool = false, lens: String? = nil, split: Split? = nil) {
+                isRange: Bool, isSample: Bool, isPartial: Bool = false, lens: String? = nil, split: Split? = nil,
+                style: ChartStyle = .bar) {
         headline = statistic.headline
         var parts: [String] = []
         if isSample { parts.append("Sample library") }
@@ -63,6 +67,7 @@ public struct ShareCard: Sendable, Hashable {
         parts.append("\(count.formatted()) \(count == 1 ? "photo" : "photos")\(isPartial ? " so far" : "")")
         if let span { parts.append(Self.timeText(span, months: isRange)) }
         if let split { parts.append("Split by \(split.name)") }
+        if style == .overTime { parts.append("Over time") }
         context = parts.joined(separator: " · ")
         self.lens = lens
         rows = statistic.fillsYearGaps ? Self.largest(of: summary.listRows)
@@ -71,7 +76,7 @@ public struct ShareCard: Sendable, Hashable {
             ? summary.listRows.dropFirst(Self.rowLimit).map(\.key) : []
         chartRows = summary.chartRows
         total = summary.total
-        layout = Layout(for: statistic)
+        layout = Layout(for: statistic, style: style)
     }
 
     /// The list's rows for the card: the first `rowLimit`, then one "Smaller

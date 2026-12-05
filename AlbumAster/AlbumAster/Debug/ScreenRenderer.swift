@@ -801,6 +801,16 @@ enum ScreenRenderer {
             await model.load()
             add("large/lenses-over-time-long-names", model, sizes: [("minimum-window/", ContentView.minimumSize), ("", CGSize(width: 1440, height: 900))])
         }
+        // M24-04: the Over time cards, one per statistic and one with months.
+        let short = DateRange(first: Month(key: "2022-01")!, last: Month(key: "2023-06")!)
+        let cards: [(String, String, DateRange?)] = ["lenses", "cameras", "brands", "countries", "focalRanges", "phoneCameras"].enumerated()
+            .map { ("cards/over-time-\($0.offset + 1)-\($0.element)", $0.element, nil) } + [("cards/over-time-7-lenses-18-months", "lenses", short)]
+        for (file, id, range) in cards {
+            let model = await make(id, range, .overTime)
+            guard let view = ShareCardView(model: model, accent: cyan) else { continue }
+            FileHandle.standardError.write(Data("card \(file): \(view.card.context) · \(view.card.rows.count) rows · \(view.card.layout)\n".utf8))
+            screens.append(Screen(name: file, size: ShareCardView.size, view: AnyView(view), accent: cyan, scale: ShareCardView.scale))
+        }
         return screens
     }
 

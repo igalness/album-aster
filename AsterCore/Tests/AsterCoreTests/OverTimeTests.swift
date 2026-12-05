@@ -93,6 +93,18 @@ private struct Pair: Hashable {
         #expect(!yearsStatistic.byMonth().hasOverTime)
     }
 
+    /// M24-04: the one place a card's layout is chosen: the timelines and every Over time
+    /// chart take the tall panel.
+    @Test func overTimeCardsTakeTheTallPanel() {
+        for statistic in Statistic.standard {
+            for style in statistic.charts {
+                let expected: ShareCard.Layout = statistic.fillsYearGaps || style == .overTime ? .tallPanel : .standard
+                #expect(ShareCard.Layout(for: statistic, style: style) == expected, "\(statistic.id) \(style)")
+            }
+            #expect(ShareCard.Layout(for: statistic) == ShareCard.Layout(for: statistic, style: .bar))
+        }
+    }
+
     /// The stored `chartStyle.<id>` values: 1.2.0's two are unchanged, the new one is its own word.
     @Test func storedValues() {
         #expect(ChartStyle.allCases.map(\.rawValue) == ["pie", "bar", "overTime"])
@@ -182,6 +194,38 @@ private struct Pair: Hashable {
             }
         }
         return cases
+    }
+
+    /// M24-04: an Over time card. The tall panel, chosen in the one place a layout is chosen;
+    /// "Over time" in the context line; each of its rows, the card's own "Smaller items" too,
+    /// has cells and undated photos that add up to its count, and its span line.
+    @Test func theOverTimeCard() throws {
+        let cases = try everyCase { what, statistic, filters, drawn in
+            let grid = drawn.overTime
+            let histogram = try Statistics(store: store).monthHistogram(filters: filters)
+            let card = ShareCard(statistic: statistic, summary: drawn.summary, span: ShareCard.span(of: filters.dateRange, in: histogram),
+                                 isRange: filters.dateRange != nil, isSample: false, style: .overTime)
+            #expect(card.layout == .tallPanel, "\(what)")
+            #expect(card.context.hasSuffix(" · Over time"), "\(what): \(card.context)")
+            #expect(card.chartRows == grid.rows.map(\.row), "\(what): the grid's rows")
+            for row in card.rows {
+                let line = grid.cardRow(row, of: card.rows)
+                #expect(line.row == row, "\(what): \(row.label)")
+                #expect(line.cells.count == grid.columns.count, "\(what): \(row.label)")
+                #expect(line.cells.reduce(0, +) + line.undated == row.value, "\(what): \(row.label) adds up")
+                #expect(zip(line.cells, line.levels).allSatisfy { ($0 == 0) == ($1 == 0) && $1 >= 0 && $1 <= OverTimeSummary.fills },
+                        "\(what): \(row.label) levels")
+                if let named = grid.row(for: row.key), !row.isOther {
+                    #expect(line == named, "\(what): \(row.label) as on screen")
+                }
+            }
+            // The same card with Bars: as in 1.2.0, the standard layout and no kind named.
+            let bars = ShareCard(statistic: statistic, summary: drawn.summary, span: ShareCard.span(of: filters.dateRange, in: histogram),
+                                 isRange: filters.dateRange != nil, isSample: false)
+            #expect(bars.layout == .standard && !bars.context.contains("Over time"), "\(what)")
+            #expect(bars.rows == card.rows && bars.chartRows == card.chartRows && bars.total == card.total, "\(what)")
+        }
+        #expect(cases == 36)
     }
 
     @Test func aRowsCellsAndUndatedPhotosAddUpToItsCount() throws {
@@ -456,7 +500,13 @@ private struct Pair: Hashable {
         for n in 0..<4 { items.append(photo("d\(n)", "2021-03-0\(n + 1)T10:00:00", model: "X100V")) }
         items.append(photo("e0", nil, model: "GR III"))
         let (store, filters) = try store(items)
-        let grid = try drawn(cameras, store: store, filters: filters).overTime
+        let shown = try drawn(cameras, store: store, filters: filters)
+        let grid = shown.overTime
+        // M24-04: the card's context line names the kind.
+        let card = ShareCard(statistic: cameras, summary: shown.summary,
+                             span: ShareCard.span(of: nil, in: try Statistics(store: store).monthHistogram(filters: filters)),
+                             isRange: false, isSample: false, style: .overTime)
+        #expect(card.context == "15 photos · 2019 – 2025 · Over time")
         let xt3 = try #require(grid.row(for: grid.rows.first { $0.row.label.contains("X-T3") }!.row.key))
         let line = try #require(grid.spanLine(for: xt3))
         #expect(line.span == "2019 – 2025" && line.busiest == "2022")

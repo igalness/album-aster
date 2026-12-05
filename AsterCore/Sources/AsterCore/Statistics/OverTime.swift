@@ -66,6 +66,9 @@ public struct OverTimeSummary: Sendable, Hashable {
     public let largest: Cell?
     /// The fewest photos in such a cell that has any: the other end of the scale.
     public let smallest: Int?
+    /// The bands' ends every level is worked out with (`smallest` and `largest`, or the folded
+    /// cells' own when no named cell has photos).
+    private let low: Int, high: Int
     /// The columns are months, as Years draws them for a range of 24 months or fewer.
     public let byMonth: Bool
 
@@ -151,6 +154,8 @@ public struct OverTimeSummary: Sendable, Hashable {
         // With no such cell (only folded cells have photos), the folded cells set their own scale.
         let every = rows.flatMap(\.cells).filter { $0 > 0 }
         let low = smallest ?? every.min() ?? 0, high = largest?.count ?? every.max() ?? 0
+        self.low = low
+        self.high = high
         self.rows = rows.map { row in
             let dated = row.cells.indices.filter { row.cells[$0] > 0 }
             let top = row.cells.max() ?? 0
@@ -185,6 +190,25 @@ public struct OverTimeSummary: Sendable, Hashable {
 
     /// The row of a statistic's bar.
     public func row(for key: String) -> Row? { rows.first { $0.row.key == key } }
+
+    /// A row of a share card (M24-04), among the card's `rows`: the grid's own row for a row
+    /// it names; for the card's "Smaller items", every grid row the card does not name added
+    /// up (the rows it folds, and the grid's own "Smaller items"), levelled on the grid's one
+    /// scale, with its span and busiest column worked out again.
+    public func cardRow(_ row: SummaryRow, of cardRows: [SummaryRow]) -> Row {
+        if !row.isOther, let own = self.row(for: row.key) { return own }
+        let named = Set(cardRows.filter { !$0.isOther }.map(\.key))
+        var cells = Array(repeating: 0, count: columns.count)
+        var undated = 0
+        for line in rows where !named.contains(line.row.key) {
+            cells = zip(cells, line.cells).map(+)
+            undated += line.undated
+        }
+        let dated = cells.indices.filter { cells[$0] > 0 }
+        let top = cells.max() ?? 0
+        return Row(row: row, cells: cells, levels: cells.map { Self.level($0, smallest: low, largest: high) }, undated: undated,
+                   first: dated.first, last: dated.last, busiest: top > 0 ? cells.firstIndex(of: top) : nil)
+    }
 
     // MARK: words (M24-01, M24-02)
 

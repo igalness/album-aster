@@ -1,9 +1,13 @@
 import Foundation
 
 /// How a statistic can be drawn. The app maps each to a registered chart kind.
+/// The raw values are what `chartStyle.<statistic id>` stores.
 public enum ChartStyle: String, Sendable, Hashable, CaseIterable {
     case pie
     case bar
+    /// M23-04: a grid of the statistic's bars by year (or month), a darker cell for more
+    /// photos (`OverTimeSummary`). Its rows and list are the bar chart's.
+    case overTime
 }
 
 /// One of the statistics on the strip: a definition (dimension, measure,
@@ -67,6 +71,13 @@ public struct Statistic: Sendable, Hashable, Identifiable {
 
     public var canSwitch: Bool { charts.count > 1 }
 
+    /// M23-04: the statistic can be drawn over time.
+    public var hasOverTime: Bool { charts.contains(.overTime) }
+
+    /// The kinds the chart switch offers, in the switch's order: Pie, Bars, Over time,
+    /// only those the statistic has.
+    public var switchKinds: [ChartStyle] { ChartStyle.allCases.filter(charts.contains) }
+
     /// Years with a range of 24 months or fewer (M14-02): one bar per month,
     /// headed "Month".
     public func byMonth() -> Statistic {
@@ -97,24 +108,25 @@ public struct Statistic: Sendable, Hashable, Identifiable {
 }
 
 extension Statistic {
-    /// The eight statistics of 1.0.0, in strip order.
+    /// The eight statistics of 1.0.0, in strip order. M23-04: Over time on six of them;
+    /// not Years (its bars already run along time) nor Focal lengths (its own chart).
     public static let standard: [Statistic] = [
         Statistic(id: "brands", number: 1, title: "Brands", headline: "Brand", dimension: .brand,
-                  charts: [.pie, .bar], barDirection: .horizontal, unknownLabel: "Unknown brand", itemNoun: "brands"),
+                  charts: [.pie, .bar, .overTime], barDirection: .horizontal, unknownLabel: "Unknown brand", itemNoun: "brands"),
         Statistic(id: "cameras", number: 2, title: "Cameras", headline: "Camera", dimension: .camera,
-                  charts: [.bar, .pie], barDirection: .horizontal, unknownLabel: "Unknown camera", itemNoun: "cameras"),
+                  charts: [.bar, .pie, .overTime], barDirection: .horizontal, unknownLabel: "Unknown camera", itemNoun: "cameras"),
         Statistic(id: "phoneCameras", number: 3, title: "Phone cameras", headline: "Phone camera", dimension: .phoneCamera,
-                  charts: [.pie, .bar], barDirection: .horizontal, unknownLabel: "Unknown phone camera", itemNoun: "phone cameras"),
+                  charts: [.pie, .bar, .overTime], barDirection: .horizontal, unknownLabel: "Unknown phone camera", itemNoun: "phone cameras"),
         Statistic(id: "lenses", number: 4, title: "Lenses", headline: "Lens", dimension: .lensName,
-                  charts: [.bar, .pie], barDirection: .horizontal, unknownLabel: "Unknown lens", itemNoun: "lenses"),
+                  charts: [.bar, .pie, .overTime], barDirection: .horizontal, unknownLabel: "Unknown lens", itemNoun: "lenses"),
         Statistic(id: "focalRanges", number: 5, title: "Focal ranges", headline: "Focal range", dimension: .focalRange,
-                  charts: [.bar, .pie], barDirection: .vertical, unknownLabel: "Unknown focal range", itemNoun: "ranges"),
+                  charts: [.bar, .pie, .overTime], barDirection: .vertical, unknownLabel: "Unknown focal range", itemNoun: "ranges"),
         Statistic(id: "focalLengths", number: 6, title: "Focal lengths", headline: "Focal length", dimension: .focalLength,
                   charts: [.bar], barDirection: .vertical, unknownLabel: "Unknown focal length", itemNoun: "focal lengths"),
         Statistic(id: "years", number: 7, title: "Years", headline: "Year", dimension: .year,
                   charts: [.bar], barDirection: .vertical, unknownLabel: "Undated", itemNoun: "years", fillsYearGaps: true),
         Statistic(id: "countries", number: 8, title: "Countries", headline: "Country", dimension: .country,
-                  charts: [.bar, .pie], barDirection: .horizontal, unknownLabel: "Unknown country", itemNoun: "countries"),
+                  charts: [.bar, .pie, .overTime], barDirection: .horizontal, unknownLabel: "Unknown country", itemNoun: "countries"),
     ]
 }
 
@@ -310,12 +322,13 @@ public struct StatisticSummary: Sendable, Hashable {
         let listed = top.filter { !$0.isOther } + tail.map { row($0.key, Int($0.value)) } + top.filter(\.isOther)
 
         let chartRows: [SummaryRow]
-        switch chart {
+        // M23-04: Over time draws the bar chart's rows, so it is summarised as bars.
+        switch chart == .overTime ? .bar : chart {
         case .pie:
             chartRows = folded(largestFirst, keep: min(Self.maxPieSlices - 1, topN ?? Self.maxPieSlices - 1))
         case .bar where statistic.dimension.ordering == .countDescending:
             chartRows = folded(largestFirst, keep: topN ?? largestFirst.count)
-        case .bar:
+        case .bar, .overTime:
             var rows = known.map { row($0.key, Int($0.value)) }
             if statistic.fillsYearGaps, let months = timeAxis?.months {
                 // Months: every month of the range, empty ones included, after Earlier.

@@ -573,6 +573,27 @@ private struct Cell: Hashable {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
+    /// M24-03: Over time's other read, Years' groups, counted ahead with the same query as
+    /// `groupedCounts`, for the year and the month, every source and range: cancellable too.
+    @Test func groupedCountsAheadAreTheGroupedCounts() async throws {
+        let statistics = Statistics(store: store)
+        for source in sources {
+            for range in Self.ranges {
+                let filters = FilterSet(sourceIds: [source.id], dateRange: range)
+                for dimension in [Dimension.year, Dimension.month] + Statistic.standard.map({ $0.dimension(lens: nil) }) {
+                    let onDemand = try statistics.groupedCounts(dimension, filters: filters)
+                    let ahead = try await statistics.cancellableGroupedCounts(dimension, filters: filters)
+                    #expect(ahead == onDemand, "\(source.name) \(dimension.id)")
+                }
+            }
+        }
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await statistics.cancellableGroupedCounts(Dimension.year, filters: FilterSet())
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     /// M20-00b: with shared series, a segment stands for its series' value.
     @Test func sharedSegmentsStandForTheirValue() throws {
         try everyPair { what, statistic, split, _, drawn in

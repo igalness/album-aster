@@ -4,6 +4,7 @@ import AsterCore
 import Foundation
 
 /// M21-00b: counting a statistic's splits ahead, without the window (`-isolated -checkCountAhead`).
+/// M24-03: and its Over time, where it has one.
 /// Returns the failures.
 @MainActor
 enum CountAheadCheck {
@@ -34,11 +35,11 @@ enum CountAheadCheck {
         }
         let ranges: [DateRange?] = [nil, DateRange(first: Month(key: "2019-03")!, last: Month(key: "2021-08")!),
                                     DateRange(first: Month(key: "2022-01")!, last: Month(key: "2023-06")!)]
-        var pairs = 0
+        var pairs = 0, grids = 0
         // The sample, and All sources (the sample is left out of All sources, so: the folder).
         for (sourceId, name) in [(sampleId as Int64?, "sample"), (nil, "all sources")] {
             for range in ranges {
-                for statistic in Statistic.standard where !statistic.splits.isEmpty {
+                for statistic in Statistic.standard where !statistic.splits.isEmpty || statistic.hasOverTime {
                     defaults.removePersistentDomain(forName: suite)
                     let model = StatisticsModel(store: library.store, sourceId: sourceId, sourceName: name, selected: statistic, defaults: defaults)
                     model.isOnScreen = true
@@ -50,6 +51,31 @@ enum CountAheadCheck {
                         continue
                     }
                     let statistics = Statistics(store: library.store)
+                    // M24-03: Over time, counted ahead exactly as on demand, drawn at once when chosen.
+                    if statistic.hasOverTime {
+                        grids += 1
+                        let onDemand = StatisticsModel.countOverTime(statistic, filters: model.filters, histogram: model.histogram,
+                                                                     statistics: statistics)
+                        check(model.aheadOverTimeCount() == onDemand, "\(what) over time: counted ahead = on demand")
+                        let before = model.summary(for: statistic).map { ($0.total, $0.unknown) }
+                        model.setChartStyle(.overTime, for: statistic)
+                        await model.countOverTimeIfNeeded()
+                        let drawn = model.overTimeSummary(for: statistic)
+                        check(drawn != nil, "\(what) over time: drawn at once")
+                        let after = model.summary(for: statistic).map { ($0.total, $0.unknown) }
+                        check(before?.0 == after?.0 && before?.1 == after?.1, "\(what) over time: the same counts in the list")
+                        // A model that counts it on demand draws the same grid.
+                        let other = UserDefaults(suiteName: suite + "-on-demand")!
+                        other.removePersistentDomain(forName: suite + "-on-demand")
+                        other.set(ChartStyle.overTime.rawValue, forKey: "chartStyle.\(statistic.id)")
+                        let fresh = StatisticsModel(store: library.store, sourceId: sourceId, sourceName: name, selected: statistic, defaults: other)
+                        await fresh.load()
+                        await fresh.applyRange(range)
+                        await fresh.countOverTimeIfNeeded()
+                        check(drawn != nil && drawn == fresh.overTimeSummary(for: statistic), "\(what) over time: the same grid as on demand")
+                        other.removePersistentDomain(forName: suite + "-on-demand")
+                        model.setChartStyle(statistic.defaultChart, for: statistic)
+                    }
                     for split in statistic.splits {
                         pairs += 1
                         // Exactly what counting on demand gives.
@@ -68,8 +94,9 @@ enum CountAheadCheck {
                 }
             }
         }
-        // 2 sources × 3 ranges × 22 pairs.
+        // 2 sources × 3 ranges × 22 pairs; × 6 statistics with Over time.
         check(pairs == 132, "every pair checked (\(pairs))")
+        check(grids == 36, "every Over time checked (\(grids))")
 
         // What discards it, and what never starts it.
         defaults.removePersistentDomain(forName: suite)
@@ -80,8 +107,11 @@ enum CountAheadCheck {
         model.isOnScreen = true
         check(await waitUntil { model.aheadFinished }, "on screen: counted ahead")
         // Lenses is never split by Lens: nothing of Cameras' count ahead is left for it.
+        check(model.aheadOverTimeCount() != nil, "on screen: Over time counted ahead")
         model.selected = Statistic.standard[3]
         check(model.aheadCount(of: lens) == nil, "another statistic: what was counted is gone")
+        model.selected = Statistic.standard[0]
+        check(model.aheadOverTimeCount() == nil, "another statistic: its Over time is not Cameras'")
         model.selected = cameras
         check(await waitUntil { model.aheadFinished }, "back: counted ahead again")
         guard let end = model.histogram.end else {
@@ -90,22 +120,23 @@ enum CountAheadCheck {
         }
         model.setRange(DateRange(first: end.advanced(by: -30), last: end.advanced(by: -6)), final: false)
         check(model.aheadCount(of: lens) == nil && !model.aheadFinished, "dragging: discarded")
+        check(model.aheadOverTimeCount() == nil, "dragging: Over time discarded")
         model.countAhead()
         check(!model.aheadFinished, "dragging: never counted ahead")
         try? await Task.sleep(for: .milliseconds(300))
-        check(model.aheadCount(of: lens) == nil, "dragging: still nothing counted ahead")
+        check(model.aheadCount(of: lens) == nil && model.aheadOverTimeCount() == nil, "dragging: still nothing counted ahead")
         model.setRange(DateRange(first: end.advanced(by: -30), last: end.advanced(by: -6)), final: true)
         check(await waitUntil { model.aheadFinished }, "let go: counted ahead for the new range")
         model.dataChanged()
-        check(model.aheadCount(of: lens) == nil, "a scan's live refresh: discarded")
+        check(model.aheadCount(of: lens) == nil && model.aheadOverTimeCount() == nil, "a scan's live refresh: discarded")
         model.isPartial = true
         model.countAhead()
         try? await Task.sleep(for: .milliseconds(300))
-        check(model.aheadCount(of: lens) == nil, "while results grow: nothing counted ahead")
+        check(model.aheadCount(of: lens) == nil && model.aheadOverTimeCount() == nil, "while results grow: nothing counted ahead")
         model.isPartial = false
         check(await waitUntil { model.aheadFinished }, "results done: counted ahead")
         model.isOnScreen = false
-        check(model.aheadCount(of: lens) == nil, "off screen: discarded")
+        check(model.aheadCount(of: lens) == nil && model.aheadOverTimeCount() == nil, "off screen: discarded")
 
         // M21-00c: a stored split.lenses of "brand" is ignored, like any split a statistic no longer allows.
         defaults.removePersistentDomain(forName: suite)

@@ -24,6 +24,30 @@ public struct Statistics: Sendable {
         measure: Measure = .itemCount,
         filters: FilterSet = FilterSet()
     ) throws -> [GroupCount] {
+        let query = groupedQuery(dimension, measure: measure, filters: filters)
+        let groups = try store.writer.read { db in try Self.fetchGroups(db, query, dimension: dimension) }
+        return Self.fixedOrder(groups, dimension)
+    }
+
+    /// The same query as `groupedCounts`, the same SQL and the same rows, as an access that
+    /// stops when its task is cancelled (M24-03), as `cancellableSplitCounts` does for splits:
+    /// Over time counted ahead reads Years' groups with it. Throws `CancellationError` when cancelled.
+    public func cancellableGroupedCounts(
+        _ dimension: Dimension,
+        measure: Measure = .itemCount,
+        filters: FilterSet = FilterSet()
+    ) async throws -> [GroupCount] {
+        let query = groupedQuery(dimension, measure: measure, filters: filters)
+        let groups = try await store.writer.read { db in try Self.fetchGroups(db, query, dimension: dimension) }
+        return Self.fixedOrder(groups, dimension)
+    }
+
+    private struct GroupedQuery: Sendable {
+        let sql: String
+        let arguments: StatementArguments
+    }
+
+    private func groupedQuery(_ dimension: Dimension, measure: Measure, filters: FilterSet) -> GroupedQuery {
         var (conditions, arguments) = sqlConditions(filters, [.sources, .mediaKinds, .lens, .dateRange])
         if let inclusion = dimension.inclusion {
             conditions.append("(\(inclusion))")
@@ -42,13 +66,14 @@ public struct Statistics: Sendable {
             ORDER BY key = ?, \(order)
             """
         let all: [any DatabaseValueConvertible] = [dimension.unknownKey] + arguments + [dimension.unknownKey]
-        let groups = try store.writer.read { db in
-            try Row.fetchAll(db, sql: sql, arguments: StatementArguments(all)).map { row in
-                let key: String = row["key"]
-                return GroupCount(key: key, value: row["value"] ?? 0, isUnknown: key == dimension.unknownKey)
-            }
+        return GroupedQuery(sql: sql, arguments: StatementArguments(all))
+    }
+
+    private static func fetchGroups(_ db: Database, _ query: GroupedQuery, dimension: Dimension) throws -> [GroupCount] {
+        try Row.fetchAll(db, sql: query.sql, arguments: query.arguments).map { row in
+            let key: String = row["key"]
+            return GroupCount(key: key, value: row["value"] ?? 0, isUnknown: key == dimension.unknownKey)
         }
-        return Self.fixedOrder(groups, dimension)
     }
 
     /// Buckets such as focal ranges in their fixed order; any other dimension as given.

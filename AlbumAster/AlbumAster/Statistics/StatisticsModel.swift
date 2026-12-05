@@ -237,27 +237,58 @@ final class StatisticsModel {
     /// these filters (months for a range of 24 months or fewer), and Years' own groups.
     nonisolated static func countOverTime(_ statistic: Statistic, filters: FilterSet, histogram: MonthHistogram,
                                           statistics: Statistics) -> OverTimeCounted {
-        var filters = filters
-        filters.lens = nil
-        let counted = dimension(of: statistic, filters: filters, histogram: histogram)
-        let time = dimension(of: years, filters: filters, histogram: histogram)
+        let plan = overTimePlan(statistic, filters: filters, histogram: histogram)
         // Years' groups added up from the same counts: one query in all.
-        if counted.inclusion == nil && statistic.measure == years.measure {
-            let counts = (try? statistics.splitCounts(counted, by: time, measure: statistic.measure, filters: filters)) ?? []
-            return OverTimeCounted(dimension: counted.id, time: time.id, counts: counts,
-                                   years: Statistics.splitGroups(from: counts, split: time))
+        if plan.yearsFromCounts {
+            let counts = (try? statistics.splitCounts(plan.counted, by: plan.time, measure: statistic.measure, filters: plan.filters)) ?? []
+            return plan.assemble(counts: counts, years: nil)
         }
         // A statistic that counts only some photos (Phone cameras: phones only) needs Years' own
         // query; the two read side by side (the app's store allows reads at the same time).
-        let both = OverTimeReads(), unlensed = filters
+        let both = OverTimeReads()
         DispatchQueue.concurrentPerform(iterations: 2) { index in
             if index == 0 {
-                both.counts = (try? statistics.splitCounts(counted, by: time, measure: statistic.measure, filters: unlensed)) ?? []
+                both.counts = (try? statistics.splitCounts(plan.counted, by: plan.time, measure: statistic.measure, filters: plan.filters)) ?? []
             } else {
-                both.years = (try? statistics.groupedCounts(time, measure: years.measure, filters: unlensed)) ?? []
+                both.years = (try? statistics.groupedCounts(plan.time, measure: years.measure, filters: plan.filters)) ?? []
             }
         }
-        return OverTimeCounted(dimension: counted.id, time: time.id, counts: both.counts, years: both.years)
+        return plan.assemble(counts: both.counts, years: both.years)
+    }
+
+    /// M24-03: `countOverTime` as a count ahead does it: the same plan, the same two queries
+    /// (`cancellableSplitCounts`, `cancellableGroupedCounts`) and the same assembly, only
+    /// cancellable, one after the other at the lowest priority.
+    nonisolated static func countOverTimeAhead(_ statistic: Statistic, filters: FilterSet, histogram: MonthHistogram,
+                                               statistics: Statistics) async throws -> OverTimeCounted {
+        let plan = overTimePlan(statistic, filters: filters, histogram: histogram)
+        let counts = try await statistics.cancellableSplitCounts(plan.counted, by: plan.time, measure: statistic.measure, filters: plan.filters)
+        if plan.yearsFromCounts { return plan.assemble(counts: counts, years: nil) }
+        let years = try await statistics.cancellableGroupedCounts(plan.time, measure: years.measure, filters: plan.filters)
+        return plan.assemble(counts: counts, years: years)
+    }
+
+    /// What Over time reads, on demand or ahead: the statistic's dimension and Years' (year
+    /// or month) for the filters with no lens, and whether Years' groups add up from the counts.
+    struct OverTimePlan: Sendable {
+        let counted: AsterCore.Dimension
+        let time: AsterCore.Dimension
+        let filters: FilterSet
+        let yearsFromCounts: Bool
+
+        /// Years' groups from the counts when they add up to them, else from their own query.
+        func assemble(counts: [SplitCount], years: [GroupCount]?) -> OverTimeCounted {
+            OverTimeCounted(dimension: counted.id, time: time.id, counts: counts,
+                            years: years ?? Statistics.splitGroups(from: counts, split: time))
+        }
+    }
+
+    nonisolated static func overTimePlan(_ statistic: Statistic, filters: FilterSet, histogram: MonthHistogram) -> OverTimePlan {
+        var filters = filters
+        filters.lens = nil
+        let counted = dimension(of: statistic, filters: filters, histogram: histogram)
+        return OverTimePlan(counted: counted, time: dimension(of: years, filters: filters, histogram: histogram), filters: filters,
+                            yearsFromCounts: counted.inclusion == nil && statistic.measure == years.measure)
     }
 
     /// A statistic's groups with its Over time: the bars added up from the over-time counts
@@ -287,6 +318,11 @@ final class StatisticsModel {
     func countOverTimeIfNeeded() async {
         let statistic = selected
         guard showsOverTime(statistic), overTimeCounted[statistic.id] == nil, !groups.isEmpty else { return }
+        // M24-03: counted ahead for these filters: drawn from that, with no query.
+        if let ready = overTimeAhead(for: statistic) {
+            withAnimation(Self.change) { landOverTime(ready, for: statistic) }
+            return
+        }
         let mine = serial
         let store = store, filters = filters, histogram = histogram
         let (counted, overTime) = await Task.detached(priority: .userInitiated) {
@@ -298,6 +334,17 @@ final class StatisticsModel {
             countedBy[statistic.id] = counted.dimension
             overTimeCounted[statistic.id] = overTime
         }
+    }
+
+    /// Over time counted (on demand or ahead) for the filters showing, drawn: its bars added up
+    /// from its counts, as `countWithOverTime` gives them.
+    private func landOverTime(_ counted: OverTimeCounted, for statistic: Statistic) {
+        var unlensed = filters
+        unlensed.lens = nil
+        let dimension = Self.dimension(of: statistic, filters: unlensed, histogram: histogram)
+        groups[statistic.id] = Statistics.groups(from: counted.counts, dimension: dimension)
+        countedBy[statistic.id] = dimension.id
+        overTimeCounted[statistic.id] = counted
     }
 
     /// The grid of the statistic drawn over time, lined up with its bars; `nil` when it is not
@@ -332,6 +379,8 @@ final class StatisticsModel {
     /// id, for `aheadFilters`. Choosing one draws from it.
     /// None of it is drawn, so views do not observe it.
     @ObservationIgnored private var ahead: [String: SplitCounted] = [:]
+    /// M24-03: the statistic's Over time, counted ahead beside its splits for `aheadFilters`.
+    @ObservationIgnored private var aheadOverTime: OverTimeCounted?
     @ObservationIgnored private var aheadStatistic: String?
     @ObservationIgnored private var aheadFilters: FilterSet?
     @ObservationIgnored private var aheadTask: Task<Void, Never>?
@@ -349,6 +398,13 @@ final class StatisticsModel {
         return counted
     }
 
+    /// Over time counted ahead for `statistic`, if it is for the filters and bars showing.
+    private func overTimeAhead(for statistic: Statistic) -> OverTimeCounted? {
+        guard aheadStatistic == statistic.id, aheadFilters == filters, !dragging, let counted = aheadOverTime,
+              counted.dimension == countedBy[statistic.id] else { return nil }
+        return counted
+    }
+
     /// Keeps a split's count for the filters showing beside what was counted ahead.
     private func keepAhead(_ counted: SplitCounted, for statistic: Statistic) {
         guard aheadStatistic == statistic.id, aheadFilters == filters, !dragging, counted.dimension == countedBy[statistic.id],
@@ -363,6 +419,7 @@ final class StatisticsModel {
         aheadTask = nil
         aheadSerial += 1
         ahead = [:]
+        aheadOverTime = nil
         aheadStatistic = nil
         aheadFilters = nil
     }
@@ -380,6 +437,7 @@ final class StatisticsModel {
         if let chosen, splitCounted[statistic.id]?.split != chosen.id { return }
         if aheadStatistic != statistic.id || aheadFilters != filters {
             ahead = [:]
+            aheadOverTime = nil
             aheadStatistic = statistic.id
             aheadFilters = filters
         }
@@ -387,11 +445,25 @@ final class StatisticsModel {
         if let counted = splitCounted[statistic.id], counted.dimension == countedBy[statistic.id], ahead[counted.split] == nil {
             ahead[counted.split] = counted
         }
+        // M24-03: Over time, where the statistic has it and it is not the chart showing; counted
+        // on demand already for these filters, it is kept.
+        if aheadOverTime == nil, let counted = overTimeCounted[statistic.id], counted.dimension == countedBy[statistic.id],
+           countedRange == filters.dateRange {
+            aheadOverTime = counted
+        }
+        let overTime = statistic.hasOverTime && !showsOverTime(statistic) && aheadOverTime == nil
         let missing = statistic.splits.filter { ahead[$0.id] == nil && $0 != chosen }
-        guard !missing.isEmpty else { return }
+        guard overTime || !missing.isEmpty else { return }
         let store = store, filters = filters, histogram = histogram, mine = aheadSerial
         aheadTask = Task.detached(priority: .background) { [weak self] in
             let statistics = Statistics(store: store)
+            // Over time first: the switch's third choice is one click away.
+            if overTime {
+                guard !Task.isCancelled,
+                      let counted = try? await Self.countOverTimeAhead(statistic, filters: filters, histogram: histogram,
+                                                                       statistics: statistics) else { return }
+                await self?.landOverTimeAhead(counted, statistic: statistic, filters: filters, serial: mine)
+            }
             for split in missing {
                 guard !Task.isCancelled,
                       let counted = try? await Self.countSplitAhead(statistic, split: split, filters: filters, histogram: histogram,
@@ -411,6 +483,15 @@ final class StatisticsModel {
         }
     }
 
+    private func landOverTimeAhead(_ counted: OverTimeCounted, statistic: Statistic, filters: FilterSet, serial: Int) {
+        guard serial == aheadSerial, filters == self.filters, aheadStatistic == statistic.id else { return }
+        aheadOverTime = counted
+        // Chosen while it was being counted ahead, and not counted on demand yet: drawn now.
+        if showsOverTime(statistic), overTimeCounted[statistic.id] == nil, counted.dimension == countedBy[statistic.id] {
+            withAnimation(Self.change) { landOverTime(counted, for: statistic) }
+        }
+    }
+
     private func aheadEnded(serial: Int) {
         guard serial == aheadSerial else { return }
         aheadTask = nil
@@ -422,7 +503,10 @@ final class StatisticsModel {
         let chosen = split(for: selected)
         return aheadTask == nil && aheadStatistic == selected.id && aheadFilters == filters
             && selected.splits.allSatisfy { ahead[$0.id] != nil || $0 == chosen }
+            && (!selected.hasOverTime || showsOverTime(selected) || aheadOverTime != nil)
     }
+    /// What was counted ahead of Over time for the statistic showing, for the checks.
+    func aheadOverTimeCount() -> OverTimeCounted? { overTimeAhead(for: selected) }
     /// What was counted ahead of `split` for the statistic showing, for the checks.
     func aheadCount(of split: Split) -> SplitCounted? { countedAhead(split, for: selected) }
     #endif
@@ -1058,7 +1142,8 @@ final class StatisticsModel {
     /// - opening each statistic from the one before it while that one is being counted ahead
     ///   (cancelled by the switch), until its plain chart is there, and with its split
     ///   remembered, until the split is there too, with and without counting ahead;
-    /// - choosing each split once the count ahead has finished, until the split summary is there.
+    /// - choosing each split once the count ahead has finished, until the split summary is there;
+    /// - M24-03: choosing Over time once the count ahead has finished, and on demand.
     static func timeCountAhead(store: MediaStore, sourceId: Int64?, runs: Int = 5) async -> String {
         let suite = "time-count-ahead"
         let defaults = UserDefaults(suiteName: suite)!
@@ -1146,6 +1231,33 @@ final class StatisticsModel {
             defaults.removePersistentDomain(forName: suite)
         }
         lines += choose.sorted { $0.1 > $1.1 }.map { "choose \($0.0) after the count ahead: \($0.1) (the count ahead of the statistic took \($0.2))" }
+
+        // M24-03: choosing Over time once the count ahead has finished, and with counting ahead
+        // off (counted on demand), until the grid is there.
+        for statistic in Statistic.standard where statistic.hasOverTime {
+            var line = "choose Over time on \(statistic.id):"
+            for ahead in [true, false] {
+                var times: [Duration] = [], background: [Duration] = []
+                for _ in 0..<runs {
+                    defaults.removePersistentDomain(forName: suite)
+                    let model = fresh(statistic, ahead: ahead)
+                    await model.load()
+                    if ahead {
+                        let start = ContinuousClock.now
+                        await wait { model.aheadFinished }
+                        background.append(ContinuousClock.now - start)
+                    }
+                    let start = ContinuousClock.now
+                    model.setChartStyle(.overTime, for: statistic)
+                    await wait { model.overTimeSummary(for: statistic) != nil }
+                    times.append(ContinuousClock.now - start)
+                    model.isOnScreen = false
+                }
+                line += ahead ? " after the count ahead \(median(times)) (the count ahead took \(median(background)))"
+                              : "; on demand \(median(times))"
+            }
+            lines.append(line)
+        }
         defaults.removePersistentDomain(forName: suite)
         return lines.joined(separator: "\n")
     }

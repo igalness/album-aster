@@ -475,13 +475,19 @@ enum CarriedOverChecks {
                 "the Lightroom tile is scanned (\(lightroom.photoCount) photos)")
         // M19-01: the Lightroom tile's Rescan, on the fixture (no UI test rescans a real library).
         let generation = library.scanGeneration
+        let completedBefore = library.completedTileRescan?.serial ?? 0
         if let tile = C.element("tile.lightroom"), let rescan = C.button("Rescan", in: tile) {
             await C.click(rescan)
             C.check(await C.wait { library.scanGeneration != generation || library.lightroom.isScanning }, "Rescan on the Lightroom tile rescans it")
             await library.waitForScans()
             C.check(library.lightroom.phase == .idle && library.lightroom.photoCount == lightroom.photoCount,
                     "and ends with the same \(lightroom.photoCount) photos")
-            C.check(!C.exists("back"), "a click on Rescan does not also open the tile")
+            // M23-02: the rescan, once completed, opens the tile's statistics, and only that opens them.
+            C.check(await C.wait { C.exists("back") } && library.completedTileRescan?.id == library.lightroom.id
+                    && (library.completedTileRescan?.serial ?? 0) > completedBefore,
+                    "the completed rescan opens the Lightroom statistics")
+            await C.press("back")
+            _ = await C.wait { !C.exists("back") }
         } else {
             C.check(false, "the Lightroom tile has a Rescan button")
         }
@@ -838,13 +844,19 @@ private enum SourcesChecks {
         await C.press("back")
         _ = await C.wait { !C.exists("back") }
 
-        // A click on the tile's own Rescan button rescans, and does not also open the tile.
+        // A click on the tile's own Rescan button rescans. M23-02: once the rescan completes, its
+        // statistics open by themselves, through the completed rescan; back to the grid.
         let generation = library.scanGeneration
+        let completedBefore = library.completedTileRescan?.serial ?? 0
         if let folder = C.element("tile.folder.1"), let rescan = C.button("Rescan", in: folder) {
             await C.click(rescan)
             C.check(await C.wait { library.scanGeneration != generation || library.isScanning }, "Rescan rescans the folder")
-            await C.settle(800)
-            C.check(!C.exists("back"), "a click on Rescan does not also open the tile")
+            await library.waitForScans()
+            C.check(await C.wait { C.exists("back") } && library.completedTileRescan?.id == library.folders.first?.id
+                    && (library.completedTileRescan?.serial ?? 0) > completedBefore,
+                    "the completed rescan opens the folder's statistics")
+            await C.press("back")
+            _ = await C.wait { !C.exists("back") }
         } else {
             C.check(false, "the folder tile has a Rescan button")
         }

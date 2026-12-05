@@ -354,6 +354,57 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].click()
     }
 
+    /// M23-06: Over time on Cameras draws the grid and its legend; Bars brings the 1.2.0
+    /// chart back; Over time is kept across a relaunch; with a split on, Over time (and Pie)
+    /// is disabled and the chart is bars, and None brings Over time back.
+    @MainActor func testOverTimeOnCameras() {
+        openSample("cameras")
+        let overTime = app.buttons["chart.overTime"], bar = app.buttons["chart.bar"]
+        XCTAssertTrue(overTime.waitForExistence(timeout: 5), "no Over time in the switch")
+        overTime.click()
+        offTheChart()
+        XCTAssertTrue(element("statistics.overTime").waitForExistence(timeout: 5), "Over time draws no grid")
+        XCTAssertTrue(element("statistics.overTimeLegend").exists, "Over time has no legend")
+        XCTAssertTrue(textShown("Most: "), "the legend does not name the largest cell")
+        XCTAssertTrue(overTime.isSelected)
+        // Bars: the 1.2.0 chart, and no grid.
+        bar.click()
+        offTheChart()
+        XCTAssertTrue(element("statistics.overTime").waitForNonExistence(timeout: 5), "the grid stays with Bars")
+        XCTAssertTrue(bar.isSelected)
+        XCTAssertFalse(element("statistics.overTimeLegend").exists)
+        // Over time is remembered across a relaunch.
+        overTime.click()
+        offTheChart()
+        XCTAssertTrue(element("statistics.overTime").waitForExistence(timeout: 5))
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments = ["-isolated", "-keepIsolated"]
+        app.launch()
+        let open = element("tile.sample").button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "the sample is not kept")
+        open.click()
+        app.buttons["statistic.cameras"].click()
+        XCTAssertTrue(element("statistics.overTime").waitForExistence(timeout: 10), "Over time was not kept across a relaunch")
+        XCTAssertTrue(app.buttons["chart.overTime"].isSelected)
+        // A split: bars, with Pie and Over time disabled; None brings Over time back.
+        pickSplit("lensName")
+        XCTAssertTrue(element("statistics.legend").waitForExistence(timeout: 5), "no split")
+        XCTAssertTrue(element("statistics.overTime").waitForNonExistence(timeout: 5), "the grid stays with a split")
+        XCTAssertFalse(app.buttons["chart.overTime"].isEnabled, "Over time is enabled with a split")
+        XCTAssertFalse(app.buttons["chart.pie"].isEnabled, "Pie is enabled with a split")
+        XCTAssertTrue(app.buttons["chart.bar"].isSelected, "the chart is not bars with a split")
+        pickSplit("none")
+        XCTAssertTrue(element("statistics.overTime").waitForExistence(timeout: 5), "None does not bring Over time back")
+        XCTAssertTrue(app.buttons["chart.overTime"].isEnabled)
+        XCTAssertTrue(app.buttons["chart.overTime"].isSelected)
+        app.buttons["back"].click()
+    }
+
+    /// M23-06: after a click on the chart switch, the pointer leaves the chart (as `pickSplit`
+    /// does), so no hover changes what the next check reads.
+    @MainActor private func offTheChart() { app.buttons["back"].hover() }
+
     /// M20-05: a folder of invented photos has no places: split by Country, the note says
     /// so and Remove split takes the split away.
     @MainActor func testNothingToSplitNote() {
@@ -619,9 +670,11 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 5), "a click on the tile's body did not open it")
         app.buttons["back"].click()
         XCTAssertTrue(waitFor { !self.app.buttons["back"].exists && folder.button("Rescan").exists }, "not back on the grid")
-        // Its own Rescan button rescans, and nothing opens.
+        // Its own Rescan button rescans. M23-02: when that rescan completes, its statistics open
+        // by themselves (a folder of invented photos rescans in well under a second); back to the grid.
         folder.button("Rescan").click()
-        XCTAssertFalse(app.buttons["back"].waitForExistence(timeout: 2), "Rescan also opened the tile")
+        XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 20), "the rescan's statistics did not open when it completed")
+        app.buttons["back"].click()
         XCTAssertTrue(folder.button("Open").waitForExistence(timeout: 20))
         // Arrows: the first selects Lightroom, two more reach the folder; Return opens it.
         app.typeKey(.rightArrow, modifierFlags: [])

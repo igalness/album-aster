@@ -3,6 +3,11 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m23" it renders Over time (M23-05): six statistics over time, Lenses over
+# time with a range of 24 months or fewer, Cameras as Bars and the switch, at
+# 2880 x 1800 and at the minimum window, from the sample; and Lenses and Cameras
+# over time on the large invented store at the minimum window.
+#
 # With "m19" it renders every share card in the layout the app gives it
 # (<output folder>/cards/; Years and Month in the tall panel, M19-02), and the
 # split charts at 2880 x 1800 and at the minimum window, from the sample.

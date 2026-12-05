@@ -405,6 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // `-renderScreens m21` renders the M21 screens: the "mostly" line, Lenses by Camera,
             // the new mark, and the store screenshots.
             if arguments.contains("m21") { return await ScreenRenderer.m21Screens() }
+            if arguments.contains("m23") { return await ScreenRenderer.m23Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

@@ -715,6 +715,49 @@ enum ScreenRenderer {
         return screens
     }
 
+    /// Everything rendered for M23, at 1440 × 900 points (2880 × 1800 pixels) and at the
+    /// smallest window, from the sample: six statistics over time, Lenses over time with a
+    /// range of 24 months or fewer, Cameras as Bars, and the switch with three choices; from
+    /// the large invented store at the smallest window, Lenses and Cameras over time across
+    /// its whole span. Each model has defaults of its own (`sampleModels`).
+    static func m23Screens() async -> [Screen] {
+        guard let make = sampleModels("m23") else { return [] }
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let sizes = [("", CGSize(width: 1440, height: 900)), ("minimum-window/", ContentView.minimumSize)]
+        var screens: [Screen] = []
+        func add(_ name: String, _ model: StatisticsModel, sizes: [(String, CGSize)] = sizes) {
+            if let grid = model.overTimeSummary(for: model.selected) {
+                let most = grid.largest.map { "\($0.count) in \(grid.columns[$0.column].longLabel)" } ?? "none"
+                FileHandle.standardError.write(Data(("\(name): \(grid.rows.count) rows × \(grid.columns.count) columns"
+                    + " (\(grid.columns.first?.label ?? "") to \(grid.columns.last?.label ?? "")), most \(most), undated \(grid.undated)\n").utf8))
+            }
+            for (folder, size) in sizes {
+                screens.append(Screen(name: folder + name, size: size, view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
+            }
+        }
+        for (number, id) in ["lenses", "cameras", "brands", "countries", "focalRanges", "phoneCameras"].enumerated() {
+            add("\(number + 1)-\(id)-over-time", await make(id, nil, .overTime))
+        }
+        let short = DateRange(first: Month(key: "2022-01")!, last: Month(key: "2023-06")!)
+        add("7-lenses-over-time-18-months", await make("lenses", short, .overTime))
+        // Cameras as Bars: the 1.2.0 chart, number for number, with the switch's three choices.
+        add("8-cameras-bars", await make("cameras", nil, .bar))
+        // The switch on a statistic with two kinds (Years has one: Bars).
+        add("9-years-switch-one-choice", await make("years", nil, nil))
+        // The large invented store, its whole span, at the smallest window.
+        if let store = try? MediaStore.inMemory(), (try? LargeInventedSource.addAll(to: store)) != nil {
+            for id in ["lenses", "cameras"] {
+                let statistic = Statistic.standard.first { $0.id == id }!
+                let defaults = freshDefaults("render-m23-large-\(id)")
+                defaults.set(ChartStyle.overTime.rawValue, forKey: "chartStyle.\(id)")
+                let model = StatisticsModel(store: store, sourceId: nil, sourceName: "All sources", selected: statistic, defaults: defaults)
+                await model.load()
+                add("large/\(id)-over-time", model, sizes: [("minimum-window/", ContentView.minimumSize)])
+            }
+        }
+        return screens
+    }
+
     /// M20-06: the split share cards, each beside its plain card.
     static func splitCardScreens(_ make: (String, DateRange?, ChartStyle?) async -> StatisticsModel) async -> [Screen] {
         let cyan = AccentColors(rgb: AccentChoice.default.rgb)

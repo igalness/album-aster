@@ -245,12 +245,12 @@ final class StatisticsModel {
         }
         // A statistic that counts only some photos (Phone cameras: phones only) needs Years' own
         // query; the two read side by side (the app's store allows reads at the same time).
-        let both = OverTimeReads()
+        let both = OverTimeReads(), unlensed = filters
         DispatchQueue.concurrentPerform(iterations: 2) { index in
             if index == 0 {
-                both.counts = (try? statistics.splitCounts(counted, by: time, measure: statistic.measure, filters: filters)) ?? []
+                both.counts = (try? statistics.splitCounts(counted, by: time, measure: statistic.measure, filters: unlensed)) ?? []
             } else {
-                both.years = (try? statistics.groupedCounts(time, measure: years.measure, filters: filters)) ?? []
+                both.years = (try? statistics.groupedCounts(time, measure: years.measure, filters: unlensed)) ?? []
             }
         }
         return OverTimeCounted(dimension: counted.id, time: time.id, counts: both.counts, years: both.years)

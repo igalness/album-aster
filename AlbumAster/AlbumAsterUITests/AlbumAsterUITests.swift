@@ -453,6 +453,159 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].click()
     }
 
+    // MARK: saved views and the split by Focal range (M25-05)
+
+    /// The Saved control's VoiceOver label: "Saved views, 3", or "Saved views, none".
+    @MainActor private func savedLabel() -> String { element("statistics.saved").label }
+
+    /// Opens the Saved list and waits for "Save this view…".
+    @MainActor private func openSavedList() {
+        element("statistics.saved").click()
+        XCTAssertTrue(element("saved.save").waitForExistence(timeout: 5), "the Saved list did not open")
+    }
+
+    /// Opens the Saved list, then the sheet with "Save this view…", and saves under the suggested name.
+    @MainActor private func saveThisView(expecting button: String = "Save") {
+        openSavedList()
+        element("saved.save").click()
+        XCTAssertTrue(element("saveView.name").waitForExistence(timeout: 5), "the Save view sheet did not open")
+        let save = element("saveView.save")
+        XCTAssertTrue(waitFor(timeout: 3) { save.label.caseInsensitiveCompare(button) == .orderedSame }, "the button reads \(save.label), not \(button)")
+        save.click()
+        XCTAssertTrue(element("saveView.name").waitForNonExistence(timeout: 5), "the sheet did not close")
+        offTheChart()
+    }
+
+    /// Drags the band's start handle a third of the way in: a range of its own.
+    @MainActor private func setARange() -> String {
+        let lower = element("range.lower"), upper = element("range.upper")
+        XCTAssertTrue(lower.waitForExistence(timeout: 5) && upper.exists)
+        let start = lower.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: (upper.frame.midX - lower.frame.midX) / 3, dy: 0)))
+        XCTAssertTrue(app.buttons["range.reset"].waitForExistence(timeout: 5), "no range after dragging")
+        sleep(1)
+        offTheChart()
+        return Self.text(app.staticTexts["range.label"])
+    }
+
+    /// M25-05: a view saved from Cameras split by Lens with a range opens again after the
+    /// statistic, the split and the range have changed: the screen is back and its row is
+    /// ticked ("current view"). Changing the split takes the tick away.
+    @MainActor func testSavedViewOpensAndTicks() {
+        openSample("cameras")
+        pickSplit("lensName")
+        let range = setARange()
+        XCTAssertFalse(range.localizedCaseInsensitiveContains("All time"))
+        XCTAssertEqual(savedLabel(), "Saved views, none")
+        saveThisView()
+        XCTAssertTrue(waitFor { self.savedLabel() == "Saved views, 1" }, "the count reads \(savedLabel())")
+        // Change the split, the range and the statistic.
+        pickSplit("country")
+        app.buttons["range.reset"].click()
+        XCTAssertTrue(waitFor { Self.text(self.app.staticTexts["range.label"]).localizedCaseInsensitiveContains("All time") })
+        app.buttons["statistic.brands"].click()
+        offTheChart()
+        XCTAssertTrue(waitFor { self.app.buttons["statistic.brands"].isSelected })
+        // Open the view.
+        openSavedList()
+        let row = element("saved.view.0")
+        XCTAssertTrue(row.exists, "the view is not listed")
+        XCTAssertNotEqual(row.value as? String, "current view", "the row is ticked on another screen")
+        row.click()
+        offTheChart()
+        XCTAssertTrue(waitFor { self.app.buttons["statistic.cameras"].isSelected }, "the view did not open Cameras")
+        XCTAssertTrue(textShown("split by lens"), "the view did not bring the split back")
+        XCTAssertTrue(waitFor { Self.text(self.app.staticTexts["range.label"]) == range },
+                      "the range reads \(Self.text(app.staticTexts["range.label"])), not \(range)")
+        openSavedList()
+        XCTAssertEqual(element("saved.view.0").value as? String, "current view", "the row is not ticked")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element("saved.save").waitForNonExistence(timeout: 5), "Escape did not close the list")
+        XCTAssertTrue(app.buttons["back"].exists, "Escape went back instead of closing the list")
+        // Another split: no tick.
+        pickSplit("country")
+        openSavedList()
+        XCTAssertNotEqual(element("saved.view.0").value as? String, "current view", "the tick stays after the split changed")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element("saved.save").waitForNonExistence(timeout: 5))
+        app.buttons["back"].click()
+    }
+
+    /// M25-05: a saved view is kept across a relaunch; removing it empties the list.
+    @MainActor func testSavedViewSurvivesRelaunchAndIsRemoved() {
+        openSample("cameras")
+        saveThisView()
+        XCTAssertTrue(waitFor { self.savedLabel() == "Saved views, 1" })
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments = ["-isolated", "-keepIsolated"]
+        app.launch()
+        let open = element("tile.sample").button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "the sample is not kept")
+        open.click()
+        XCTAssertTrue(element("statistics.saved").waitForExistence(timeout: 10))
+        XCTAssertEqual(savedLabel(), "Saved views, 1", "the view was not kept across a relaunch")
+        openSavedList()
+        let row = element("saved.view.0")
+        XCTAssertTrue(row.exists && row.label == "Cameras", "the row reads \(row.label)")
+        // The remove control shows on hover; it is always there for VoiceOver.
+        let remove = element("saved.remove.0")
+        XCTAssertEqual(remove.label, "Remove Cameras")
+        row.hover()
+        remove.click()
+        XCTAssertTrue(element("saved.empty").waitForExistence(timeout: 5), "the list is not empty after removing the view")
+        XCTAssertFalse(element("saved.view.0").exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitFor { self.savedLabel() == "Saved views, none" }, "the count reads \(savedLabel())")
+        app.buttons["back"].click()
+    }
+
+    /// M25-05: saving again under the same name reads "Replace" and the count stays at one.
+    @MainActor func testSavingUnderTheSameNameReplaces() {
+        openSample("cameras")
+        saveThisView()
+        XCTAssertTrue(waitFor { self.savedLabel() == "Saved views, 1" })
+        saveThisView(expecting: "Replace")
+        XCTAssertTrue(waitFor { self.savedLabel() == "Saved views, 1" }, "the count reads \(savedLabel()) after Replace")
+        app.buttons["back"].click()
+    }
+
+    /// M25-05: View › Save View… opens the sheet; Escape closes it and saves nothing.
+    @MainActor func testSaveViewFromTheViewMenuAndEscape() {
+        openSample("cameras")
+        chooseInViewMenu("Save View…")
+        let field = element("saveView.name")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "View › Save View… did not open the sheet")
+        XCTAssertEqual(field.value as? String, "Cameras", "the field does not hold the suggested name")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "Escape did not close the sheet")
+        XCTAssertTrue(app.buttons["back"].exists, "Escape went back as well")
+        XCTAssertEqual(savedLabel(), "Saved views, none", "Escape saved a view")
+        app.buttons["back"].click()
+    }
+
+    /// M25-05: Cameras by Focal range: the legend lists the ranges in focal order, and the
+    /// mostly line names a range.
+    @MainActor func testSplitCamerasByFocalRange() {
+        openSample("cameras")
+        pickSplit("focalRange")
+        let legend = element("statistics.legend")
+        XCTAssertTrue(legend.waitForExistence(timeout: 5), "no legend")
+        // Each range the legend names, found by its exact name, in reading order (line, then left to right).
+        let order = ["Under 18 mm", "18–23 mm", "24–34 mm", "35–49 mm", "50–69 mm", "70–104 mm", "105–199 mm", "200–399 mm", "400 mm and over"]
+        var found: [(name: String, frame: CGRect)] = []
+        for range in order {
+            // The legend's names are static texts, read as their values.
+            let item = legend.staticTexts.matching(NSPredicate(format: "value ==[c] %@", range)).firstMatch
+            if item.exists { found.append((range, item.frame)) }
+        }
+        let read = found.sorted { abs($0.frame.minY - $1.frame.minY) > 4 ? $0.frame.minY < $1.frame.minY : $0.frame.minX < $1.frame.minX }.map(\.name)
+        XCTAssertGreaterThanOrEqual(found.count, 3, "the legend lists \(found.map(\.name)): \(legend.debugDescription)")
+        XCTAssertEqual(read, found.map(\.name), "the ranges are not in focal order")
+        XCTAssertTrue(textShown("Mostly 24–34 mm"), "no mostly line names a range")
+        app.buttons["back"].click()
+    }
+
     /// M23-06: after a click on the chart switch, the pointer leaves the chart (as `pickSplit`
     /// does), so no hover changes what the next check reads.
     @MainActor private func offTheChart() { app.buttons["back"].hover() }

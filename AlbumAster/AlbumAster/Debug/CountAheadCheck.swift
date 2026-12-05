@@ -94,8 +94,8 @@ enum CountAheadCheck {
                 }
             }
         }
-        // 2 sources × 3 ranges × 22 pairs; × 6 statistics with Over time.
-        check(pairs == 132, "every pair checked (\(pairs))")
+        // 2 sources × 3 ranges × 28 pairs (M25-04: six by Focal range); × 6 statistics with Over time.
+        check(pairs == 168, "every pair checked (\(pairs))")
         check(grids == 36, "every Over time checked (\(grids))")
 
         // What discards it, and what never starts it.

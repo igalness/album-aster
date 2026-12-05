@@ -858,11 +858,19 @@ enum ScreenRenderer {
         // The sheet: a suggested name, and a name that exists.
         let state = three.savedState
         let request = SaveViewRequest(state: state, suggested: state.suggestedName(in: three.histogram), kept: state.keptLine(in: three.histogram))
-        let sheetSize = [("", CGSize(width: 480, height: 250))]
-        add("5-sheet-suggested-name", SaveViewSheet(request: request, exists: { _ in false }, save: { _ in }, cancel: {}, drawnForRender: true), sizes: sheetSize)
-        add("6-sheet-replace", SaveViewSheet(request: request, exists: { three.savedViews.views.contains(named: $0) }, save: { _ in }, cancel: {},
-                                                 drawnForRender: true),
-            sizes: sheetSize)
+        // The sheet over the screen, where a sheet comes down from the window's top edge.
+        func overScreen(_ sheet: SaveViewSheet) -> some View {
+            ZStack(alignment: .top) {
+                StatisticsView(model: three, scrolls: false)
+                Color.black.opacity(0.25)
+                sheet.overlay(Rectangle().stroke(Theme.rule, lineWidth: 1)).shadow(radius: 12)
+            }
+        }
+        add("5-sheet-suggested-name", overScreen(SaveViewSheet(request: request, exists: { _ in false }, save: { _ in }, cancel: {},
+                                                               drawnForRender: true)))
+        let replacing = SaveViewRequest(state: state, suggested: views[1].0, kept: request.kept)
+        add("6-sheet-replace", overScreen(SaveViewSheet(request: replacing, exists: { three.savedViews.views.contains(named: $0) },
+                                                        save: { _ in }, cancel: {}, drawnForRender: true)))
 
         // M25-04: split by Focal range on the six statistics, and Years by month.
         let focal = Split(id: "focalRange")!

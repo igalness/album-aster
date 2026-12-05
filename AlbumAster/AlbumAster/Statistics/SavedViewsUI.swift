@@ -210,14 +210,17 @@ struct SavedList: View {
             .accessibilityAddTraits(ticked ? .isSelected : [])
             .accessibilityIdentifier("saved.view.\(index)")
             // On hover; always there for VoiceOver. Removing asks nothing.
+            // Drawn clear rather than at no opacity, which would take it out of VoiceOver's reach.
             Button { list.remove(named: view.name) } label: {
-                Text("Remove").labelText(10, tracking: 0.1)
+                // The label type's capitals written out, not set as a text case, which would also
+                // turn VoiceOver's "Remove Cameras by Lens" into capitals.
+                Text("REMOVE").font(Typography.body(10, weight: .semibold)).tracking(1)
+                    .foregroundStyle(showsRemove ? Theme.ink : .clear)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 32)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .opacity(showsRemove ? 1 : 0)
             .allowsHitTesting(showsRemove)
             .accessibilityLabel("Remove \(view.name)")
             .accessibilityIdentifier("saved.remove.\(index)")

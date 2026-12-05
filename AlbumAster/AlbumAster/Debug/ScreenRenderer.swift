@@ -814,6 +814,58 @@ enum ScreenRenderer {
         return screens
     }
 
+    /// M25: the saved views (the strip with "SAVED · 3", the list open with three views and
+    /// one ticked, empty, at twenty; the sheet with a suggested name and with "Replace") and
+    /// the split by Focal range.
+    static func m25Screens() async -> [Screen] {
+        var screens: [Screen] = []
+        guard let make = sampleModels("m25") else { return screens }
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let sizes = [("", CGSize(width: 1440, height: 900)), ("minimum-window/", ContentView.minimumSize)]
+        func add(_ name: String, _ view: some View, sizes: [(String, CGSize)] = sizes) {
+            for (folder, size) in sizes {
+                screens.append(Screen(name: folder + name, size: size, view: AnyView(view), accent: cyan))
+            }
+        }
+        func month(_ key: String) -> Month { Month(key: key)! }
+        // Three views, the screen on the second: Cameras by Lens, 2019 – 2023.
+        let three = await make("cameras", nil, .bar)
+        let range = DateRange(first: month("2019-01"), last: month("2023-12"))
+        let views: [(String, SavedView)] = [
+            ("Lenses over time", SavedView(statistic: "lenses", chartKind: .overTime, split: nil, range: nil, lens: nil)),
+            ("Cameras by Lens · 2019 – 2023", SavedView(statistic: "cameras", chartKind: .bar, split: "lensName", range: range, lens: nil)),
+            ("Brands", SavedView(statistic: "brands", chartKind: .pie, split: nil, range: nil, lens: nil)),
+        ]
+        for (name, view) in views { three.savedViews.save(view, as: name) }
+        three.apply(views[1].1)
+        await three.load()
+        await three.countSplitIfNeeded()
+        FileHandle.standardError.write(Data("saved: \(three.savedViews.views.views.map(\.name)), ticked \(three.savedViews.views.matching(three.savedState)?.name ?? "none")\n".utf8))
+        add("1-strip-saved-3", StatisticsView(model: three, scrolls: false))
+        add("2-saved-list-three-one-ticked", StatisticsView(model: three, scrolls: false)
+            .environment(\.savedListDrawnOpen, true).environment(\.savedListDrawnHover, "Brands"))
+        let empty = await make("cameras", nil, .bar)
+        add("3-saved-list-empty", StatisticsView(model: empty, scrolls: false).environment(\.savedListDrawnOpen, true))
+        let twenty = await make("lenses", nil, .overTime)
+        let ids = ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "countries"]
+        for index in 0..<SavedViews.limit {
+            let id = ids[index % ids.count]
+            let state = SavedView(statistic: id, chartKind: .bar, split: nil,
+                                  range: DateRange(first: month(String(format: "%04d-01", 2016 + index % 10)), last: month(String(format: "%04d-12", 2016 + index % 10))), lens: nil)
+            twenty.savedViews.save(state, as: state.suggestedName(in: twenty.histogram))
+        }
+        add("4-saved-list-twenty", StatisticsView(model: twenty, scrolls: false).environment(\.savedListDrawnOpen, true))
+        // The sheet: a suggested name, and a name that exists.
+        let state = three.savedState
+        let request = SaveViewRequest(state: state, suggested: state.suggestedName(in: three.histogram), kept: state.keptLine(in: three.histogram))
+        let sheetSize = [("", CGSize(width: 480, height: 250))]
+        add("5-sheet-suggested-name", SaveViewSheet(request: request, exists: { _ in false }, save: { _ in }, cancel: {}, drawnForRender: true), sizes: sheetSize)
+        add("6-sheet-replace", SaveViewSheet(request: request, exists: { three.savedViews.views.contains(named: $0) }, save: { _ in }, cancel: {},
+                                                 drawnForRender: true),
+            sizes: sheetSize)
+        return screens
+    }
+
     /// M20-06: the split share cards, each beside its plain card.
     static func splitCardScreens(_ make: (String, DateRange?, ChartStyle?) async -> StatisticsModel) async -> [Screen] {
         let cyan = AccentColors(rgb: AccentChoice.default.rgb)

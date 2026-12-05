@@ -664,6 +664,7 @@ private enum StatisticsChecks {
             ("Next Statistic", String(UnicodeScalar(NSRightArrowFunctionKey)!), []),
             ("Next Chart Kind", "e", .command), ("Reset Date Range", "0", .command), ("Rescan Source", "r", .command),
             ("Copy Share Image", "c", [.command, .shift]), ("Share Image…", "s", [.command, .shift]),
+            ("Save View…", "s", .command),
         ] + Statistic.standard.map { ($0.title, String($0.number), NSEvent.ModifierFlags.command) }
         // The arrows are the menu's only while they change statistic (on the grid they are the grid's).
         await openSample()
@@ -795,6 +796,40 @@ private enum StatisticsChecks {
         C.check(await C.wait(timeout: 3) { C.window?.attachedSheet == nil }, "Escape closes the sheet")
         await C.settle(300)
         C.check(C.exists("back"), "and the screen stays")
+
+        // M25-03: Command-S opens the Save view sheet, its field filled in and holding the keys;
+        // Escape cancels it, saves nothing, and the screen stays.
+        let views = SavedViewList.shared(for: LaunchEnvironment.defaults)
+        let before = views.views.views.count
+        C.check(enabled("Save View…"), "Save View… is enabled on a statistic with something to draw")
+        await C.key(.character("s"), .command)
+        C.check(await C.wait(timeout: 5) { C.window?.attachedSheet != nil }, "Command-S opens the Save view sheet")
+        await C.settle(400)
+        let field = C.window?.attachedSheet?.firstResponder
+        C.check(field is NSTextView, "the name field has the keyboard (\(field.map { String(describing: type(of: $0)) } ?? "none"))")
+        if let editor = field as? NSTextView {
+            C.check(!editor.string.isEmpty && editor.selectedRange().length == (editor.string as NSString).length,
+                    "the field holds the suggested name, selected (\(editor.string))")
+        }
+        C.check(!enabled("Save View…") && !enabled("Back to Sources"), "with the sheet up, the statistics items are disabled")
+        await C.key(.escape)
+        C.check(await C.wait(timeout: 3) { C.window?.attachedSheet == nil }, "Escape closes the Save view sheet")
+        await C.settle(300)
+        C.check(views.views.views.count == before, "and saves nothing (\(before) → \(views.views.views.count))")
+        C.check(C.exists("back"), "and the screen stays")
+        // Typing replaces the selected suggestion; Return saves; the screen stays.
+        await C.key(.character("s"), .command)
+        _ = await C.wait(timeout: 5) { C.window?.attachedSheet != nil }
+        await C.settle(400)
+        for character in "zx" { await C.key(.character(String(character))) }
+        await C.key(.return)
+        C.check(await C.wait(timeout: 3) { C.window?.attachedSheet == nil }, "Return saves and closes the sheet")
+        await C.settle(300)
+        // Two keys typed: two letters, whichever the keyboard layout makes of them.
+        C.check(views.views.views.count == 1 && views.views.views.first?.name.count == 2,
+                "typing replaced the suggestion (\(views.views.views.map(\.name)))")
+        C.check(C.exists("back"), "and the screen stays")
+        for view in views.views.views { views.remove(named: view.name) }
 
         // Escape goes back; so does Command-[.
         await C.key(.escape)

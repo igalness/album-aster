@@ -421,6 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // `-renderScreens m24` renders the M24 screens: the M23 set again, the list, hover, the
             // long lens names, no switch, and the Over time cards.
             if arguments.contains("m24") { return await ScreenRenderer.m24Screens() }
+            if arguments.contains("m25") { return await ScreenRenderer.m25Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

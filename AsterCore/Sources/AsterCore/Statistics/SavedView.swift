@@ -58,6 +58,17 @@ public struct SavedView: Sendable, Hashable {
         return SavedViews.cleanName(fitting)
     }
 
+    /// The sheet's line under the name (M25-03): what will be kept, in words. "Cameras · Bars ·
+    /// split by Lens · 2019 – 2023": the statistic, the remembered kind (kept with a split, as
+    /// the app keeps it), the split, the lens, the range or "All time".
+    public func keptLine(in histogram: MonthHistogram) -> String {
+        let title = Statistic.standard.first { $0.id == statistic }?.title ?? statistic
+        let kind = chartKind.map { ["pie": "Pie", "bar": "Bars", "overTime": "Over time"][$0.rawValue] ?? $0.rawValue }
+        let splitName = split.flatMap(Split.init(id:)).map { "split by \($0.name)" }
+        let rangeText = range.map { Self.rangeText($0, in: histogram) } ?? "All time"
+        return [title, kind, splitName, lens, rangeText].compactMap { $0 }.joined(separator: " · ")
+    }
+
     /// "MAR 2019 – AUG 2021", "2019 – 2023" from a January to a December, "2021", "APR 2021".
     static func rangeText(_ range: DateRange, in histogram: MonthHistogram) -> String {
         let from = range.first ?? histogram.counts.keys.min()

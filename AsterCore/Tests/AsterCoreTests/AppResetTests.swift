@@ -38,6 +38,23 @@ import Testing
         #expect(defaults.persistentDomain(forName: domain)?.isEmpty ?? true)
     }
 
+    /// M25-03: Reset forgets every saved view, with the app's other settings.
+    @Test func resetForgetsEverySavedView() throws {
+        let store = try MediaStore.inMemory()
+        let domain = "AppResetTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: domain)!
+        var views = SavedViews()
+        views.save(SavedView(statistic: "cameras", chartKind: .bar, split: "lensName", range: nil, lens: nil), as: "Cameras by Lens")
+        views.save(SavedView(statistic: "lenses", chartKind: .overTime, split: nil, range: nil, lens: nil), as: "Lenses over time")
+        SavedViewMemory(defaults: defaults).save(views)
+        #expect(SavedViewMemory(defaults: defaults).load().views.count == 2)
+
+        try AppReset.run(store: store, defaults: defaults, domain: domain)
+
+        #expect(defaults.object(forKey: SavedViewMemory.key) == nil)
+        #expect(SavedViewMemory(defaults: UserDefaults(suiteName: domain)!).load().views.isEmpty)
+    }
+
     /// M15-03: Reset deletes every saved tile photo.
     @Test func resetDeletesTheTilePhotos() throws {
         let temp = try TemporaryDirectory()

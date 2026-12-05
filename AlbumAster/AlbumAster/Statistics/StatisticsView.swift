@@ -21,6 +21,10 @@ struct StatisticsView: View {
     @Environment(\.accentColors) private var accent
     /// The Share image sheet's image while it is open (M16-03).
     @State private var share: ShareImage?
+    /// The Save view sheet while it is open (M25-03).
+    @State private var saveRequest: SaveViewRequest?
+    @Environment(\.savedListDrawnOpen) private var savedDrawnOpen
+    @Environment(\.savedListDrawnHover) private var savedDrawnHover
     /// The screen itself has the keyboard (M17-03): Escape and the arrows are its own.
     @FocusState private var screenFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,7 +36,10 @@ struct StatisticsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             topBar
-            StatisticStrip(selected: $model.selected)
+            StatisticStrip(selected: $model.selected) {
+                // M25-03: the Saved list, at the strip's right end.
+                SavedPicker(model: model, openSheet: { openSaveSheet() })
+            }
             if let activity = activities.first {
                 ScanProgressRow(activity: activity, others: activities.count - 1,
                                 showsName: model.sourceId == nil) { stop(activity) }
@@ -47,6 +54,14 @@ struct StatisticsView: View {
             } else {
                 Text("Counting…").labelText().foregroundStyle(Theme.inkSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        // Rendered screenshots: the Saved list open, over the screen (M25-05).
+        .overlayPreferenceValue(SavedButtonBounds.self) { anchor in
+            if savedDrawnOpen, let anchor {
+                GeometryReader { geometry in
+                    SavedList.drawnOpen(model: model, under: geometry[anchor], hovered: savedDrawnHover)
+                }
             }
         }
         .padding(EdgeInsets(top: 18, leading: 36, bottom: 24, trailing: 36))
@@ -67,6 +82,14 @@ struct StatisticsView: View {
         .sheet(item: $share) { image in
             ShareImageSheet(share: image) { share = nil }
         }
+        .sheet(item: $saveRequest) { request in
+            SaveViewSheet(request: request, exists: { model.savedViews.views.contains(named: $0) },
+                          save: { name in
+                              model.savedViews.save(request.state, as: name)
+                              saveRequest = nil
+                          },
+                          cancel: { saveRequest = nil })
+        }
         // M17-03: the keyboard. Escape steps out one level at a time: a focused range
         // handle gives up the keys first (its own Escape), the open lens list closes,
         // and then the screen goes back. The arrows go to a focused handle first.
@@ -75,9 +98,12 @@ struct StatisticsView: View {
         .focused($screenFocused)
         .onAppear { screenFocused = true }
         .onKeyPress(.escape) {
+            // A key a sheet's text field leaves reaches the screen behind it (M25-03): the sheet's.
+            guard share == nil, saveRequest == nil else { return .ignored }
             if model.keysHeld {
                 model.lensListOpen = false
                 model.splitListOpen = false
+                model.savedListOpen = false
                 screenFocused = true
             } else {
                 back()
@@ -85,12 +111,12 @@ struct StatisticsView: View {
             return .handled
         }
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-            guard !model.keysHeld, let commands else { return .ignored }
+            guard !model.keysHeld, share == nil, saveRequest == nil, let commands else { return .ignored }
             if let next = press.key == .leftArrow ? commands.previous : commands.next { commands.select(next) }
             return .handled
         }
         // The View menu's items, while no sheet is up.
-        .focusedSceneValue(\.statisticsCommands, share == nil ? commands : nil)
+        .focusedSceneValue(\.statisticsCommands, share == nil && saveRequest == nil ? commands : nil)
     }
 
     /// What the keyboard and the View menu can do here (M17-03).
@@ -100,8 +126,18 @@ struct StatisticsView: View {
             back: back,
             rescan: rescan,
             copyShareImage: { [model, accent] in ShareImage.make(model: model, accent: accent)?.copy() },
-            openShareSheet: { openShareSheet() }
+            openShareSheet: { openShareSheet() },
+            openSaveSheet: { openSaveSheet() }
         )
+    }
+
+    /// Opens the Save view sheet for the screen's choices (M25-03): not at twenty views, nor
+    /// while there is nothing to draw.
+    func openSaveSheet() {
+        guard model.canShare, !model.savedViews.views.isFull else { return }
+        let state = model.savedState
+        saveRequest = SaveViewRequest(state: state, suggested: state.suggestedName(in: model.histogram),
+                                      kept: state.keptLine(in: model.histogram))
     }
 
     /// Opens the Share image sheet for the statistic showing (M16-03).
@@ -226,9 +262,11 @@ struct ScanProgressRow: View {
 
 // MARK: strip
 
-/// The numbered strip of statistics across the top.
-struct StatisticStrip: View {
+/// The numbered strip of statistics across the top, and at its right end what the screen
+/// puts there (M25-03: the Saved list).
+struct StatisticStrip<Trailing: View>: View {
     @Binding var selected: Statistic
+    @ViewBuilder var trailing: Trailing
     @Environment(\.accentColors) private var accent
 
     var body: some View {
@@ -250,6 +288,7 @@ struct StatisticStrip: View {
                 .accessibilityIdentifier("statistic.\(statistic.id)")
             }
             Spacer(minLength: 0)
+            trailing
         }
         .padding(.vertical, 10)
         .overlay(alignment: .top) { Rectangle().fill(Theme.ink).frame(height: Theme.ruleWidth) }

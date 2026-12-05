@@ -67,6 +67,21 @@ private func track(oldest: String = "2016-01", end: String = "2025-11") -> Month
             .suggestedName(in: histogram) == "Brands · APR 2021")
     }
 
+    /// M25-03: the sheet's line under the name says in words what will be kept.
+    @Test func whatWillBeKept() {
+        let histogram = track()
+        let range = DateRange(first: month("2019-01"), last: month("2023-12"))
+        #expect(view("", "cameras", kind: .bar, split: "lensName", range: range).keptLine(in: histogram)
+            == "Cameras · Bars · split by Lens · 2019 – 2023")
+        #expect(view("", "brands", kind: .pie).keptLine(in: histogram) == "Brands · Pie · All time")
+        // The remembered kind is kept with a split, as the app keeps it.
+        #expect(view("", "cameras", kind: .overTime, split: "country").keptLine(in: histogram)
+            == "Cameras · Over time · split by Country · All time")
+        #expect(view("", "focalLengths", kind: .bar, range: DateRange(first: month("2024-03"), last: month("2025-01")), lens: "XF 23mm F2")
+            .keptLine(in: histogram) == "Focal lengths · Bars · XF 23mm F2 · MAR 2024 – JAN 2025")
+        #expect(view("", "years", kind: nil).keptLine(in: histogram) == "Years · All time")
+    }
+
     /// Longer than 40 characters: the range goes first, then the split.
     @Test func aLongSuggestionLosesTheRangeThenTheSplit() {
         let histogram = track()

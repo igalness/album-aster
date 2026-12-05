@@ -49,8 +49,12 @@ final class StatisticsModel {
     var lensListOpen = false
     /// The Split by list is open (M19-04): the first Escape closes it, like the lens list.
     var splitListOpen = false
+    /// The Saved list is open (M25-03): the first Escape closes it, like the lens list.
+    var savedListOpen = false
     /// Something on the screen holds the keys, so Left and Right do not change statistic.
-    var keysHeld: Bool { handleFocused || lensListOpen || splitListOpen }
+    var keysHeld: Bool { handleFocused || lensListOpen || splitListOpen || savedListOpen }
+    /// A list is open over the screen: the lens, Split by or Saved list.
+    var listOpen: Bool { lensListOpen || splitListOpen || savedListOpen }
 
     /// The source, lens and date range every count is made with. For All
     /// sources the source IDs are refreshed at every load, as sources come and go.
@@ -1469,6 +1473,9 @@ final class StatisticsModel {
     private(set) var revision = 0
 
     // MARK: saved views (M25-02)
+
+    /// The saved views in this screen's settings, the same list on every source's screen (M25-03).
+    var savedViews: SavedViewList { SavedViewList.shared(for: defaults) }
 
     /// The screen's choices as a saved view without a name: the statistic showing, its
     /// remembered kind (kept while a split draws bars), its split, the date range and, on

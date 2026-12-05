@@ -393,6 +393,8 @@ final class Library {
             FileHandle.standardError.write(Data("Album Aster: reset failed: \(error)\n".utf8))
         }
         tilePhotos.resetToDefault()
+        // M25-03: the saved views went with the settings.
+        SavedViewList.shared(for: defaults).reload()
         lightroom = SourceState(id: "lightroom", kind: .lightroom)
         applePhotos = SourceState(id: "applePhotos", kind: .applePhotos)
         sample = SourceState(id: "sample", kind: .sample)

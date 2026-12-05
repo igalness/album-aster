@@ -14,6 +14,8 @@ struct StatisticsCommands {
     let rescan: (() -> Void)?
     let copyShareImage: () -> Void
     let openShareSheet: () -> Void
+    /// M25-03: the Save view sheet for the screen's choices.
+    let openSaveSheet: () -> Void
 
     var selected: Statistic { model.selected }
     func select(_ statistic: Statistic) { model.selected = statistic }
@@ -48,6 +50,15 @@ struct StatisticsCommands {
 
     /// The statistic has something to draw.
     var canShare: Bool { model.canShare }
+
+    /// M25-03: Save View… works: something to draw, and fewer than twenty views saved.
+    var canSaveView: Bool { model.canShare && !model.savedViews.views.isFull }
+    /// The saved views, in the order saved, and the one the screen matches.
+    var savedViews: [SavedView] { model.savedViews.views.views }
+    var tickedView: String? { model.savedViews.views.matching(model.savedState)?.name }
+    /// Opening a view: not while a list is open over the screen.
+    var canOpenView: Bool { !model.listOpen }
+    func open(_ view: SavedView) { if canOpenView { model.apply(view) } }
 }
 
 extension FocusedValues {
@@ -93,6 +104,23 @@ struct ViewCommands: Commands {
                 ForEach(commands?.splits ?? []) { split in splitItem(split.name, split) }
             }
             .disabled(commands?.splits.isEmpty != false)
+            // M25-03: Save View… and the saved views, the current one ticked. Disabled with the
+            // other items; Save View… also at twenty views and with nothing to draw. AppKit keeps
+            // a submenu's item enabled, so its items are disabled too.
+            Button("Save View…") { if commands?.canSaveView == true { commands?.openSaveSheet() } }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(commands?.canSaveView != true)
+            Menu("Saved Views") {
+                if commands?.savedViews.isEmpty != false {
+                    Button("No Saved Views") {}.disabled(true)
+                }
+                ForEach(Array((commands?.savedViews ?? []).enumerated()), id: \.element.name) { _, view in
+                    Toggle(view.name, isOn: Binding(get: { commands?.tickedView == view.name },
+                                                    set: { if $0, let view = commands?.savedViews.first(where: { $0.name == view.name }) { commands?.open(view) } }))
+                        .disabled(commands?.canOpenView != true)
+                }
+            }
+            .disabled(commands == nil || commands?.savedViews.isEmpty != false)
             Button("Reset Date Range") { commands?.resetRange() }
                 .keyboardShortcut("0", modifiers: .command)
                 .disabled(commands?.canResetRange != true)

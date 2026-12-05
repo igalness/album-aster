@@ -27,13 +27,13 @@ struct StatisticsCommands {
     /// The statistic after the one showing; `nil` at the last.
     var next: Statistic? { index + 1 < Statistic.standard.count ? Statistic.standard[index + 1] : nil }
 
-    /// Pie and bars, where the statistic can be drawn both ways.
-    /// Not while a split is on: the chart is bars then (M19-04).
-    var canToggleChart: Bool { selected.charts.contains(.pie) && selected.charts.contains(.bar) && model.split(for: selected) == nil }
-    func toggleChart() {
+    /// M24-02: the next of the kinds the statistic has, in the switch's order, where it has
+    /// more than one. Not while a split is on: the chart is bars then (M19-04).
+    var canNextChartKind: Bool { selected.switchKinds.count > 1 && model.split(for: selected) == nil }
+    func nextChartKind() {
         let statistic = model.selected
-        let other: ChartStyle = model.chartStyle(for: statistic) == .pie ? .bar : .pie
-        if statistic.charts.contains(other) { model.setChartStyle(other, for: statistic) }
+        guard canNextChartKind, let next = statistic.nextChartKind(after: model.chartStyle(for: statistic)) else { return }
+        model.setChartStyle(next, for: statistic)
     }
 
     /// M20-03: the splits the statistic showing allows (none on Focal lengths), the one
@@ -81,9 +81,9 @@ struct ViewCommands: Commands {
                     .disabled(commands == nil)
             }
             Divider()
-            Button("Switch Pie and Bars") { commands?.toggleChart() }
+            Button("Next Chart Kind") { commands?.nextChartKind() }
                 .keyboardShortcut("e", modifiers: .command)
-                .disabled(commands?.canToggleChart != true)
+                .disabled(commands?.canNextChartKind != true)
             // M20-03: None and the statistic's splits, the current one ticked. No key
             // equivalent. Disabled with the other items, and on Focal lengths.
             // AppKit enables an item with a submenu whenever it updates the menu, so the

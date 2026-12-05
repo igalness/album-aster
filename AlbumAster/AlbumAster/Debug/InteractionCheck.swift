@@ -662,7 +662,7 @@ private enum StatisticsChecks {
             ("Back to Sources", "[", .command),
             ("Previous Statistic", String(UnicodeScalar(NSLeftArrowFunctionKey)!), []),
             ("Next Statistic", String(UnicodeScalar(NSRightArrowFunctionKey)!), []),
-            ("Switch Pie and Bars", "e", .command), ("Reset Date Range", "0", .command), ("Rescan Source", "r", .command),
+            ("Next Chart Kind", "e", .command), ("Reset Date Range", "0", .command), ("Rescan Source", "r", .command),
             ("Copy Share Image", "c", [.command, .shift]), ("Share Image…", "s", [.command, .shift]),
         ] + Statistic.standard.map { ($0.title, String($0.number), NSEvent.ModifierFlags.command) }
         // The arrows are the menu's only while they change statistic (on the grid they are the grid's).
@@ -717,17 +717,19 @@ private enum StatisticsChecks {
         await C.key(.right)
         C.check(selected() == "countries", "Right at the last statistic stays")
 
-        // Command-E: pie and bars where the statistic has both; nothing on Years.
+        // Command-E (M24-02): the next of the kinds the statistic has, round again; nothing on Years.
         await C.key(.character("1"), .command)
         _ = await C.wait(timeout: 2) { selected() == "brands" }
-        let pieFirst = C.isSelected("chart.pie")
-        await C.key(.character("e"), .command)
-        C.check(await C.wait(timeout: 2) { C.isSelected("chart.pie") != pieFirst }, "Command-E switches pie and bars")
-        await C.key(.character("e"), .command)
-        C.check(await C.wait(timeout: 2) { C.isSelected("chart.pie") == pieFirst }, "Command-E switches back")
+        let kinds = ["chart.pie", "chart.bar", "chart.overTime"]
+        let first = kinds.firstIndex { C.isSelected($0) } ?? 0
+        for step in 1...3 {
+            let expected = kinds[(first + step) % kinds.count]
+            await C.key(.character("e"), .command)
+            C.check(await C.wait(timeout: 2) { C.isSelected(expected) }, "Command-E steps to \(expected) (step \(step))")
+        }
         await C.key(.character("7"), .command)
         _ = await C.wait(timeout: 2) { selected() == "years" }
-        C.check(!enabled("Switch Pie and Bars"), "Command-E is disabled on Years (bars only)")
+        C.check(!enabled("Next Chart Kind"), "Command-E is disabled on Years (bars only)")
         C.check(!enabled("Rescan Source"), "Command-R is disabled for the sample")
         C.check(!enabled("Reset Date Range"), "Command-0 is disabled with no range")
 

@@ -716,12 +716,14 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(waitFor { selected("brands") })
         // Past the 0.2 s cross-fade, so the switch read is Brands' own.
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        let pie = app.buttons["chart.pie"].isSelected
+        // M24-02: Command-E steps to the next of the statistic's kinds: Pie, Bars, Over time.
+        let kinds = ["chart.pie", "chart.bar", "chart.overTime"]
+        let next = kinds[((kinds.firstIndex { self.app.buttons[$0].isSelected } ?? 0) + 1) % kinds.count]
         // XCUI types a letter through the current keyboard layout, and this Mac's (Hebrew)
         // has no key that types "e": Command-E and Shift-Command-S are chosen in the View
         // menu here. scripts/check-clicks-and-keys.sh presses their keys by key code.
-        chooseInViewMenu("Switch Pie and Bars")
-        XCTAssertTrue(waitFor { self.app.buttons["chart.pie"].isSelected != pie }, "Command-E did not switch")
+        chooseInViewMenu("Next Chart Kind")
+        XCTAssertTrue(waitFor { self.app.buttons[next].isSelected }, "Command-E did not step to \(next)")
         // A handle: press it (the upper one sits at the track's right end), then the arrows are its.
         app.typeKey("2", modifierFlags: .command)
         let label = element("range.label")

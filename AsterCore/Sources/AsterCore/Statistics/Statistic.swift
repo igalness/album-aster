@@ -78,6 +78,15 @@ public struct Statistic: Sendable, Hashable, Identifiable {
     /// only those the statistic has.
     public var switchKinds: [ChartStyle] { ChartStyle.allCases.filter(charts.contains) }
 
+    /// M24-02: the kind after `style` in the switch's order, round again (View › Next Chart
+    /// Kind, Command-E); `nil` where the statistic has one kind.
+    public func nextChartKind(after style: ChartStyle) -> ChartStyle? {
+        let kinds = switchKinds
+        guard kinds.count > 1 else { return nil }
+        let index = kinds.firstIndex(of: style) ?? kinds.count - 1
+        return kinds[(index + 1) % kinds.count]
+    }
+
     /// Years with a range of 24 months or fewer (M14-02): one bar per month,
     /// headed "Month".
     public func byMonth() -> Statistic {

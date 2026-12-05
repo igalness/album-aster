@@ -61,6 +61,8 @@ struct StatisticsView: View {
         .onChange(of: model.selected) {
             model.hoveredKey = nil
             model.hoveredSegment = nil
+            model.hoveredColumn = nil
+            model.hoveredCellLine = nil
         }
         .sheet(item: $share) { image in
             ShareImageSheet(share: image) { share = nil }
@@ -410,6 +412,9 @@ private struct StatisticList: View {
                     .onHover { inside in
                         // A list row lights its whole bar (M20-02).
                         model.hoveredSegment = nil
+                        // M24-02: a list row lights its row of the grid, no column.
+                        model.hoveredColumn = nil
+                        model.hoveredCellLine = nil
                         if inside { model.hoveredKey = row.key } else if model.hoveredKey == row.key { model.hoveredKey = nil }
                     }
             }
@@ -421,6 +426,10 @@ private struct StatisticList: View {
         guard let overTime, let line = overTime.row(for: row.key) else { return nil }
         let ramp = ChartPalette.ramp(accent)
         let cells = line.levels.map { $0 > 0 ? ramp[min($0, ramp.count) - 1] : nil }
+        // M24-02: while one of the row's cells is hovered, the line gives that cell's numbers.
+        if hover, model.hoveredKey == row.key, let cell = model.hoveredCellLine {
+            return ListRow.OverTimeLine(cells: cells, forms: [cell])
+        }
         return ListRow.OverTimeLine(cells: cells, forms: overTime.spanLine(for: line)?.shorter ?? [])
     }
 
@@ -801,7 +810,9 @@ private struct ChartPanel: View {
                 split: style == .bar ? split : nil, splitColors: splitColors, splitTextColors: splitTextColors,
                 hoveredSegment: Binding(get: { model.hoveredSegment }, set: { model.hoveredSegment = $0 }),
                 overTime: style == .overTime ? model.overTimeSummary(for: model.selected) : nil,
-                ramp: ChartPalette.ramp(accent)
+                ramp: ChartPalette.ramp(accent),
+                hoveredColumn: Binding(get: { model.hoveredColumn }, set: { model.hoveredColumn = $0 }),
+                hoveredCellLine: Binding(get: { model.hoveredCellLine }, set: { model.hoveredCellLine = $0 })
             ))
         }
     }
@@ -903,6 +914,9 @@ private struct ChartSwitch: View {
             ForEach(statistic.switchKinds, id: \.self) { option($0, Self.title($0)) }
         }
         .overlay(Rectangle().stroke(Theme.panelInk, lineWidth: Theme.ruleWidth))
+        // M24-02: VoiceOver reads the choices, the chosen one marked selected.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Chart kind")
     }
 
     @ViewBuilder private func option(_ option: ChartStyle, _ title: String) -> some View {

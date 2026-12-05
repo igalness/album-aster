@@ -32,6 +32,9 @@ struct ChartInput {
     /// M23-05: Over time's grid, lined up with `rows`, and its four fills, lightest first.
     var overTime: OverTimeSummary?
     var ramp: [Color] = []
+    /// M24-02: Over time's hovered column (by key) and the hovered cell's numbers for the list.
+    var hoveredColumn: Binding<String?> = .constant(nil)
+    var hoveredCellLine: Binding<String?> = .constant(nil)
 
     /// One stacked segment of a bar, from `start` to `end` on the value axis.
     struct Piece: Identifiable {
@@ -654,7 +657,8 @@ struct OverTimeChartKind: ChartKind {
     func canDraw(_ statistic: Statistic) -> Bool { statistic.hasOverTime }
     func makeChart(_ input: ChartInput) -> AnyView {
         guard let overTime = input.overTime else { return AnyView(Color.clear) }
-        return AnyView(OverTimeChart(statistic: input.statistic, summary: overTime, ramp: input.ramp, axisLabels: input.axisLabels))
+        return AnyView(OverTimeChart(statistic: input.statistic, summary: overTime, ramp: input.ramp, axisLabels: input.axisLabels,
+                                     hoveredKey: input.hoveredKey, hoveredColumn: input.hoveredColumn, hoveredCellLine: input.hoveredCellLine))
     }
 }
 
@@ -668,6 +672,13 @@ struct OverTimeChart: View {
     let ramp: [Color]
     /// At most about this many column names, as under Years' bars.
     var axisLabels = 14
+    /// M24-02: the row (by key) and column under the pointer, and the hovered cell's numbers.
+    var hoveredKey: Binding<String?> = .constant(nil)
+    var hoveredColumn: Binding<String?> = .constant(nil)
+    var hoveredCellLine: Binding<String?> = .constant(nil)
+
+    /// What is not lit while something is hovered.
+    static let dimmed = 0.3
 
     /// The panel-coloured gap between cells.
     static let gap: CGFloat = 2
@@ -740,12 +751,20 @@ struct OverTimeChart: View {
         let left = names + Self.namesGap
         let labels = labelledColumns(grid, column: column)
         let drawnNames = grid.rows.map { Self.fittedName($0.row.label, within: names - Self.namesInset) }
+        // M24-02: a hovered cell lights its row and its column; a list row its row; a column
+        // name its column. The rest dims.
+        let litRow = hoveredKey.wrappedValue.flatMap { key in grid.rows.firstIndex { $0.row.key == key } }
+        let litColumn = hoveredColumn.wrappedValue.flatMap { key in grid.columns.firstIndex { $0.key == key } }
+        let anyLit = litRow != nil || litColumn != nil
+        let lit = { (r: Int, c: Int?) in !anyLit || r == litRow || (c != nil && c == litColumn) }
         return Canvas { context, _ in
             for (r, line) in grid.rows.enumerated() {
                 let y = CGFloat(r) * row
+                context.opacity = lit(r, nil) ? 1 : Self.dimmed
                 context.draw(Text(drawnNames[r]).font(Typography.body(12)).foregroundStyle(Theme.panelInk),
                              at: CGPoint(x: names, y: y + (row - Self.gap) / 2), anchor: .trailing)
                 for (c, level) in line.levels.enumerated() {
+                    context.opacity = lit(r, c) ? 1 : Self.dimmed
                     let cell = CGRect(x: left + CGFloat(c) * column, y: y, width: column - Self.gap, height: row - Self.gap)
                     if level > 0 {
                         context.fill(Path(cell), with: .color(ramp[min(level, ramp.count) - 1]))
@@ -757,17 +776,80 @@ struct OverTimeChart: View {
                     }
                 }
             }
+            context.opacity = 1
             let bottom = rows * row + 4
             for c in labels {
-                context.draw(Text(grid.columns[c].label).font(Typography.body(12)).foregroundStyle(Theme.panelInkSecondary),
+                context.draw(Text(grid.columns[c].label).font(Typography.body(12))
+                                .foregroundStyle(c == litColumn ? Theme.panelInk : Theme.panelInkSecondary),
                              at: CGPoint(x: left + CGFloat(c) * column + (column - Self.gap) / 2, y: bottom), anchor: .top)
             }
         }
         .frame(width: size.width, height: rows * row + Self.labelsHeight, alignment: .topLeading)
-        .accessibilityElement()
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let point): hover(at: point, grid, left: left, column: column, row: row)
+            case .ended: setHover(row: nil, column: nil, line: nil)
+            }
+        }
+        // VoiceOver: each row an element with its count, span and busiest column, its cells inside.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Over time chart of photos by \(statistic.headline.lowercased()), "
                             + "\(grid.rows.count) rows, \(grid.columns.count) \(grid.byMonth ? "months" : "years")")
         .accessibilityIdentifier("statistics.overTime")
+        .accessibilityChildren { accessibilityRows(grid, left: left, column: column, row: row) }
+    }
+
+    /// What is under the pointer: a cell, a row's name, or a column's name.
+    private func hover(at point: CGPoint, _ grid: OverTimeSummary, left: CGFloat, column: CGFloat, row: CGFloat) {
+        guard !grid.rows.isEmpty, !grid.columns.isEmpty, row > 0, column > 0 else { return }
+        let height = CGFloat(grid.rows.count) * row
+        let c = point.x >= left ? min(Int((point.x - left) / column), grid.columns.count - 1) : nil
+        if point.y < height {
+            let line = grid.rows[min(Int(point.y / row), grid.rows.count - 1)]
+            if let c {
+                setHover(row: line.row.key, column: grid.columns[c].key, line: grid.cellLine(row: line, column: c))
+            } else {
+                setHover(row: line.row.key, column: nil, line: nil)
+            }
+        } else if let c {
+            setHover(row: nil, column: grid.columns[c].key, line: nil)
+        } else {
+            setHover(row: nil, column: nil, line: nil)
+        }
+    }
+
+    private func setHover(row: String?, column: String?, line: String?) {
+        if hoveredKey.wrappedValue != row { hoveredKey.wrappedValue = row }
+        if hoveredColumn.wrappedValue != column { hoveredColumn.wrappedValue = column }
+        if hoveredCellLine.wrappedValue != line { hoveredCellLine.wrappedValue = line }
+    }
+
+    /// The grid for VoiceOver, laid out as drawn: a row reads "X-T3, 650 photos, 2019 to 2025,
+    /// most in 2022", and its cells can be stepped through: "2022, 240 photos".
+    private func accessibilityRows(_ grid: OverTimeSummary, left: CGFloat, column: CGFloat, row: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(grid.rows.enumerated()), id: \.offset) { r, line in
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: left, height: row)
+                    ForEach(grid.columns.indices, id: \.self) { c in
+                        Color.clear.frame(width: column, height: row)
+                            .accessibilityElement()
+                            .accessibilityLabel(grid.spokenCell(row: line, column: c))
+                            .accessibilityIdentifier("overTime.cell.\(r).\(c)")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(Self.spokenRow(line, in: grid))
+                .accessibilityIdentifier("overTime.row.\(r)")
+            }
+        }
+    }
+
+    /// "X-T3, 650 photos, 2019 to 2025, most in 2022".
+    static func spokenRow(_ line: OverTimeSummary.Row, in grid: OverTimeSummary) -> String {
+        let count = line.row.value == 1 ? "1 photo" : "\(line.row.value.formatted()) photos"
+        return [line.row.label, count, grid.spanLine(for: line)?.spoken].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// The columns whose names are written: with many, only every n-th, as under Years'

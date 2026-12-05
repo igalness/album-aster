@@ -105,6 +105,17 @@ private struct Pair: Hashable {
         #expect(brands.switchKinds == [.pie, .bar, .overTime])
         #expect(Statistic.standard.first { $0.id == "focalLengths" }!.switchKinds == [.bar])
         #expect(yearsStatistic.switchKinds == [.bar])
+        // M24-02: Command-E steps through the switch's kinds, round again; nothing with one kind.
+        #expect(brands.nextChartKind(after: .pie) == .bar)
+        #expect(brands.nextChartKind(after: .bar) == .overTime)
+        #expect(brands.nextChartKind(after: .overTime) == .pie)
+        #expect(yearsStatistic.nextChartKind(after: .bar) == nil)
+        for statistic in Statistic.standard where statistic.switchKinds.count > 1 {
+            var seen: [ChartStyle] = []
+            var style = statistic.switchKinds[0]
+            for _ in statistic.switchKinds { seen.append(style); style = statistic.nextChartKind(after: style)! }
+            #expect(seen == statistic.switchKinds && style == statistic.switchKinds[0], "\(statistic.id)")
+        }
     }
 
     /// M24-00: the level rule goes by multiples: level = 1 + the whole part of

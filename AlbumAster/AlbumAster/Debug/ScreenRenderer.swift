@@ -779,6 +779,16 @@ enum ScreenRenderer {
         let threeYears = DateRange(first: Month(key: "2021-01")!, last: Month(key: "2023-12")!)
         add("10-lenses-over-time-three-years", await make("lenses", threeYears, .overTime))
         add("11-years-no-switch", await make("years", nil, nil))
+        // A hovered cell (M24-02): X-T3 in 2022 lights its row and column, and its list row
+        // gives the cell's numbers.
+        let hovered = await make("cameras", nil, .overTime)
+        if let grid = hovered.overTimeSummary(for: hovered.selected), let row = grid.rows.first(where: { $0.row.label == "X-T3" }),
+           let column = grid.columns.firstIndex(where: { $0.key == "2022" }) {
+            hovered.hoveredKey = row.row.key
+            hovered.hoveredColumn = "2022"
+            hovered.hoveredCellLine = grid.cellLine(row: row, column: column)
+        }
+        add("13-cameras-hovered-cell", hovered)
         add("12-focalLengths-no-switch", await make("focalLengths", nil, nil))
         // The long lens names in capitals (M21's renders only) on Lenses over time: no name runs
         // off the panel's left edge.

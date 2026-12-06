@@ -6,8 +6,8 @@
 # With "m26" it renders hover at the minimum window (Cameras with a list row
 # hovered, Cameras by Focal range with a segment hovered, Brands with a slice
 # hovered), every Focal range screen and card of M25 again under its file name
-# (focal-range/), the card with all nine ranges, and the sheet's kept line with
-# a split.
+# (focal-range/), the card with all nine ranges, the sheet's kept line with a
+# split, and the store screenshots (store/): the nine of 1.2.0 and four of 1.3.0.
 #
 # With "m24" it renders the "m23" set again under the same file names, then
 # Lenses over time with a range of three years, Years and Focal lengths with no

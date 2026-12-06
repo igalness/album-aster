@@ -99,12 +99,11 @@ enum ScreenRenderer {
         let library = throwawayLibrary("store", sample: true)
         var screens: [Screen] = []
         guard let id = library.sample.record?.id else { return screens }
-        let defaults = UserDefaults(suiteName: "render-store-charts")!
-        defaults.removePersistentDomain(forName: "render-store-charts")
+        // M26-02: each screen with defaults of its own, so a remembered choice never reaches another.
         for (index, statisticId) in ["brands", "focalLengths", "cameras", "years", "countries"].enumerated() {
             guard let statistic = Statistic.standard.first(where: { $0.id == statisticId }) else { continue }
             let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, isSample: true,
-                                        selected: statistic, defaults: defaults)
+                                        selected: statistic, defaults: freshDefaults("render-store-\(statisticId)"))
             await model.load()
             screens.append(Screen(name: "store/\(index + 1)-\(statisticId)", size: size,
                                   view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
@@ -112,7 +111,7 @@ enum ScreenRenderer {
         // 1.1.0 (M17-05): a date range on Cameras, and the sources grid with the sample.
         if let cameras = Statistic.standard.first(where: { $0.id == "cameras" }) {
             let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, isSample: true,
-                                        selected: cameras, defaults: defaults)
+                                        selected: cameras, defaults: freshDefaults("render-store-cameras-date-range"))
             await model.load()
             await model.applyRange(DateRange(first: Month(key: "2019-03")!, last: Month(key: "2021-08")!))
             screens.append(Screen(name: "store/6-cameras-date-range", size: size,
@@ -935,7 +934,8 @@ enum ScreenRenderer {
     ///   Cameras by Focal range with a segment hovered, Brands with a slice hovered;
     /// - M26-00b, c: every Focal range screen and card of M25 again, under its M25 file name, in
     ///   the new shades, and the card with all nine ranges (its legend's third line);
-    /// - M26-00d: the sheet's kept line with a split.
+    /// - M26-00d: the sheet's kept line with a split;
+    /// - M26-02: the store screenshots (`store/`), 1.2.0's nine and four of 1.3.0.
     static func m26Screens() async -> [Screen] {
         var screens: [Screen] = []
         guard let make = sampleModels("m26") else { return screens }
@@ -981,6 +981,9 @@ enum ScreenRenderer {
 
         // M26-00b, c: the M25 Focal range screens and cards again, under their M25 names.
         screens += await focalRangeScreens(make, folder: "focal-range/")
+        // M26-02: the store screenshots.
+        screens += await storeScreens()
+        screens += await store130Screens()
         return screens
     }
 
@@ -1046,6 +1049,35 @@ enum ScreenRenderer {
             guard let view = ShareCardView(model: model, accent: cyan) else { continue }
             screens.append(Screen(name: folder + file, size: ShareCardView.size, view: AnyView(view), accent: cyan, scale: ShareCardView.scale))
         }
+        return screens
+    }
+
+    /// M26-02: the four store screenshots of 1.3.0, after 1.2.0's nine (`storeScreens`), from
+    /// the sample in the default Cyan, each with defaults of its own.
+    static func store130Screens() async -> [Screen] {
+        var screens: [Screen] = []
+        guard let make = sampleModels("store130") else { return screens }
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let size = CGSize(width: 1440, height: 900)
+        func add(_ name: String, _ view: some View) { screens.append(Screen(name: "store/" + name, size: size, view: AnyView(view), accent: cyan)) }
+        add("10-lenses-over-time", StatisticsView(model: await make("lenses", nil, .overTime), scrolls: false))
+        add("11-cameras-over-time", StatisticsView(model: await make("cameras", nil, .overTime), scrolls: false))
+        let focal = await make("cameras", nil, .bar)
+        await focal.applySplit(Split(id: "focalRange"), for: focal.selected)
+        add("12-cameras-by-focal-range", StatisticsView(model: focal, scrolls: false))
+        // Cameras by Lens with the Saved list open on three views, the second ticked.
+        let saved = await make("cameras", nil, .bar)
+        let views: [(String, SavedView)] = [
+            ("Lenses over time", SavedView(statistic: "lenses", chartKind: .overTime, split: nil, range: nil, lens: nil)),
+            ("Cameras by Lens", SavedView(statistic: "cameras", chartKind: .bar, split: "lensName", range: nil, lens: nil)),
+            ("Brands", SavedView(statistic: "brands", chartKind: .pie, split: nil, range: nil, lens: nil)),
+        ]
+        for (name, view) in views { saved.savedViews.save(view, as: name) }
+        saved.apply(views[1].1)
+        await saved.load()
+        await saved.countSplitIfNeeded()
+        FileHandle.standardError.write(Data("store saved: ticked \(saved.savedViews.views.matching(saved.savedState)?.name ?? "none")\n".utf8))
+        add("13-saved-views", StatisticsView(model: saved, scrolls: false).environment(\.savedListDrawnOpen, true))
         return screens
     }
 

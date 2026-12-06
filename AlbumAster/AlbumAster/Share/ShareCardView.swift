@@ -124,8 +124,9 @@ struct ShareCardView: View {
             } else if statistic.id == "focalLengths" {
                 legend
             } else if let split {
-                // M20-06: the legend, by the same rule as the screen.
-                SplitLegend(split: split, colors: splitColors)
+                // M20-06: the legend, by the same rule as the screen; M26-00c: with a third
+                // line for Focal range's names, which the chart below gives up.
+                SplitLegend(split: split, colors: splitColors, onCard: true)
             }
             chart.frame(maxWidth: .infinity, maxHeight: .infinity)
             Text(caption)

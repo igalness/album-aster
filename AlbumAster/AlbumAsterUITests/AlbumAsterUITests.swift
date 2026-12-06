@@ -606,6 +606,51 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].click()
     }
 
+    /// M26-00a: the chart panel's controls never wrap or shrink. On Cameras split by Focal
+    /// range (the longest split name) with a list row hovered, the switch's three choices and
+    /// the other two controls are as wide at the minimum window as at a wide one, and each
+    /// title is one line.
+    @MainActor func testSwitchTitlesStayOnOneLineAtTheMinimumWindow() {
+        openSample("cameras")
+        pickSplit("focalRange")
+        let window = app.windows.matching(NSPredicate(format: "title == 'Album Aster'")).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        let before = window.frame
+        func dragCorner(_ dx: CGFloat, _ dy: CGFloat) {
+            let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -2, dy: -2))
+            corner.press(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: dx, dy: dy)))
+        }
+        let ids = ["statistics.split", "statistics.shareImage", "chart.pie", "chart.bar", "chart.overTime"]
+        func hoverARowAndMeasure() -> [CGFloat] {
+            let row = app.descendants(matching: .any).matching(identifier: "statistics.row").firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "no list row")
+            row.hover()
+            _ = element("statistics.readoutCount").waitForExistence(timeout: 2)
+            return ids.map { element($0).frame.width }
+        }
+        // Wider first, as far as the screen allows, then as small as the window goes.
+        dragCorner(400, 0)
+        let wide = hoverARowAndMeasure()
+        XCTAssertTrue(element("statistics.readoutCount").exists, "at a wide window the hovered row's numbers are not drawn")
+        dragCorner(-1400, -600)
+        let small = window.frame
+        defer { dragCorner(before.width - small.width, before.height - small.height) }
+        XCTAssertEqual(small.width, 1240, accuracy: 2, "window did not shrink to its minimum width")
+        let narrow = hoverARowAndMeasure()
+        for (index, id) in ids.enumerated() {
+            XCTAssertEqual(narrow[index], wide[index], accuracy: 1, "\(id) is \(narrow[index]) wide at the minimum window, \(wide[index]) at a wide one")
+        }
+        // Each title on one line: no taller than a line of its 12-point type.
+        for id in ["chart.pie", "chart.bar", "chart.overTime"] {
+            let button = app.buttons[id]
+            XCTAssertLessThanOrEqual(button.frame.height, 46, "\(id) has grown taller")
+            let title = button.staticTexts.firstMatch
+            if title.exists { XCTAssertLessThan(title.frame.height, 24, "\(id)'s title takes more than one line") }
+        }
+        offTheChart()
+        app.buttons["back"].click()
+    }
+
     /// M23-06: after a click on the chart switch, the pointer leaves the chart (as `pickSplit`
     /// does), so no hover changes what the next check reads.
     @MainActor private func offTheChart() { app.buttons["back"].hover() }

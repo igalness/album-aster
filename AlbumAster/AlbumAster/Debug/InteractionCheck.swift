@@ -69,9 +69,15 @@ enum InteractionCheck {
         // M11-01: the sample's first scan may open its statistics by itself.
         if await wait(timeout: 3, { exists("back") }) { await press("back") }
         check(await wait { exists("tile.folder.1") && !exists("back") }, "the sources grid shows the folder")
+        // M26-00a: `-onlyControlWidths` runs the control width check alone.
+        if CommandLine.arguments.contains("-onlyControlWidths") {
+            await ControlWidthChecks.run()
+            return failures
+        }
         await SourcesChecks.run(library: library)
         await StatisticsChecks.run(library: library)
         await SplitChecks.run()
+        await ControlWidthChecks.run()
         await CarriedOverChecks.lensPicker()
         await CarriedOverChecks.dropFolder(library: library)
         await CarriedOverChecks.setCustomAccent()
@@ -407,6 +413,129 @@ enum SplitChecks {
             return C.check(false, "View › Split By has \(title)")
         }
         menu.performActionForItem(at: index)
+    }
+}
+
+/// M26-00a: the chart panel's controls never wrap or shrink. At the minimum window, for
+/// every statistic and every split it allows, with the pointer off the chart and over the
+/// list row with the longest name, Split by, Share image and each choice of the switch are
+/// as wide as at a wide window, and inside the window.
+@MainActor
+enum ControlWidthChecks {
+    typealias C = InteractionCheck
+    static let controls = ["statistics.split", "statistics.shareImage", "chart.pie", "chart.bar", "chart.overTime"]
+
+    /// The pointer moved to `point`, as the mouse moves it; only while the app is in front.
+    static func move(to point: NSPoint) async {
+        guard let screen = NSScreen.screens.first else { return }
+        await C.regainFront()
+        guard NSApp.isActive else { return C.check(false, "the app is active for a pointer move") }
+        let global = CGPoint(x: point.x, y: screen.frame.maxY - point.y)
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: global, mouseButton: .left)?.post(tap: .cghidEventTap)
+        await C.settle(250)
+    }
+
+    static func centre(_ frame: NSRect) -> NSPoint { NSPoint(x: frame.midX, y: frame.midY) }
+
+    /// Every state: the statistic, the split ("None" for none) and whether a row is hovered.
+    struct State: Hashable, CustomStringConvertible {
+        let statistic: String, split: String, hovered: Bool
+        var description: String { "\(statistic) by \(split)\(hovered ? ", a row hovered" : "")" }
+    }
+
+    /// The controls' widths in every state at the window's present size, and the hovered
+    /// states whose readout was drawn.
+    static func measure() async -> (widths: [State: [String: CGFloat]], readouts: Set<State>, scrolling: Set<String>) {
+        var widths: [State: [String: CGFloat]] = [:]
+        var readouts: Set<State> = []
+        var scrolling: Set<String> = []
+        for statistic in Statistic.standard {
+            await C.press("statistic.\(statistic.id)")
+            _ = await C.wait(timeout: 3) { C.isSelected("statistic.\(statistic.id)") }
+            for split in [nil] + statistic.splits {
+                if !statistic.splits.isEmpty { SplitChecks.chooseInMenu(split?.name ?? "None") }
+                await C.settle(400)
+                for hovered in [false, true] {
+                    if hovered {
+                        // The row with the longest name of the first four, which are always in view.
+                        let rows = C.elements().filter { $0.axIdentifier == "statistics.row" }
+                            .sorted { ($0.axFrame?.maxY ?? 0) > ($1.axFrame?.maxY ?? 0) }.prefix(4)
+                        guard let row = rows.max(by: { ($0.axLabel ?? "").count < ($1.axLabel ?? "").count }), let frame = row.axFrame else {
+                            C.check(false, "\(statistic.id) has a list row to hover"); continue
+                        }
+                        await move(to: centre(frame))
+                        // A list that scrolls (Countries on the sample) is left out: there a posted
+                        // pointer move lights no row, on 1.3.0 as it was before M26 (see the M26 report).
+                        let point = C.window.map { $0.convertPoint(fromScreen: centre(frame)) } ?? .zero
+                        if C.window?.contentView?.hitTest(point) is NSClipView { scrolling.insert(statistic.id) }
+                    } else if let back = C.element("back")?.axFrame {
+                        await move(to: centre(back))
+                    }
+                    let state = State(statistic: statistic.id, split: split?.name ?? "None", hovered: hovered)
+                    if hovered, await C.wait(timeout: 1.5, { C.exists("statistics.readoutCount") }) { readouts.insert(state) }
+                    var found: [String: CGFloat] = [:]
+                    for id in controls { if let frame = C.element(id)?.axFrame { found[id] = frame.width } }
+                    widths[state] = found
+                }
+            }
+            if !statistic.splits.isEmpty { SplitChecks.chooseInMenu("None") }
+        }
+        return (widths, readouts, scrolling)
+    }
+
+    /// The controls' frames inside the window.
+    static func insideTheWindow() -> Bool {
+        guard let window = C.window?.frame else { return false }
+        return controls.compactMap { C.element($0)?.axFrame }.allSatisfy { window.insetBy(dx: -0.5, dy: -0.5).contains($0) }
+    }
+
+    static func run() async {
+        guard let window = C.window else { return C.check(false, "a window for the control widths") }
+        let before = window.frame
+        await StatisticsChecks.openSample()
+        let screen = window.screen?.visibleFrame ?? before
+        window.setFrame(NSRect(x: screen.minX, y: screen.maxY - min(screen.height, 1000), width: min(screen.width, 1900), height: min(screen.height, 1000)),
+                        display: true)
+        await C.settle(500)
+        let (wide, wideReadouts, scrolling) = await measure()
+        let hoveredStates = wide.keys.filter { $0.hovered && !scrolling.contains($0.statistic) }
+        let missing = hoveredStates.filter { !wideReadouts.contains($0) }
+        C.check(missing.isEmpty, "at a wide window hovering a row draws its name, count and share (\(hoveredStates.count - missing.count) of \(hoveredStates.count))"
+                + (missing.isEmpty ? "" : "; not in \(missing)"))
+        if !scrolling.isEmpty { FileHandle.standardError.write(Data("  lists that scroll, not hovered: \(scrolling.sorted())\n".utf8)) }
+        window.setContentSize(ContentView.minimumSize)
+        window.setFrameTopLeftPoint(NSPoint(x: screen.minX, y: screen.maxY))
+        await C.settle(500)
+        C.check(abs((window.contentView?.frame.width ?? 0) - ContentView.minimumSize.width) < 1, "the window is at its minimum width (\(window.contentView?.frame.width ?? 0))")
+        let (narrow, narrowReadouts, narrowScrolling) = await measure()
+        let narrowHovered = narrow.keys.filter { $0.hovered && !narrowScrolling.contains($0.statistic) }
+        FileHandle.standardError.write(Data(("  at the minimum window the hover line is drawn in \(narrowReadouts.count) of the \(narrowHovered.count) hovered states "
+            + "whose list does not scroll (\(narrowReadouts.map(\.description).sorted())); lists that scroll: \(narrowScrolling.sorted())\n").utf8))
+        var wrong: [String] = []
+        for (state, widths) in narrow.sorted(by: { $0.key.description < $1.key.description }) {
+            guard let wideWidths = wide[state] else { wrong.append("\(state): not measured wide"); continue }
+            if widths.keys.sorted() != wideWidths.keys.sorted() { wrong.append("\(state): controls \(widths.keys.sorted()) against \(wideWidths.keys.sorted())") }
+            for (id, width) in widths where abs(width - (wideWidths[id] ?? 0)) > 0.5 {
+                wrong.append("\(state): \(id) \(Int(width)) wide, \(Int(wideWidths[id] ?? 0)) at a wide window")
+            }
+        }
+        C.check(narrow.count == wide.count && narrow.count >= 36, "every statistic and split measured at both sizes (\(narrow.count) states)")
+        C.check(wrong.isEmpty, "at the minimum window every control is as wide as at a wide window\(wrong.isEmpty ? "" : ": " + wrong.prefix(6).joined(separator: "; "))")
+        // The longest split name at the minimum window: still inside it.
+        await C.press("statistic.cameras")
+        SplitChecks.chooseInMenu("Focal range")
+        await C.settle(400)
+        C.check(insideTheWindow(),
+                "Cameras by Focal range: the controls are inside the window at its minimum width")
+        let widest = narrow.filter { !$0.key.hovered }.map { state in
+            (state.key, controls.compactMap { state.value[$0] }.reduce(0, +))
+        }.max { $0.1 < $1.1 }
+        FileHandle.standardError.write(Data("  controls at the minimum window: widest \(widest.map { "\($0.0), \(Int($0.1)) pt" } ?? "-")\n".utf8))
+        SplitChecks.chooseInMenu("None")
+        window.setFrame(before, display: true)
+        await C.settle(400)
+        await C.press("back")
+        _ = await C.wait { !C.exists("back") }
     }
 }
 

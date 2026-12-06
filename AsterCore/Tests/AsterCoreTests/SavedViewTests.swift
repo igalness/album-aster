@@ -72,11 +72,16 @@ private func track(oldest: String = "2016-01", end: String = "2025-11") -> Month
         let histogram = track()
         let range = DateRange(first: month("2019-01"), last: month("2023-12"))
         #expect(view("", "cameras", kind: .bar, split: "lensName", range: range).keptLine(in: histogram)
-            == "Cameras · Bars · split by Lens · 2019 – 2023")
+            == "Cameras · split by Lens · 2019 – 2023")
         #expect(view("", "brands", kind: .pie).keptLine(in: histogram) == "Brands · Pie · All time")
-        // The remembered kind is kept with a split, as the app keeps it.
+        // M26-00d: with a split the line names no kind, since the chart is bars whatever kind
+        // is remembered; the view still holds the remembered kind.
+        let split = view("", "cameras", kind: .pie, split: "focalRange")
+        #expect(split.keptLine(in: histogram) == "Cameras · split by Focal range · All time")
+        #expect(split.chartKind == .pie)
         #expect(view("", "cameras", kind: .overTime, split: "country").keptLine(in: histogram)
-            == "Cameras · Over time · split by Country · All time")
+            == "Cameras · split by Country · All time")
+        #expect(view("", "cameras", kind: .overTime).keptLine(in: histogram) == "Cameras · Over time · All time")
         #expect(view("", "focalLengths", kind: .bar, range: DateRange(first: month("2024-03"), last: month("2025-01")), lens: "XF 23mm F2")
             .keptLine(in: histogram) == "Focal lengths · Bars · XF 23mm F2 · MAR 2024 – JAN 2025")
         #expect(view("", "years", kind: nil).keptLine(in: histogram) == "Years · All time")

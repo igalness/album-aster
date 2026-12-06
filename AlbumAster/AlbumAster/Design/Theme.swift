@@ -19,6 +19,16 @@ enum Theme {
     /// panel colour, lightest first (`ChartPalette.ramp`).
     static let rampSteps: [Double] = [0.25, 0.5, 0.75, 1.0]
 
+    /// `orderedRamp` (M26-00b): the split by Focal range's shades, equally spaced in CIE L*
+    /// from `lightest` (the shortest range) to `darkest` (the longest); lighter than the
+    /// accent is a mix with `light`, darker a mix with `dark` (`ChartPalette.splitColor`).
+    enum OrderedRamp {
+        static let lightest = 86.0
+        static let darkest = 22.0
+        static let light: UInt32 = 0xF3F1EC
+        static let dark: UInt32 = 0x111111
+    }
+
     // shape
     static let cornerRadius: CGFloat = 0
     static let ruleWidth: CGFloat = 1.5

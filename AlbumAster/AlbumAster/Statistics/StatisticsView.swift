@@ -715,6 +715,8 @@ struct ListRow: View {
         .background(hovered ? Theme.rule : .clear)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
         .accessibilityElement(children: .combine)
+        // M26-00a: the checks hover a row by this.
+        .accessibilityIdentifier("statistics.row")
     }
 
     private var hasSecondLine: Bool {
@@ -780,13 +782,16 @@ private struct ChartPanel: View {
                 readout
                 Spacer()
                 // M19-04: beside Share image and the switch; not on Focal lengths, which has no split.
-                if !model.selected.splits.isEmpty { SplitPicker(model: model, statistic: model.selected) }
-                ShareImageButton(action: share)
+                // M26-00a: the controls are always drawn on one line at their own width; the
+                // readout before them takes what room is left.
+                if !model.selected.splits.isEmpty { SplitPicker(model: model, statistic: model.selected).fixedSize() }
+                ShareImageButton(action: share).fixedSize()
                 // M24-00: a statistic with one chart kind shows no switch.
                 if model.selected.switchKinds.count > 1 {
                     ChartSwitch(statistic: model.selected, style: chosen, splitOn: model.split(for: model.selected) != nil) {
                         model.setChartStyle($0, for: statistic)
                     }
+                    .fixedSize()
                 }
             }
             // The legend under the top controls, at most two lines (M19-04).
@@ -856,30 +861,45 @@ private struct ChartPanel: View {
         }
     }
 
-    /// Name, count and share of whatever the pointer is over.
+    /// The narrowest the readout's name is cut to before its share goes (M26-00a).
+    static let readoutNameMinimum: CGFloat = 72
+
+    /// Name, count and share of whatever the pointer is over. It takes the room the
+    /// controls leave (M26-00a): its name is cut first, down to a few letters, then the
+    /// share goes, then the whole line is not drawn.
     @ViewBuilder private var readout: some View {
         let rows = summary.chartRows + summary.listRows
         if let key = model.hoveredKey, let row = rows.first(where: { $0.key == key }) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(row.label).displayText(20).lineLimit(1)
-                Text(row.value.formatted()).font(Typography.display(20)).monospacedDigit()
-                Text(row.share.formatted(.percent.precision(.fractionLength(1)))).font(Typography.body(13)).monospacedDigit()
-                    .foregroundStyle(Theme.panelInkSecondary)
+            let name = Text(row.label).displayText(20).lineLimit(1)
+                .frame(minWidth: Self.readoutNameMinimum, idealWidth: Self.readoutNameMinimum, alignment: .leading)
+            let count = Text(row.value.formatted()).font(Typography.display(20)).monospacedDigit().fixedSize()
+                .accessibilityIdentifier("statistics.readoutCount")
+            let share = Text(row.share.formatted(.percent.precision(.fractionLength(1)))).font(Typography.body(13)).monospacedDigit()
+                .foregroundStyle(Theme.panelInkSecondary).fixedSize()
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) { name; count; share }
+                HStack(alignment: .firstTextBaseline, spacing: 10) { name; count }
+                Color.clear.frame(width: 0, height: 0)
             }
         } else if statistic.id == "focalLengths" {
-            HStack(spacing: 16) {
-                HStack(spacing: 8) { Rectangle().fill(Theme.panelInk).frame(width: 12, height: 12); Text("Photos") }
-                HStack(spacing: 8) {
-                    Rectangle().stroke(Theme.panelInkSecondary, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
-                        .frame(width: 16, height: 0.5)
-                    Text("Classic primes")
-                }
-            }
-            .labelText(12, weight: .regular, tracking: 0.08)
-            .foregroundStyle(Theme.panelInkSecondary)
+            ViewThatFits(in: .horizontal) { focalLengthsKey; Color.clear.frame(width: 0, height: 0) }
         } else {
             GlyphView(glyph: .crosshair, size: 32, lineWidth: 1.8, color: Theme.panelInk)
         }
+    }
+
+    /// Focal lengths' key to its bars and the classic primes' lines.
+    private var focalLengthsKey: some View {
+        HStack(spacing: 16) {
+            HStack(spacing: 8) { Rectangle().fill(Theme.panelInk).frame(width: 12, height: 12); Text("Photos") }
+            HStack(spacing: 8) {
+                Rectangle().stroke(Theme.panelInkSecondary, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    .frame(width: 16, height: 0.5)
+                Text("Classic primes")
+            }
+        }
+        .labelText(12, weight: .regular, tracking: 0.08)
+        .foregroundStyle(Theme.panelInkSecondary)
     }
 
     private var caption: String {
@@ -1156,14 +1176,21 @@ struct SplitLegend: View {
     /// M20-02: hovering an item lights its series (or its rank) in every bar.
     var hovered: Binding<HoveredSegment?> = .constant(nil)
     var fontSize: CGFloat = 11
+    /// M26-00c: the share card's legend of a split with a unit may take a third line, so
+    /// that no name is cut there.
+    var onCard = false
 
-    /// Two lines of items.
-    private var twoLines: CGFloat { (fontSize + 5) * 2 + 6 }
+    /// The height of `lines` lines of items.
+    private func height(_ lines: Int) -> CGFloat { (fontSize + 5) * CGFloat(lines) + 6 * CGFloat(lines - 1) }
+
+    private var variants: [Variant] { Self.variants(split.split, onCard: onCard) }
+    private var mostLines: Int { variants.map(\.lines).max() ?? 2 }
 
     var body: some View {
         ViewThatFits(in: .vertical) {
-            ForEach(Self.variants(split.split), id: \.self) { variant in
+            ForEach(variants, id: \.self) { variant in
                 let limit = variant.limit
+                HeightBudget(maxHeight: variant.lines < mostLines ? height(variant.lines) : nil) {
                 FlowLayout(spacing: 14, lineSpacing: 6) {
                     Text(variant.compact ? split.split.compactName ?? split.split.name : split.split.name).labelText(fontSize, tracking: 0.14)
                     ForEach(split.series) { series in
@@ -1182,9 +1209,10 @@ struct SplitLegend: View {
                         .accessibilityElement(children: .combine)
                     }
                 }
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: twoLines, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: height(mostLines), alignment: .topLeading)
         .foregroundStyle(Theme.panelInk)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("statistics.legend")
@@ -1193,20 +1221,45 @@ struct SplitLegend: View {
     /// The legend's forms, tried in turn until one fits on two lines: the names cut ever
     /// shorter. M25-04: a split with a unit (Focal range) first moves the unit into its name
     /// ("FOCAL RANGE, MM", "UNDER 18", "18–23") before any name is cut.
+    /// M26-00c: on the share card, a split with a unit tries its short names on three lines,
+    /// uncut, before any name is cut on two.
     struct Variant: Hashable {
         let compact: Bool
         let limit: Int
+        var lines = 2
     }
 
-    static func variants(_ split: Split) -> [Variant] {
+    static func variants(_ split: Split, onCard: Bool = false) -> [Variant] {
         let limits = [22, 16, 12, 8]
         guard split.compactName != nil else { return limits.map { Variant(compact: false, limit: $0) } }
+        let uncut = Int.max
+        if onCard {
+            return [Variant(compact: false, limit: uncut), Variant(compact: true, limit: uncut), Variant(compact: true, limit: uncut, lines: 3)]
+                + limits.map { Variant(compact: true, limit: $0, lines: 3) }
+        }
         return [Variant(compact: false, limit: limits[0])] + limits.map { Variant(compact: true, limit: $0) }
     }
 
     /// The bar labels' rule: a long name cut with an ellipsis.
     static func short(_ name: String, limit: Int) -> String {
         name.count <= limit ? name : String(name.prefix(limit - 1)) + "…"
+    }
+}
+
+/// Its content, or an overflowing height when the content needs more than `maxHeight`,
+/// so that a ViewThatFits passes over it (M26-00c: a legend form held to fewer lines).
+struct HeightBudget: Layout {
+    let maxHeight: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        guard let maxHeight, size.height > maxHeight + 0.5 else { return content.sizeThatFits(proposal) }
+        return CGSize(width: size.width, height: size.height + 100_000)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

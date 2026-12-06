@@ -930,6 +930,125 @@ enum ScreenRenderer {
         return screens
     }
 
+    /// Everything rendered for M26:
+    /// - M26-00a: hover at the minimum window: Cameras with its longest list row hovered (Pie),
+    ///   Cameras by Focal range with a segment hovered, Brands with a slice hovered;
+    /// - M26-00b, c: every Focal range screen and card of M25 again, under its M25 file name, in
+    ///   the new shades, and the card with all nine ranges (its legend's third line);
+    /// - M26-00d: the sheet's kept line with a split.
+    static func m26Screens() async -> [Screen] {
+        var screens: [Screen] = []
+        guard let make = sampleModels("m26") else { return screens }
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let minimum = [("minimum-window/", ContentView.minimumSize)]
+        func add(_ name: String, _ view: some View, sizes: [(String, CGSize)]) {
+            for (folder, size) in sizes { screens.append(Screen(name: folder + name, size: size, view: AnyView(view), accent: cyan)) }
+        }
+        func longest(_ model: StatisticsModel) -> String? {
+            (model.summary(for: model.selected)?.listRows ?? []).filter { !$0.isOther }.max { $0.label.count < $1.label.count }?.key
+        }
+        let focal = Split(id: "focalRange")!
+        // M26-00a: hover at the minimum window.
+        let cameras = await make("cameras", nil, .pie)
+        cameras.hoveredKey = longest(cameras)
+        add("hover-1-cameras-row-pie", StatisticsView(model: cameras, scrolls: false), sizes: minimum)
+        let camerasByFocal = await make("cameras", nil, .bar)
+        await camerasByFocal.applySplit(focal, for: camerasByFocal.selected)
+        if let split = camerasByFocal.splitSummary(for: camerasByFocal.selected),
+           let row = camerasByFocal.summary(for: camerasByFocal.selected)?.chartRows.first {
+            camerasByFocal.hoveredKey = row.key
+            // The bar's largest range.
+            let largest = split.series.filter { $0.kind != .unknown }.max { $0.total < $1.total }
+            camerasByFocal.hoveredSegment = largest.map { HoveredSegment(series: $0.id, row: nil) }
+        }
+        add("hover-2-cameras-by-focal-range-segment", StatisticsView(model: camerasByFocal, scrolls: false), sizes: minimum)
+        let brands = await make("brands", nil, .pie)
+        brands.hoveredKey = longest(brands)
+        add("hover-3-brands-slice", StatisticsView(model: brands, scrolls: false), sizes: minimum)
+
+        // M26-00d: the sheet's kept line with a split on: no chart kind.
+        let kept = await make("cameras", nil, .pie)
+        await kept.applySplit(focal, for: kept.selected)
+        let state = kept.savedState
+        let request = SaveViewRequest(state: state, suggested: state.suggestedName(in: kept.histogram), kept: state.keptLine(in: kept.histogram))
+        FileHandle.standardError.write(Data("kept line: \(request.kept)\n".utf8))
+        add("sheet-kept-line-split", ZStack(alignment: .top) {
+            StatisticsView(model: kept, scrolls: false)
+            Color.black.opacity(0.25)
+            SaveViewSheet(request: request, exists: { _ in false }, save: { _ in }, cancel: {}, drawnForRender: true)
+                .overlay(Rectangle().stroke(Theme.rule, lineWidth: 1)).shadow(radius: 12)
+        }, sizes: [("", CGSize(width: 1440, height: 900))] + minimum)
+
+        // M26-00b, c: the M25 Focal range screens and cards again, under their M25 names.
+        screens += await focalRangeScreens(make, folder: "focal-range/")
+        return screens
+    }
+
+    /// M25-04's Focal range screens and cards (re-rendered in M26 under the same names, in
+    /// `folder`), and the card with all nine ranges (M26-00c).
+    static func focalRangeScreens(_ make: (String, DateRange?, ChartStyle?) async -> StatisticsModel, folder: String) async -> [Screen] {
+        var screens: [Screen] = []
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let sizes = [("", CGSize(width: 1440, height: 900)), ("minimum-window/", ContentView.minimumSize)]
+        func add(_ name: String, _ view: some View, sizes: [(String, CGSize)] = sizes) {
+            for (sub, size) in sizes { screens.append(Screen(name: folder + sub + name, size: size, view: AnyView(view), accent: cyan)) }
+        }
+        func month(_ key: String) -> Month { Month(key: key)! }
+        let focal = Split(id: "focalRange")!
+        func log(_ name: String, _ model: StatisticsModel) {
+            guard let split = model.splitSummary(for: model.selected) else { return }
+            let shades = split.series.map { ChartPalette.splitColor($0.kind, accent: cyan).hexString }
+            FileHandle.standardError.write(Data("\(name): \(zip(split.series.map(\.label), shades).map { "\($0) \($1)" })\n".utf8))
+        }
+        let short = DateRange(first: month("2022-01"), last: month("2023-06"))
+        let pairs: [(String, String, DateRange?)] = [
+            ("7-cameras-by-focal-range", "cameras", nil), ("8-lenses-by-focal-range", "lenses", nil),
+            ("9-brands-by-focal-range", "brands", nil), ("10-countries-by-focal-range", "countries", nil),
+            ("11-phone-cameras-by-focal-range", "phoneCameras", nil), ("12-years-by-focal-range", "years", nil),
+            ("13-years-by-focal-range-months", "years", short),
+        ]
+        for (name, id, range) in pairs {
+            let model = await make(id, range, .bar)
+            await model.applySplit(focal, for: model.selected)
+            log(name, model)
+            add(name, StatisticsView(model: model, scrolls: false))
+        }
+        if let store = try? MediaStore.inMemory(), (try? LargeInventedSource.addAll(to: store)) != nil {
+            for (name, id) in [("large/cameras-by-focal-range", "cameras"), ("large/lenses-by-focal-range", "lenses")] {
+                let defaults = freshDefaults("render-\(folder)-\(id)")
+                defaults.set(ChartStyle.bar.rawValue, forKey: "chartStyle.\(id)")
+                let model = StatisticsModel(store: store, sourceId: nil, sourceName: "All sources",
+                                            selected: Statistic.standard.first { $0.id == id }!, defaults: defaults)
+                await model.load()
+                await model.applySplit(focal, for: model.selected)
+                log(name, model)
+                add(name, StatisticsView(model: model, scrolls: false), sizes: [("minimum-window/", ContentView.minimumSize)])
+            }
+        }
+        if let store = try? MediaStore.inMemory(), (try? store.importSource(NineFocalRangesSource())) != nil {
+            let defaults = freshDefaults("render-\(folder)-nine")
+            defaults.set(ChartStyle.bar.rawValue, forKey: "chartStyle.cameras")
+            let model = StatisticsModel(store: store, sourceId: nil, sourceName: "All sources",
+                                        selected: Statistic.standard.first { $0.id == "cameras" }!, defaults: defaults)
+            await model.load()
+            await model.applySplit(focal, for: model.selected)
+            log("14-legend-all-nine-ranges", model)
+            add("14-legend-all-nine-ranges", StatisticsView(model: model, scrolls: false), sizes: [("minimum-window/", ContentView.minimumSize)])
+            // M26-00c: the card with all nine: its legend on three lines, no name cut.
+            if let view = ShareCardView(model: model, accent: cyan) {
+                screens.append(Screen(name: folder + "cards/all-nine-ranges", size: ShareCardView.size, view: AnyView(view), accent: cyan,
+                                      scale: ShareCardView.scale))
+            }
+        }
+        for (file, id) in [("cards/cameras-by-focal-range", "cameras"), ("cards/years-by-focal-range", "years")] {
+            let model = await make(id, nil, .bar)
+            await model.applySplit(focal, for: model.selected)
+            guard let view = ShareCardView(model: model, accent: cyan) else { continue }
+            screens.append(Screen(name: folder + file, size: ShareCardView.size, view: AnyView(view), accent: cyan, scale: ShareCardView.scale))
+        }
+        return screens
+    }
+
     /// M20-06: the split share cards, each beside its plain card.
     static func splitCardScreens(_ make: (String, DateRange?, ChartStyle?) async -> StatisticsModel) async -> [Screen] {
         let cyan = AccentColors(rgb: AccentChoice.default.rgb)

@@ -58,12 +58,13 @@ public struct SavedView: Sendable, Hashable {
         return SavedViews.cleanName(fitting)
     }
 
-    /// The sheet's line under the name (M25-03): what will be kept, in words. "Cameras · Bars ·
-    /// split by Lens · 2019 – 2023": the statistic, the remembered kind (kept with a split, as
-    /// the app keeps it), the split, the lens, the range or "All time".
+    /// The sheet's line under the name (M25-03): what will be kept, in words. "Cameras · Pie ·
+    /// All time", "Cameras · split by Lens · 2019 – 2023": the statistic, the remembered kind,
+    /// the split, the lens, the range or "All time". M26-00d: with a split it names no kind,
+    /// as the chart is bars then whatever kind is remembered; the view still holds the kind.
     public func keptLine(in histogram: MonthHistogram) -> String {
         let title = Statistic.standard.first { $0.id == statistic }?.title ?? statistic
-        let kind = chartKind.map { ["pie": "Pie", "bar": "Bars", "overTime": "Over time"][$0.rawValue] ?? $0.rawValue }
+        let kind = split != nil ? nil : chartKind.map { ["pie": "Pie", "bar": "Bars", "overTime": "Over time"][$0.rawValue] ?? $0.rawValue }
         let splitName = split.flatMap(Split.init(id:)).map { "split by \($0.name)" }
         let rangeText = range.map { Self.rangeText($0, in: histogram) } ?? "All time"
         return [title, kind, splitName, lens, rangeText].compactMap { $0 }.joined(separator: " · ")

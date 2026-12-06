@@ -422,6 +422,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // long lens names, no switch, and the Over time cards.
             if arguments.contains("m24") { return await ScreenRenderer.m24Screens() }
             if arguments.contains("m25") { return await ScreenRenderer.m25Screens() }
+            // `-renderScreens m26` renders the M26 screens: hover at the minimum window, the Focal
+            // range screens and cards again, and the kept line.
+            if arguments.contains("m26") { return await ScreenRenderer.m26Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

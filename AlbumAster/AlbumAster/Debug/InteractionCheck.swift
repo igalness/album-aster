@@ -437,6 +437,20 @@ enum ControlWidthChecks {
 
     static func centre(_ frame: NSRect) -> NSPoint { NSPoint(x: frame.midX, y: frame.midY) }
 
+    /// The list's rows: a row is one element (its children combined), as wide as the list
+    /// column (430 points, less a scroll bar), at its left, its words (in its value) ending in
+    /// its share.
+    /// They carry no identifier of their own, as a row takes its second line's
+    /// ("statistics.span", "statistics.mostly"), which the UI tests count.
+    static func listRows() -> [AXNode] {
+        guard let window = C.window?.frame else { return [] }
+        return C.elements().filter { node in
+            guard let frame = node.axFrame, let label = node.axLabel ?? node.axValue else { return false }
+            return abs(frame.minX - (window.minX + 36)) < 2 && (400...431).contains(frame.width) && (30...90).contains(frame.height)
+                && label.contains("%")
+        }
+    }
+
     /// Every state: the statistic, the split ("None" for none) and whether a row is hovered.
     struct State: Hashable, CustomStringConvertible {
         let statistic: String, split: String, hovered: Bool
@@ -445,10 +459,9 @@ enum ControlWidthChecks {
 
     /// The controls' widths in every state at the window's present size, and the hovered
     /// states whose readout was drawn.
-    static func measure() async -> (widths: [State: [String: CGFloat]], readouts: Set<State>, scrolling: Set<String>) {
+    static func measure(waitingForTheLine wait: TimeInterval) async -> (widths: [State: [String: CGFloat]], readouts: Set<State>) {
         var widths: [State: [String: CGFloat]] = [:]
         var readouts: Set<State> = []
-        var scrolling: Set<String> = []
         for statistic in Statistic.standard {
             await C.press("statistic.\(statistic.id)")
             _ = await C.wait(timeout: 3) { C.isSelected("statistic.\(statistic.id)") }
@@ -458,21 +471,19 @@ enum ControlWidthChecks {
                 for hovered in [false, true] {
                     if hovered {
                         // The row with the longest name of the first four, which are always in view.
-                        let rows = C.elements().filter { $0.axIdentifier == "statistics.row" }
-                            .sorted { ($0.axFrame?.maxY ?? 0) > ($1.axFrame?.maxY ?? 0) }.prefix(4)
-                        guard let row = rows.max(by: { ($0.axLabel ?? "").count < ($1.axLabel ?? "").count }), let frame = row.axFrame else {
+                        let rows = listRows().sorted { ($0.axFrame?.maxY ?? 0) > ($1.axFrame?.maxY ?? 0) }.prefix(4)
+                        guard let row = rows.max(by: { ($0.axValue ?? "").count < ($1.axValue ?? "").count }), let frame = row.axFrame else {
                             C.check(false, "\(statistic.id) has a list row to hover"); continue
                         }
                         await move(to: centre(frame))
-                        // A list that scrolls (Countries on the sample) is left out: there a posted
-                        // pointer move lights no row, on 1.3.0 as it was before M26 (see the M26 report).
-                        let point = C.window.map { $0.convertPoint(fromScreen: centre(frame)) } ?? .zero
-                        if C.window?.contentView?.hitTest(point) is NSClipView { scrolling.insert(statistic.id) }
+                        // A second, small move inside the row, as a hand makes: SwiftUI can miss
+                        // the entry when the pointer lands in one jump.
+                        await move(to: NSPoint(x: frame.midX + 8, y: frame.midY + 1))
                     } else if let back = C.element("back")?.axFrame {
                         await move(to: centre(back))
                     }
                     let state = State(statistic: statistic.id, split: split?.name ?? "None", hovered: hovered)
-                    if hovered, await C.wait(timeout: 1.5, { C.exists("statistics.readoutCount") }) { readouts.insert(state) }
+                    if hovered, await C.wait(timeout: wait, { C.exists("statistics.readoutCount") }) { readouts.insert(state) }
                     var found: [String: CGFloat] = [:]
                     for id in controls { if let frame = C.element(id)?.axFrame { found[id] = frame.width } }
                     widths[state] = found
@@ -480,7 +491,7 @@ enum ControlWidthChecks {
             }
             if !statistic.splits.isEmpty { SplitChecks.chooseInMenu("None") }
         }
-        return (widths, readouts, scrolling)
+        return (widths, readouts)
     }
 
     /// The controls' frames inside the window.
@@ -497,20 +508,19 @@ enum ControlWidthChecks {
         window.setFrame(NSRect(x: screen.minX, y: screen.maxY - min(screen.height, 1000), width: min(screen.width, 1900), height: min(screen.height, 1000)),
                         display: true)
         await C.settle(500)
-        let (wide, wideReadouts, scrolling) = await measure()
-        let hoveredStates = wide.keys.filter { $0.hovered && !scrolling.contains($0.statistic) }
+        let (wide, wideReadouts) = await measure(waitingForTheLine: 2.5)
+        let hoveredStates = wide.keys.filter(\.hovered)
         let missing = hoveredStates.filter { !wideReadouts.contains($0) }
         C.check(missing.isEmpty, "at a wide window hovering a row draws its name, count and share (\(hoveredStates.count - missing.count) of \(hoveredStates.count))"
                 + (missing.isEmpty ? "" : "; not in \(missing)"))
-        if !scrolling.isEmpty { FileHandle.standardError.write(Data("  lists that scroll, not hovered: \(scrolling.sorted())\n".utf8)) }
         window.setContentSize(ContentView.minimumSize)
         window.setFrameTopLeftPoint(NSPoint(x: screen.minX, y: screen.maxY))
         await C.settle(500)
         C.check(abs((window.contentView?.frame.width ?? 0) - ContentView.minimumSize.width) < 1, "the window is at its minimum width (\(window.contentView?.frame.width ?? 0))")
-        let (narrow, narrowReadouts, narrowScrolling) = await measure()
-        let narrowHovered = narrow.keys.filter { $0.hovered && !narrowScrolling.contains($0.statistic) }
-        FileHandle.standardError.write(Data(("  at the minimum window the hover line is drawn in \(narrowReadouts.count) of the \(narrowHovered.count) hovered states "
-            + "whose list does not scroll (\(narrowReadouts.map(\.description).sorted())); lists that scroll: \(narrowScrolling.sorted())\n").utf8))
+        // At the minimum window the line is mostly not drawn, so it is waited for less.
+        let (narrow, narrowReadouts) = await measure(waitingForTheLine: 0.8)
+        FileHandle.standardError.write(Data(("  at the minimum window the hover line is drawn in \(narrowReadouts.count) of \(hoveredStates.count) hovered states "
+            + "(\(narrowReadouts.map(\.description).sorted()))\n").utf8))
         var wrong: [String] = []
         for (state, widths) in narrow.sorted(by: { $0.key.description < $1.key.description }) {
             guard let wideWidths = wide[state] else { wrong.append("\(state): not measured wide"); continue }

@@ -622,7 +622,8 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         }
         let ids = ["statistics.split", "statistics.shareImage", "chart.pie", "chart.bar", "chart.overTime"]
         func hoverARowAndMeasure() -> [CGFloat] {
-            let row = app.descendants(matching: .any).matching(identifier: "statistics.row").firstMatch
+            // With a split on, each list row is one element named by its "mostly" line.
+            let row = app.descendants(matching: .any).matching(identifier: "statistics.mostly").firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5), "no list row")
             row.hover()
             _ = element("statistics.readoutCount").waitForExistence(timeout: 2)

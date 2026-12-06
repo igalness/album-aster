@@ -715,8 +715,6 @@ struct ListRow: View {
         .background(hovered ? Theme.rule : .clear)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
         .accessibilityElement(children: .combine)
-        // M26-00a: the checks hover a row by this.
-        .accessibilityIdentifier("statistics.row")
     }
 
     private var hasSecondLine: Bool {

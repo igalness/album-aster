@@ -23,7 +23,7 @@ for _ in {1..40}; do grep -q "waiting to be made active" "$log" && break; sleep 
 open "$app"
 # M19: when another app takes the front mid-run, the check says it is waiting again; open it again.
 asked=1
-for _ in {1..960}; do
+for _ in {1..2400}; do
   kill -0 $pid 2>/dev/null || break
   waiting=$(grep -c "waiting to be made active" "$log")
   if (( waiting > asked )); then asked=$waiting; open "$app"; fi

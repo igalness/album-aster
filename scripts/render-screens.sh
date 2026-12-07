@@ -3,6 +3,16 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m28" it renders Smaller items and My gear (1.4.0), at 2880 x 1800 and
+# at the minimum window (minimum-window/), from in-memory stores only, with
+# today fixed at 7 December 2026: on the large invented store, Cameras, Lenses
+# and Countries with the list's "Smaller items" closed and open (smaller/),
+# Cameras by Lens and Lenses over time open, and an opened row hovered; on the
+# sample, My gear on All found with nothing ticked, Mine with a pick, All found
+# ticked, each no-pick line, and a source with no camera details (gear/), the
+# strip's nine names on every one; and My gear on the large store at the
+# minimum window. Ticks are written only to each render's own settings.
+#
 # With "m26" it renders hover at the minimum window (Cameras with a list row
 # hovered, Cameras by Focal range with a segment hovered, Brands with a slice
 # hovered), every Focal range screen and card of M25 again under its file name

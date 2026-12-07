@@ -954,6 +954,145 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 5), "Return did not open the selected tile")
     }
 
+    // MARK: M28
+
+    /// The list rows below `row`: as many as show under it in the list column (a row's share
+    /// holds a "%"). A value is matched on static texts only: some elements' values are not
+    /// strings, and a CONTAINS on one throws inside the app and ends it. The "%" is an argument:
+    /// quoted in the format, '%%' would stay two characters and match nothing.
+    @MainActor private func rowsBelow(_ row: XCUIElement) -> Int {
+        let below = row.frame.maxY, left = row.frame.minX
+        let labelled = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "%")).allElementsBoundByIndex
+        let texts = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "%")).allElementsBoundByIndex
+        return (labelled + texts).filter { $0.frame.minY >= below - 1 && abs($0.frame.minX - left) < 4 && $0.frame.height < 120 }.count
+    }
+
+    /// M28-05: Smaller items on Cameras opens into more rows and closes again; open or closed
+    /// is as left after a relaunch. On the large invented library (the sample folds no list).
+    @MainActor func testSmallerItemsOpenCloseAndKeptAcrossRelaunch() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-addLargeInventedFolder"]
+        app.launch()
+        func openCameras() {
+            let open = element("tile.folder.1").button("Open")
+            XCTAssertTrue(open.waitForExistence(timeout: 180), "the invented library is not in")
+            open.click()
+            XCTAssertTrue(app.buttons["statistic.cameras"].waitForExistence(timeout: 20))
+            app.buttons["statistic.cameras"].click()
+        }
+        openCameras()
+        let smaller = element("statistics.smallerItems")
+        XCTAssertTrue(smaller.waitForExistence(timeout: 30), "Cameras has no Smaller items")
+        XCTAssertEqual(smaller.value as? String, "Closed")
+        XCTAssertTrue(smaller.label.hasPrefix("Smaller items, 11 other cameras"), "the button reads \(smaller.label)")
+        XCTAssertEqual(rowsBelow(smaller), 0, "rows under a closed Smaller items")
+        smaller.click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(waitFor { (smaller.value as? String) == "Open" }, "Smaller items did not open")
+        // The list scrolls itself to the opened rows, "Smaller items" first.
+        XCTAssertTrue(waitFor { self.rowsBelow(smaller) > 0 }, "no rows under the open Smaller items")
+        smaller.click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(waitFor { (smaller.value as? String) == "Closed" }, "Smaller items did not close")
+        XCTAssertTrue(waitFor { self.rowsBelow(smaller) == 0 }, "rows under Smaller items after closing")
+        // View › Show Smaller Items opens it, and it is open after a relaunch.
+        chooseInViewMenu("Show Smaller Items")
+        XCTAssertTrue(waitFor { (smaller.value as? String) == "Open" }, "View › Show Smaller Items did not open it")
+        app.terminate()
+        app = XCUIApplication()
+        // The invented folder has no saved bookmark, so a relaunch does not list it: it is added
+        // again, as a new tile; the settings, with smallerOpen.cameras, are kept.
+        app.launchArguments = ["-isolated", "-keepIsolated", "-addLargeInventedFolder"]
+        app.launch()
+        openCameras()
+        // An open list starts at its top, and a lazy list makes only the rows in view: scroll
+        // down to "Smaller items".
+        let firstRow = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "%")).firstMatch
+        XCTAssertTrue(firstRow.waitForExistence(timeout: 30), "no list rows after a relaunch")
+        let reopened = element("statistics.smallerItems")
+        for _ in 0..<6 where !reopened.exists {
+            firstRow.scroll(byDeltaX: 0, deltaY: -400)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        XCTAssertTrue(reopened.waitForExistence(timeout: 5), "no Smaller items after a relaunch")
+        XCTAssertTrue(waitFor { (reopened.value as? String) == "Open" }, "Smaller items is not open after a relaunch")
+        app.buttons["back"].click()
+    }
+
+    /// The gear rows whose words hold `name`.
+    @MainActor private func gearRow(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "gear.row")
+            .matching(NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", name, name)).firstMatch
+    }
+
+    @MainActor private func gearRows() -> Int { app.descendants(matching: .any).matching(identifier: "gear.row").count }
+
+    /// M28-05: Command-9 (from the View menu, as this Mac's keyboard layout has it) shows My gear
+    /// on All found with nothing ticked; the panel asks for ticks. Tick two cameras and a lens:
+    /// Mine lists those three, the panel names a pick, and the ticks are there after a relaunch.
+    @MainActor func testMyGearTicksMineAndThePick() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-today", "2026-12-07"]
+        app.launch()
+        openSample("cameras")
+        chooseInViewMenu("My gear")
+        XCTAssertTrue(waitFor { self.app.buttons["statistic.gear"].isSelected }, "My gear is not the place showing")
+        XCTAssertTrue(element("gear.view.all").waitForExistence(timeout: 10))
+        XCTAssertTrue(waitFor { self.element("gear.view.all").isSelected }, "My gear did not open on All found")
+        XCTAssertFalse(element("statistics.split").exists, "Split by on My gear")
+        XCTAssertFalse(element("range.label").exists, "the date band on My gear")
+        let message = element("gear.message")
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        XCTAssertTrue(Self.text(message).contains("Tick the cameras and lenses you still own"), "the panel reads \(Self.text(message))")
+        XCTAssertEqual(gearRows(), 7, "All found lists \(gearRows()) rows, not 4 cameras and 3 lenses (no phone lens)")
+        for name in ["X-T3", "DSC-RX100M3", "XF23mmF2 R WR"] {
+            let row = gearRow(name)
+            XCTAssertTrue(row.exists, "no row for \(name)")
+            row.click()
+            app.buttons["back"].hover()
+            XCTAssertTrue(waitFor { (self.gearRow(name).value as? String)?.contains("ticked") == true && (self.gearRow(name).value as? String)?.contains("not") == false },
+                          "\(name) is not ticked")
+        }
+        XCTAssertEqual(gearRows(), 7, "a tick moved or took away a row")
+        // The pick: the RX100 III, last used in 2019.
+        let pick = element("gear.pick")
+        XCTAssertTrue(pick.waitForExistence(timeout: 5), "no pick")
+        // The panel is one static text, its words in its value.
+        XCTAssertTrue(Self.text(pick).contains("DSC-RX100M3"), "the pick reads \(Self.text(pick))")
+        element("gear.view.mine").click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(waitFor { self.gearRows() == 3 }, "Mine lists \(gearRows()) rows")
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments = ["-isolated", "-keepIsolated", "-today", "2026-12-07"]
+        app.launch()
+        let open = element("tile.sample").button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "the sample is not kept")
+        open.click()
+        XCTAssertTrue(app.buttons["statistic.gear"].waitForExistence(timeout: 10))
+        app.buttons["statistic.gear"].click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(waitFor { self.element("gear.view.mine").isSelected }, "My gear did not open on Mine with ticks")
+        XCTAssertTrue(waitFor { self.gearRows() == 3 }, "the ticks were not kept: Mine lists \(gearRows()) rows")
+        app.buttons["back"].click()
+    }
+
+    /// M28-05: a range set on Cameras is still set after a visit to My gear, which has no band.
+    @MainActor func testRangeIsKeptAcrossMyGear() {
+        openSample("cameras")
+        let range = setARange()
+        XCTAssertFalse(range.localizedCaseInsensitiveContains("All time"))
+        app.buttons["statistic.gear"].click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(element("gear.view.all").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("range.label").exists, "the date band on My gear")
+        app.buttons["statistic.cameras"].click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(app.staticTexts["range.label"].waitForExistence(timeout: 5))
+        XCTAssertEqual(Self.text(app.staticTexts["range.label"]), range, "the range changed over a visit to My gear")
+        app.buttons["back"].click()
+    }
+
     @MainActor private func chooseInViewMenu(_ title: String) {
         app.menuBars.menuBarItems["View"].click()
         app.menuBars.menuItems[title].click()

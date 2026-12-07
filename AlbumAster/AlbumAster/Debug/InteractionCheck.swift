@@ -741,7 +741,7 @@ private enum StatisticsChecks {
     typealias C = InteractionCheck
 
     static func selected() -> String? {
-        Statistic.standard.first { C.isSelected("statistic.\($0.id)") }?.id
+        StripPlace.all.first { C.isSelected("statistic.\($0.id)") }?.id
     }
 
     static func menuItem(_ title: String) -> NSMenuItem? {
@@ -863,8 +863,15 @@ private enum StatisticsChecks {
             await C.key(.character(String(statistic.number)), .command)
             C.check(await C.wait(timeout: 2) { selected() == statistic.id }, "Command-\(statistic.number) shows \(statistic.title)")
         }
+        // M28-04: My gear is the ninth place: Right from Countries goes there and stops there.
         await C.key(.right)
-        C.check(selected() == "countries", "Right at the last statistic stays")
+        C.check(await C.wait(timeout: 2) { selected() == "gear" }, "Right from Countries shows My gear")
+        await C.key(.right)
+        C.check(selected() == "gear", "Right at My gear, the last place, stays")
+        await C.key(.character("9"), .command)
+        C.check(selected() == "gear", "Command-9 shows My gear")
+        await C.key(.left)
+        C.check(await C.wait(timeout: 2) { selected() == "countries" }, "Left from My gear shows Countries")
 
         // Command-E (M24-02): the next of the kinds the statistic has, round again; nothing on Years.
         await C.key(.character("1"), .command)

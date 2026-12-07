@@ -1114,6 +1114,21 @@ final class Library {
         scan(id)
     }
 
+    /// M28-05: the large invented library (about 88,000 photos, never anyone's own) as one
+    /// folder source, for UI tests (isolated runs only): the sample and the fixture fold no
+    /// list, this one folds on every statistic. The folder itself is empty and never scanned;
+    /// its items go straight into the store under the folder's location.
+    func addLargeInventedFolder() {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "invented-\(UUID().uuidString)/Invented large", directoryHint: .isDirectory)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return }
+        folders.append(SourceState(id: Self.folderId(folder), kind: .folder, url: folder))
+        let location = FolderSource(folder: folder).location
+        Task.detached { [store] in
+            _ = try? store.importSource(LargeInventedFolderSource(location: location))
+            await MainActor.run { self.refresh() }
+        }
+    }
+
     /// M19-01: the synthetic Lightroom library of the core's tests, written into the
     /// temporary folder and opened as the Lightroom library (isolated runs only), so
     /// the Lightroom tile can be scanned, rescanned and dropped on without anyone's library.

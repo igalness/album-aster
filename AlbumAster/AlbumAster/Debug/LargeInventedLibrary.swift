@@ -182,6 +182,29 @@ struct LargeInventedSource: LibrarySource {
 #endif
 
 #if DEBUG
+/// M28-05: the three parts of the large invented library as one folder source, so the app shows
+/// it as a folder tile (`-addLargeInventedFolder`, isolated runs only).
+struct LargeInventedFolderSource: LibrarySource {
+    static let kind = FolderSource.kind
+    let location: String
+    var displayName: String { "Invented large" }
+
+    func scan(_ emit: (MediaItem) throws -> Void) throws -> Int {
+        var count = 0
+        for part in 0..<3 {
+            for item in LargeInventedSource.items(part: part) {
+                var item = item
+                item.sourceItemId = "\(part)-\(item.sourceItemId)"
+                try emit(item)
+                count += 1
+            }
+        }
+        return count
+    }
+}
+#endif
+
+#if DEBUG
 /// M21-00a: two invented cameras with long lens names, added to the large invented store
 /// for renders only (never for timing), so the "mostly" line has names it must shorten.
 struct LongLensNamesSource: LibrarySource {

@@ -236,6 +236,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if arguments.contains("-addInventedFolder"), LaunchEnvironment.isolated { library.addInventedFolder() }
         // M19-01: a scanned Lightroom tile from the core's synthetic fixture (isolated runs only).
         if arguments.contains("-addFixtureLightroom"), LaunchEnvironment.isolated { library.addFixtureLightroom() }
+        // M28-05: the large invented library as a folder, for the Smaller items UI test.
+        if arguments.contains("-addLargeInventedFolder"), LaunchEnvironment.isolated { library.addLargeInventedFolder() }
         // Scan Apple Photos at launch (pass one, then pass two).
         if arguments.contains("-scanApplePhotos") { library.scanApplePhotos() }
         // Show an error state without causing it, e.g. -simulate photos-denied.
@@ -491,6 +493,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // `-renderScreens m26` renders the M26 screens: hover at the minimum window, the Focal
             // range screens and cards again, the kept line, and the store screenshots.
             if arguments.contains("m26") { return await ScreenRenderer.m26Screens() }
+            // `-renderScreens m28` renders the M28 screens: Smaller items open, and My gear.
+            if arguments.contains("m28") { return await ScreenRenderer.m28Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

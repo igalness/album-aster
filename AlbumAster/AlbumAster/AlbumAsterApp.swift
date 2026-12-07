@@ -169,7 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lines.append("== \(place.name)")
                 let cameras = try statistics.groupedCounts(.camera, filters: place.filters).filter { !$0.isUnknown }
                 let lenses = try statistics.groupedCounts(.lensName, filters: place.filters).filter { !$0.isUnknown }
-                let isDeviceLens = { (name: String) in (name.hasPrefix("iPhone") || name.hasPrefix("iPad")) && name.contains(CleanUp.cameraKeySeparator) }
+                let isDeviceLens = CleanUp.isDeviceLens
                 let phones = cameras.filter { let c = CleanUp.deviceClass(cameraKey: $0.key); return c.isPhone || c == .tablet }
                 lines.append("cameras\t\(cameras.count)\t(phones or tablets \(phones.count))")
                 lines.append("lenses\t\(lenses.filter { !isDeviceLens($0.key) }.count)\t(phone or tablet lenses left out \(lenses.filter { isDeviceLens($0.key) }.count))")

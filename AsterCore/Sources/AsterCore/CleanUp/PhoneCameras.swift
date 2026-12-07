@@ -56,6 +56,13 @@ extension CleanUp {
         return .backMain
     }
 
+    /// M28-03: a phone's or tablet's own lens, by its clean name ("iPhone 13 · main"): the
+    /// device and which of its cameras. My gear leaves these out (they come with the phone),
+    /// and the Lenses list draws a phone for them.
+    public static func isDeviceLens(_ lensKey: String) -> Bool {
+        (lensKey.hasPrefix("iPhone") || lensKey.hasPrefix("iPad")) && lensKey.contains(cameraKeySeparator)
+    }
+
     /// A short name for an Apple phone or tablet lens: the device, then which
     /// camera. "iPhone 13 back dual wide camera 1.54mm f/2.4" → "iPhone 13 · ultra wide".
     /// `nil` for any other lens.

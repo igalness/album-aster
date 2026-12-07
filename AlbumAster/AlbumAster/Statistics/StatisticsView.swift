@@ -870,7 +870,7 @@ struct ListRow: View {
             } else if statistic.id == "phoneCameras" {
                 GlyphView(glyph: .phoneLens, size: 28, lineWidth: 1.4)
             } else {
-                let isPhone = (row.key.hasPrefix("iPhone") || row.key.hasPrefix("iPad")) && row.key.contains(CleanUp.cameraKeySeparator)
+                let isPhone = CleanUp.isDeviceLens(row.key)
                 GlyphView(glyph: Glyph.forLens(row.key, isPhone: isPhone) ?? .prime, size: 28, lineWidth: 1.4)
             }
         }

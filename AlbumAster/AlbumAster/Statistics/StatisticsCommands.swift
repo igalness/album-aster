@@ -18,20 +18,24 @@ struct StatisticsCommands {
     let openSaveSheet: () -> Void
 
     var selected: Statistic { model.selected }
-    func select(_ statistic: Statistic) { model.selected = statistic }
+    /// M28-04: the place on the strip, a statistic or My gear; what walks the strip walks these.
+    var place: StripPlace { model.place }
+    func select(_ place: StripPlace) { model.place = place }
+    /// My gear shows: no chart, split, range, share image or saved view to make here.
+    private var onGear: Bool { model.showsGear }
 
     /// Left and Right change statistic; not while a range handle has the keys or the lens list is open.
     var arrowsFree: Bool { !model.keysHeld }
 
-    private var index: Int { Statistic.standard.firstIndex(of: selected) ?? 0 }
-    /// The statistic before the one showing; `nil` at the first.
-    var previous: Statistic? { index > 0 ? Statistic.standard[index - 1] : nil }
-    /// The statistic after the one showing; `nil` at the last.
-    var next: Statistic? { index + 1 < Statistic.standard.count ? Statistic.standard[index + 1] : nil }
+    private var index: Int { StripPlace.all.firstIndex(of: place) ?? 0 }
+    /// The place before the one showing; `nil` at the first.
+    var previous: StripPlace? { index > 0 ? StripPlace.all[index - 1] : nil }
+    /// The place after the one showing; `nil` at the last, My gear.
+    var next: StripPlace? { index + 1 < StripPlace.all.count ? StripPlace.all[index + 1] : nil }
 
     /// M24-02: the next of the kinds the statistic has, in the switch's order, where it has
     /// more than one. Not while a split is on: the chart is bars then (M19-04).
-    var canNextChartKind: Bool { selected.switchKinds.count > 1 && model.split(for: selected) == nil }
+    var canNextChartKind: Bool { !onGear && selected.switchKinds.count > 1 && model.split(for: selected) == nil }
     func nextChartKind() {
         let statistic = model.selected
         guard canNextChartKind, let next = statistic.nextChartKind(after: model.chartStyle(for: statistic)) else { return }
@@ -39,7 +43,7 @@ struct StatisticsCommands {
     }
 
     /// M28-02: the list's "Smaller items" opens and closes; not where the list has none.
-    var hasSmallerItems: Bool { model.hasSmallerItems }
+    var hasSmallerItems: Bool { !onGear && model.hasSmallerItems }
     var smallerOpen: Bool { model.smallerOpen(for: selected) }
     func toggleSmallerItems() {
         guard hasSmallerItems else { return }
@@ -48,19 +52,19 @@ struct StatisticsCommands {
 
     /// M20-03: the splits the statistic showing allows (none on Focal lengths), the one
     /// chosen, and choosing one.
-    var splits: [Split] { selected.splits }
+    var splits: [Split] { onGear ? [] : selected.splits }
     var split: Split? { model.split(for: selected) }
     func setSplit(_ split: Split?) { model.setSplit(split, for: selected) }
 
     /// A date range is set.
-    var canResetRange: Bool { model.dateRange != nil }
+    var canResetRange: Bool { !onGear && model.dateRange != nil }
     func resetRange() { model.resetRange() }
 
     /// The statistic has something to draw.
-    var canShare: Bool { model.canShare }
+    var canShare: Bool { !onGear && model.canShare }
 
     /// M25-03: Save View… works: something to draw, and fewer than twenty views saved.
-    var canSaveView: Bool { model.canShare && !model.savedViews.views.isFull }
+    var canSaveView: Bool { !onGear && model.canShare && !model.savedViews.views.isFull }
     /// The saved views, in the order saved, and the one the screen matches.
     var savedViews: [SavedView] { model.savedViews.views.views }
     var tickedView: String? { model.savedViews.views.matching(model.savedState)?.name }
@@ -94,9 +98,10 @@ struct ViewCommands: Commands {
             Button("Next Statistic") { if commands?.arrowsFree == true, let next = commands?.next { commands?.select(next) } }
                 .keyboardShortcut(arrowsFree ? KeyboardShortcut(.rightArrow, modifiers: []) : nil)
                 .disabled(!arrowsFree || commands?.next == nil)
-            ForEach(Statistic.standard) { statistic in
-                Button(statistic.title) { commands?.select(statistic) }
-                    .keyboardShortcut(KeyEquivalent(Character(String(statistic.number))), modifiers: .command)
+            // M28-04: the eight statistics, then My gear on Command-9.
+            ForEach(StripPlace.all) { place in
+                Button(place.title) { commands?.select(place) }
+                    .keyboardShortcut(KeyEquivalent(Character(String(place.number))), modifiers: .command)
                     .disabled(commands == nil)
             }
             Divider()

@@ -39,7 +39,7 @@ struct StatisticsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             topBar
-            StatisticStrip(selected: $model.selected) {
+            StatisticStrip(place: $model.place) {
                 // M25-03: the Saved list, at the strip's right end.
                 SavedPicker(model: model, openSheet: { openSaveSheet() })
             }
@@ -47,8 +47,15 @@ struct StatisticsView: View {
                 ScanProgressRow(activity: activity, others: activities.count - 1,
                                 showsName: model.sourceId == nil) { stop(activity) }
             }
-            RangeBand(model: model, releaseFocus: { screenFocused = true })
-            if let summary = model.summary(for: model.selected) {
+            // M28-04: My gear has no date band; the range stays set for the other tabs.
+            if !model.showsGear {
+                RangeBand(model: model, releaseFocus: { screenFocused = true })
+            }
+            if model.showsGear {
+                GearScreen(model: model, scrolls: scrolls)
+                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                    .transition(.opacity)
+            } else if let summary = model.summary(for: model.selected) {
                 content(summary)
                     .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                     // M17-03: a short cross-fade from one statistic to the next.
@@ -71,7 +78,7 @@ struct StatisticsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.ground)
         .foregroundStyle(Theme.ink)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.selected)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.place)
         .task {
             await model.loadIfNeeded()
             await model.countSplitIfNeeded()
@@ -137,7 +144,7 @@ struct StatisticsView: View {
     /// Opens the Save view sheet for the screen's choices (M25-03): not at twenty views, nor
     /// while there is nothing to draw.
     func openSaveSheet() {
-        guard model.canShare, !model.savedViews.views.isFull else { return }
+        guard model.canShare, !model.showsGear, !model.savedViews.views.isFull else { return }
         let state = model.savedState
         saveRequest = SaveViewRequest(state: state, suggested: state.suggestedName(in: model.histogram),
                                       kept: state.keptLine(in: model.histogram))
@@ -270,19 +277,40 @@ struct ScanProgressRow: View {
 /// The numbered strip of statistics across the top, and at its right end what the screen
 /// puts there (M25-03: the Saved list).
 struct StatisticStrip<Trailing: View>: View {
-    @Binding var selected: Statistic
+    @Binding var place: StripPlace
     @ViewBuilder var trailing: Trailing
     @Environment(\.accentColors) private var accent
 
     var body: some View {
-        HStack(spacing: 22) {
-            ForEach(Statistic.standard) { statistic in
-                let on = statistic == selected
-                Button { selected = statistic } label: {
+        HStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array(StripPlace.steps.enumerated()), id: \.offset) { index, step in
+                    names(step)
+                        #if DEBUG
+                        .onAppear { StripFit.drawnStep = index }
+                        #endif
+                }
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 14)
+            trailing.fixedSize()
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.ink).frame(height: Theme.ruleWidth) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.ink).frame(height: Theme.ruleWidth) }
+    }
+
+    private func names(_ step: (spacing: CGFloat, short: Bool)) -> some View {
+        HStack(spacing: step.spacing) {
+            ForEach(StripPlace.all) { item in
+                let on = item == place
+                Button { place = item } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(String(format: "%02d", statistic.number)).font(Typography.body(11, weight: .semibold))
-                        Text(statistic.title).displayText(19).tracking(0.57)
+                        Text(String(format: "%02d", item.number)).font(Typography.body(11, weight: .semibold))
+                        Text(step.short ? item.shortTitle : item.title).displayText(19).tracking(0.57)
                     }
+                    .lineLimit(1)
+                    .fixedSize()
                     .foregroundStyle(on ? accent.accent : Theme.ink)
                     .frame(minHeight: Theme.minHitTarget)
                     .overlay(alignment: .bottom) { if on { Rectangle().fill(accent.accent).frame(height: 3) } }
@@ -290,16 +318,19 @@ struct StatisticStrip<Trailing: View>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("statistic.\(statistic.id)")
+                .accessibilityIdentifier("statistic.\(item.id)")
             }
-            Spacer(minLength: 0)
-            trailing
         }
-        .padding(.vertical, 10)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.ink).frame(height: Theme.ruleWidth) }
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.ink).frame(height: Theme.ruleWidth) }
+        .fixedSize()
     }
 }
+
+#if DEBUG
+/// The step the strip last drew (M28-04), for the width check and the report.
+enum StripFit {
+    nonisolated(unsafe) static var drawnStep = 0
+}
+#endif
 
 // MARK: list
 

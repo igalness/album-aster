@@ -1,0 +1,270 @@
+import AsterCore
+import SwiftUI
+
+/// My gear (M28-04): the gear list on the left, the only thing that scrolls, and Take out today
+/// on the right. No chart switch, Split by, Share image or date band here.
+struct GearScreen: View {
+    let model: StatisticsModel
+    /// Off for rendered screenshots, which cannot scroll and show the rows clipped instead.
+    var scrolls = true
+
+    var body: some View {
+        let gear = model.gear
+        HStack(alignment: .top, spacing: 32) {
+            GearListColumn(gear: gear, lensBrands: model.lensBrands, scrolls: scrolls)
+                .frame(width: 430)
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+            TakeOutPanel(gear: gear, lensBrands: model.lensBrands, emptyReason: model.emptyReason(for: Self.cameras))
+                .frame(minHeight: 0, maxHeight: .infinity)
+        }
+        .task {
+            // The sources of All sources are known once the screen has loaded.
+            await model.loadIfNeeded()
+            await gear.open(filters: model.filters)
+        }
+    }
+
+    static let cameras = Statistic.standard.first { $0.id == "cameras" }!
+}
+
+// MARK: the list
+
+private struct GearListColumn: View {
+    let gear: GearModel
+    let lensBrands: [String: String]
+    var scrolls = true
+
+    @Environment(\.accentColors) private var accent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // The headline as the other screens draw it at their smallest step, on one line.
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Photos by").font(Typography.serif(22)).fixedSize()
+                Text("Gear").headlineText(40).foregroundStyle(accent.accent).lineLimit(1)
+                    .accessibilityIdentifier("gear.headline")
+            }
+            GearSwitch(view: gear.view) { gear.show($0) }
+                .fixedSize()
+            if gear.list == nil {
+                Text("Counting…").labelText().foregroundStyle(Theme.inkSecondary)
+            } else if scrolls {
+                ScrollView(.vertical) { rows }
+                    .scrollIndicators(.automatic)
+                    // A new scroll view for each view of the list, at its top.
+                    .id(gear.view)
+            } else {
+                rows.frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
+            }
+        }
+    }
+
+    private var rows: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(gear.sections) { section in
+                if let title = section.title {
+                    Text("\(title) · \(section.count.formatted())").labelText(12, tracking: 0.12)
+                        .foregroundStyle(Theme.inkSecondary)
+                        .padding(.top, section.id == gear.sections.first?.id ? 0 : 18)
+                        .padding(.bottom, 6)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("gear.group.\(title.lowercased())")
+                }
+                ForEach(section.ids, id: \.self) { id in
+                    if let row = gear.row(id: id) {
+                        GearRow(row: row, lensBrand: lensBrands[row.name], today: gear.today) { gear.toggle(row) }
+                    }
+                }
+                if section.beyond > 0 {
+                    Text("And \(section.beyond.formatted()) more").labelText(11, weight: .regular, tracking: 0.08)
+                        .foregroundStyle(Theme.inkSecondary).padding(.vertical, 10).padding(.horizontal, 6)
+                }
+            }
+        }
+    }
+}
+
+/// Mine or All found, drawn like the chart switch, on the dark ground.
+private struct GearSwitch: View {
+    let view: GearModel.ListView
+    let pick: (GearModel.ListView) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(GearModel.ListView.allCases, id: \.self) { option in
+                let on = option == view
+                Button { pick(option) } label: {
+                    Text(option.title).labelText(12, tracking: 0.1)
+                        .foregroundStyle(on ? Theme.panelInk : Theme.ink)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: Theme.minHitTarget)
+                        .background(on ? Theme.ink : .clear)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("gear.view.\(option.rawValue)")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Gear list")
+    }
+}
+
+/// One camera or lens: the tick, its icon, its name and second line, its photos and when it was
+/// last used. The whole row is the tick's click target.
+private struct GearRow: View {
+    let row: GearList.Row
+    let lensBrand: String?
+    let today: Day
+    let toggle: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 12) {
+                TickBox(ticked: row.ticked)
+                GearIcon(row: row, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.label).displayText(20).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    if let second = secondLine {
+                        Text(second).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(row.photos.formatted()).font(Typography.display(22)).monospacedDigit()
+                    Text(row.lastUsed(today: today).text).labelText(11, weight: .regular, tracking: 0.08)
+                        .foregroundStyle(Theme.inkSecondary).lineLimit(1).fixedSize()
+                }
+            }
+            .padding(.vertical, 4)
+            .padding(.horizontal, 6)
+            .background(hovered ? Theme.rule : .clear)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("gear.row")
+        .accessibilityValue(row.ticked ? "ticked" : "not ticked")
+    }
+
+    private var secondLine: String? {
+        row.kind == .camera ? row.secondLine : lensBrand.map { "On \($0) cameras" }
+    }
+}
+
+/// The Saved list's tick mark in a ruled box.
+private struct TickBox: View {
+    let ticked: Bool
+
+    var body: some View {
+        Text(ticked ? "✓" : "").font(Typography.body(13, weight: .semibold))
+            .frame(width: 18, height: 18)
+            .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth))
+    }
+}
+
+/// The icon the Cameras or Lenses list draws for the gear.
+struct GearIcon: View {
+    let row: GearList.Row
+    let size: CGFloat
+    var color: Color = Theme.ink
+
+    var body: some View {
+        switch row.kind {
+        case .camera:
+            DeviceIcon(deviceClass: CleanUp.deviceClass(cameraKey: row.name), brand: CleanUp.splitCameraKey(row.name).brand,
+                       size: size, color: color)
+        case .lens:
+            GlyphView(glyph: Glyph.forLens(row.name, isPhone: false) ?? .prime, size: size, lineWidth: 1.4 * size / 28, color: color)
+        }
+    }
+}
+
+// MARK: Take out today
+
+private struct TakeOutPanel: View {
+    let gear: GearModel
+    let lensBrands: [String: String]
+    let emptyReason: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Take out today").labelText(12, tracking: 0.16).foregroundStyle(Theme.panelInkSecondary)
+                .accessibilityAddTraits(.isHeader)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            HStack(alignment: .bottom) {
+                Text(String(format: "%02d", StripPlace.gear.number)).font(Typography.display(44))
+                Spacer()
+                if gear.pick != nil {
+                    if let position = gear.position {
+                        Text(position).labelText(12, weight: .regular, tracking: 0.12).foregroundStyle(Theme.panelInkSecondary)
+                            .accessibilityIdentifier("gear.position")
+                    }
+                    Button { gear.another() } label: {
+                        Text("Another").labelText(12, tracking: 0.1)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: Theme.minHitTarget)
+                            .overlay(Rectangle().stroke(Theme.panelInk, lineWidth: Theme.ruleWidth))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(gear.position == nil)
+                    .accessibilityIdentifier("gear.another")
+                }
+            }
+        }
+        .foregroundStyle(Theme.panelInk)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.panel)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch gear.takeOut {
+        case nil:
+            Text("Counting…").labelText().foregroundStyle(Theme.panelInkSecondary)
+        case .pick?:
+            if let row = gear.pick { pickView(row) }
+        case .noCameraDetails?:
+            message(emptyReason)
+        case let other?:
+            message(other.message ?? "")
+        }
+    }
+
+    private func pickView(_ row: GearList.Row) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            GearIcon(row: row, size: 112, color: Theme.panelInk)
+            Text(row.label).displayText(64).lineLimit(2).minimumScaleFactor(0.5)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("gear.pickName")
+            Text("Last used \(row.lastUsed(today: gear.today).text)").labelText(14, tracking: 0.12)
+                .accessibilityIdentifier("gear.lastUsed")
+            Text(facts(row)).font(Typography.body(16)).foregroundStyle(Theme.panelInkSecondary)
+                .accessibilityIdentifier("gear.facts")
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Take out today: \(row.label), \(row.lastUsed(today: gear.today).spoken), \(facts(row))")
+        .accessibilityIdentifier("gear.pick")
+    }
+
+    private func facts(_ row: GearList.Row) -> String {
+        let photos = row.photos == 1 ? "1 photo" : "\(row.photos.formatted()) photos"
+        return row.firstYear.map { "\(photos) since \(String($0))" } ?? photos
+    }
+
+    private func message(_ text: String) -> some View {
+        VStack(spacing: 12) {
+            GlyphView(glyph: .crosshair, size: 44, lineWidth: 1.5, color: Theme.panelInkSecondary)
+            Text(text).font(Typography.body(16)).foregroundStyle(Theme.panelInk)
+                .multilineTextAlignment(.center).frame(maxWidth: 360)
+                .accessibilityIdentifier("gear.message")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

@@ -35,6 +35,24 @@ final class StatisticsModel {
             else { countAhead() }
         }
     }
+    /// M28-04: My gear, the ninth place on the strip, is showing. `selected` stays the statistic
+    /// last shown, with its range, split and chart kind, for the other tabs.
+    var showsGear = false
+    /// The place on the strip: a statistic, or My gear.
+    var place: StripPlace {
+        get { showsGear ? .gear : .statistic(selected) }
+        set {
+            switch newValue {
+            case .gear: showsGear = true
+            case .statistic(let statistic):
+                showsGear = false
+                selected = statistic
+            }
+        }
+    }
+    /// My gear's list and pick for this source.
+    @ObservationIgnored private(set) lazy var gear = GearModel(store: store, defaults: defaults)
+
     /// The key under the pointer, in the list or the chart.
     var hoveredKey: String?
     /// The split segment or legend item under the pointer (M20-02).
@@ -687,6 +705,8 @@ final class StatisticsModel {
         let ids = await Task.detached { Self.sources(store: store, sourceId: sourceId) }.value
         guard mine == serial else { return }
         filters.sourceIds = ids
+        // M28-04: a scan or a source changed what My gear counts; it counts again on opening.
+        if !rangeOnly { gear.sourcesChanged() }
         let filters = filters, chosen = chosenRange
         let first = selected
         let firstSplit = split(for: first), splits = chosenSplits
@@ -1514,6 +1534,8 @@ final class StatisticsModel {
     /// is; a lens this source does not have opens Focal lengths with all lenses.
     func apply(_ view: SavedView) {
         guard let statistic = Statistic.standard.first(where: { $0.id == view.statistic }) else { return }
+        // M28-04: opened from My gear, it goes to its statistic as usual.
+        showsGear = false
         selected = statistic
         if statistic.id == SavedView.lensStatistic {
             lens = view.lens.flatMap { lens in lenses.contains { $0.key == lens } ? lens : nil }

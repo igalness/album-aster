@@ -120,6 +120,8 @@ struct ContentView: View {
         let model = model(for: id, name: name)
         // The statistic that was showing stays selected from source to source.
         if let selected = statistics?.selected { model.selected = selected }
+        // M28-04: and My gear the same way.
+        if let showsGear = statistics?.showsGear { model.showsGear = showsGear }
         model.scanInProgress = library.isScanning || library.headerPass.status == .running
         model.isPartial = library.activities(for: id).contains(where: \.isLive)
         // M21-00b: only the model on screen counts its splits ahead.

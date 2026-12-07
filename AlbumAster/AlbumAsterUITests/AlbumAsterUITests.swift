@@ -648,6 +648,23 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
             let title = button.staticTexts.firstMatch
             if title.exists { XCTAssertLessThan(title.frame.height, 24, "\(id)'s title takes more than one line") }
         }
+        // M28-04: the strip's nine names and SAVED on one line at the minimum window, in order,
+        // none wrapped, and SAVED inside the window.
+        let places = ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "years", "countries", "gear"]
+        let line = app.buttons["statistic.brands"].frame.midY
+        var right = window.frame.minX
+        for id in places {
+            let place = app.buttons["statistic.\(id)"]
+            XCTAssertTrue(place.exists, "no \(id) on the strip")
+            XCTAssertEqual(place.frame.midY, line, accuracy: 1, "\(id) is not on the strip's line")
+            XCTAssertGreaterThan(place.frame.minX, right, "\(id) overlaps the name before it")
+            XCTAssertLessThanOrEqual(place.frame.height, 46, "\(id) has grown taller")
+            for text in place.staticTexts.allElementsBoundByIndex { XCTAssertLessThan(text.frame.height, 34, "\(id)'s title takes more than one line") }
+            right = place.frame.maxX
+        }
+        let saved = element("statistics.saved")
+        XCTAssertGreaterThan(saved.frame.minX, right, "SAVED overlaps the last name")
+        XCTAssertLessThanOrEqual(saved.frame.maxX, window.frame.maxX, "SAVED runs past the window")
         offTheChart()
         app.buttons["back"].click()
     }
@@ -958,8 +975,15 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(waitFor { selected("cameras") }, "Right did not show the next statistic")
         app.typeKey("8", modifierFlags: .command)
         XCTAssertTrue(waitFor { selected("countries") })
+        // M28-04: My gear is the ninth place: Right goes there, and stops there; Command-9 opens it.
         app.typeKey(.rightArrow, modifierFlags: [])
-        XCTAssertTrue(selected("countries"), "Right at the last statistic moved")
+        XCTAssertTrue(waitFor { selected("gear") }, "Right at Countries did not show My gear")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(selected("gear"), "Right at the last place moved")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor { selected("countries") }, "Left at My gear did not show Countries")
+        app.typeKey("9", modifierFlags: .command)
+        XCTAssertTrue(waitFor { selected("gear") }, "Command-9 did not show My gear")
         app.typeKey("1", modifierFlags: .command)
         XCTAssertTrue(waitFor { selected("brands") })
         // Past the 0.2 s cross-fade, so the switch read is Brands' own.

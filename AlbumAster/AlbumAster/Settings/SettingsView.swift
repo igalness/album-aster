@@ -37,7 +37,7 @@ struct SettingsView: View {
     static let resetMessage = """
         This removes everything Album Aster keeps on this Mac: all sources, all scan data, \
         the photos saved for the tiles, the saved permissions for your Lightroom library and folders, \
-        and your appearance choices.
+        your appearance choices, and the cameras and lenses you ticked in My gear.
 
         Nothing in any library or folder is touched. The macOS Photos permission stays; \
         you can change it in System Settings › Privacy & Security › Photos.

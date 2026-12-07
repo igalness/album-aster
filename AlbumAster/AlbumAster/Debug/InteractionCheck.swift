@@ -517,6 +517,15 @@ enum ControlWidthChecks {
         window.setFrameTopLeftPoint(NSPoint(x: screen.minX, y: screen.maxY))
         await C.settle(500)
         C.check(abs((window.contentView?.frame.width ?? 0) - ContentView.minimumSize.width) < 1, "the window is at its minimum width (\(window.contentView?.frame.width ?? 0))")
+        // M28-04: the strip's nine names and SAVED on one line, in order, inside the window.
+        let strip = StripPlace.all.compactMap { C.element("statistic.\($0.id)")?.axFrame }
+        let saved = C.element("statistics.saved")?.axFrame
+        let oneLine = strip.count == 9 && strip.allSatisfy { abs($0.midY - strip[0].midY) < 1 && $0.height <= 46 }
+            && zip(strip, strip.dropFirst()).allSatisfy { $0.maxX < $1.minX }
+        C.check(oneLine && saved.map { $0.minX > strip.last!.maxX && $0.maxX <= window.frame.maxX + 0.5 } == true,
+                "at the minimum window the strip's nine names and SAVED are on one line (step \(StripFit.drawnStep): "
+                + "spacing \(Int(StripPlace.steps[StripFit.drawnStep].spacing))"
+                + (StripPlace.steps[StripFit.drawnStep].short ? ", \"Gear\")" : ")"))
         // At the minimum window the line is mostly not drawn, so it is waited for less.
         let (narrow, narrowReadouts) = await measure(waitingForTheLine: 0.8)
         FileHandle.standardError.write(Data(("  at the minimum window the hover line is drawn in \(narrowReadouts.count) of \(hoveredStates.count) hovered states "

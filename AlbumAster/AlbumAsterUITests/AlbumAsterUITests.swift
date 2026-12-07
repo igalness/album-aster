@@ -989,7 +989,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         smaller.click()
         app.buttons["back"].hover()
         XCTAssertTrue(waitFor { (smaller.value as? String) == "Open" }, "Smaller items did not open")
-        // The list scrolls itself to the opened rows, "Smaller items" first.
+        // The row stays in view, with the opened rows under it.
         XCTAssertTrue(waitFor { self.rowsBelow(smaller) > 0 }, "no rows under the open Smaller items")
         smaller.click()
         app.buttons["back"].hover()

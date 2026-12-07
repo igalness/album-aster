@@ -1510,8 +1510,7 @@ final class StatisticsModel {
     }
 
     /// Opened just now (by its row or the View menu): the list, made anew as a lazy list that
-    /// starts at its top, scrolls to "Smaller items" so the opened rows show under it, then
-    /// clears this. A statistic shown with its list already open starts at the top as usual.
+    /// starts at its top, scrolls only as far as keeps "Smaller items" in view, then clears this. A statistic shown with its list already open starts at the top as usual.
     var revealSmaller: Statistic?
 
     nonisolated static func smallerOpenKey(_ statistic: Statistic) -> String { "smallerOpen.\(statistic.id)" }

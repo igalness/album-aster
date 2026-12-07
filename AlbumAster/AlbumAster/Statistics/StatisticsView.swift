@@ -529,12 +529,13 @@ private struct StatisticList: View {
                     guard !open else { return }
                     Task { @MainActor in proxy.scrollTo(SummaryRow.otherKey, anchor: nil) }
                 }
-                // Opening makes this lazy list anew, at its top: bring "Smaller items" up, with
-                // the rows it opened into under it, rather than lose the row just clicked.
+                // Opening makes this lazy list anew, at its top: scroll only as far as keeps
+                // "Smaller items" in view, so the row stays where it was (the closed list's last
+                // row), rather than lose the row just clicked. The opened rows are under it.
                 .onChange(of: model.revealSmaller, initial: true) { _, reveal in
                     guard lazy, reveal == statistic else { return }
                     model.revealSmaller = nil
-                    Task { @MainActor in proxy.scrollTo(SummaryRow.otherKey, anchor: .top) }
+                    Task { @MainActor in proxy.scrollTo(SummaryRow.otherKey, anchor: nil) }
                 }
         }
         // A new scroll view per statistic, so each one opens at the top.

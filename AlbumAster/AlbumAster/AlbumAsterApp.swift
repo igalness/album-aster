@@ -275,6 +275,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // M19-01: the same re-count timing on an invented store the size of a large real one
         // (about 88,000 photos over three sources), never anyone's own photos. Isolated runs only;
         // with -keepIsolated the invented store is made once and reused.
+        // M28-02: one range tick with "Smaller items" open on the large invented store.
+        if arguments.contains("-timeSmallerOpen"), LaunchEnvironment.isolated {
+            Task { @MainActor [store = library.store] in
+                FileHandle.standardError.write(Data("Album Aster: range tick with Smaller items\n\(await SmallerItemsTiming.run(store: store))\n".utf8))
+                exit(0)
+            }
+            return
+        }
         if arguments.contains("-timeLargeStore"), LaunchEnvironment.isolated {
             Task.detached { [store = library.store] in
                 let start = ContinuousClock.now

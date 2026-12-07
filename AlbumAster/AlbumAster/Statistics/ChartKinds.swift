@@ -97,6 +97,9 @@ struct ChartInput {
     func isLit(_ key: String) -> Bool {
         guard let hovered = hoveredKey.wrappedValue else { return true }
         if hovered == key { return true }
+        // M28-02: a list row the chart folds (one listed rather than folded alone, or opened from
+        // "Smaller items") lights the chart's "Smaller items".
+        if key == SummaryRow.otherKey, hovered != SummaryRow.otherKey, !rows.contains(where: { $0.key == hovered }) { return true }
         // Hovering the list's "Smaller items" lights everything folded into it.
         return hovered == SummaryRow.otherKey && !listKeys.contains(key)
     }
@@ -753,7 +756,10 @@ struct OverTimeChart: View {
         let drawnNames = grid.rows.map { Self.fittedName($0.row.label, within: names - Self.namesInset) }
         // M24-02: a hovered cell lights its row and its column; a list row its row; a column
         // name its column. The rest dims.
-        let litRow = hoveredKey.wrappedValue.flatMap { key in grid.rows.firstIndex { $0.row.key == key } }
+        // M28-02: a list row the grid folds lights the grid's "Smaller items".
+        let litRow = hoveredKey.wrappedValue.flatMap { key in
+            grid.rows.firstIndex { $0.row.key == key } ?? grid.rows.firstIndex { $0.row.isOther && key != SummaryRow.otherKey }
+        }
         let litColumn = hoveredColumn.wrappedValue.flatMap { key in grid.columns.firstIndex { $0.key == key } }
         let anyLit = litRow != nil || litColumn != nil
         let lit = { (r: Int, c: Int?) in !anyLit || r == litRow || (c != nil && c == litColumn) }

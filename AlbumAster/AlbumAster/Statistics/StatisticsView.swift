@@ -17,6 +17,9 @@ struct StatisticsView: View {
     var scrolls = true
     /// Rendered screenshots: show the end of a list that does not fit, as if scrolled down.
     var listAtEnd = false
+    /// Renders only (M28-05): the list drawn as if scrolled down to its "Smaller items" row,
+    /// the row above it first.
+    var listAtSmaller = false
 
     @Environment(\.accentColors) private var accent
     /// The Share image sheet's image while it is open (M16-03).
@@ -185,15 +188,17 @@ struct StatisticsView: View {
         let chosen = model.shownStyle(for: model.selected)
         let style = model.drawnStyle(for: model.selected)
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
+        // M28-02: the rows "Smaller items" opens into are coloured as the list goes on.
         let colors = palette.colors(for: summary.chartRows, style: style)
-            .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
+            .merging(palette.colors(for: summary.listRows + summary.smallerRows, style: style)) { chart, _ in chart }
         let split = model.splitSummary(for: model.selected)
         let splitColors = palette.splitColors(split)
         return HStack(alignment: .top, spacing: 32) {
             StatisticList(model: model, statistic: statistic, summary: summary, colors: colors,
                           split: style == .bar ? split : nil, splitColors: splitColors,
                           overTime: style == .overTime ? model.overTimeSummary(for: model.selected) : nil,
-                          addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd)
+                          addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd,
+                          atSmaller: listAtSmaller && !scrolls)
                 .frame(width: 430)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             ChartPanel(model: model, statistic: statistic, style: style, chosen: chosen, summary: summary, colors: colors,
@@ -311,6 +316,7 @@ private struct StatisticList: View {
     var addICloudDetails: (() -> Void)?
     var scrolls = true
     var atEnd = false
+    var atSmaller = false
 
     @Environment(\.accentColors) private var accent
 
@@ -331,15 +337,20 @@ private struct StatisticList: View {
                 extras(compact: true)
             }
             // The rows as they are when they fit; otherwise the only part of the screen that scrolls.
-            ViewThatFits(in: .vertical) {
-                rows
-                if scrolls {
-                    ScrollView(.vertical) { rows }
-                        .scrollIndicators(.automatic)
-                        // A new scroll view per statistic, so each one opens at the top.
-                        .id(statistic.id)
+            // M28-02: with "Smaller items" open, up to 200 more rows: a lazy list that always
+            // scrolls, so only the rows in view are made.
+            Group {
+                if isOpen && scrolls {
+                    scrollingRows(lazy: true)
                 } else {
-                    rows.frame(minHeight: 0, maxHeight: .infinity, alignment: atEnd ? .bottom : .top).clipped()
+                    ViewThatFits(in: .vertical) {
+                        rows(lazy: false)
+                        if scrolls {
+                            scrollingRows(lazy: false)
+                        } else {
+                            rows(lazy: false).frame(minHeight: 0, maxHeight: .infinity, alignment: atEnd ? .bottom : .top).clipped()
+                        }
+                    }
                 }
             }
             // The rule above the totals: the last whole row's own rule, kept while the list scrolls.
@@ -363,13 +374,17 @@ private struct StatisticList: View {
                         .accessibilityIdentifier("statistics.undatedOutside")
                 }
             }
-            // Each row once more, hidden, so the layout knows where whole rows end.
-            ForEach(summary.listRows) { row in
+            // Each row once more, hidden, so the layout knows where whole rows end. M28-02: of the
+            // opened rows, only as many as can fill a window: the rest are never made.
+            ForEach(summary.listRows + openedRows.prefix(Self.measuredOpenedRows)) { row in
                 ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
                         lensBrand: model.lensBrands[row.key], hovered: false, split: splitLine(row, hover: false),
-                        overTime: overTimeLine(row, hover: false))
+                        overTime: overTimeLine(row, hover: false), smaller: smallerLine(row))
                     .hidden()
                     .accessibilityHidden(true)
+            }
+            if isOpen, let beyond = summary.smallerBeyond, summary.smallerRows.count <= Self.measuredOpenedRows {
+                beyondLine(beyond).hidden().accessibilityHidden(true)
             }
         }
     }
@@ -442,27 +457,109 @@ private struct StatisticList: View {
         }
     }
 
-    private var rows: some View {
-        VStack(spacing: 0) {
-            ForEach(summary.listRows) { row in
-                ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
-                        lensBrand: model.lensBrands[row.key], hovered: isHovered(row), split: splitLine(row, hover: true),
-                        overTime: overTimeLine(row, hover: true))
-                    .onHover { inside in
-                        // A list row lights its whole bar (M20-02).
-                        model.hoveredSegment = nil
-                        // M24-02: a list row lights its row of the grid, no column.
-                        model.hoveredColumn = nil
-                        model.hoveredCellLine = nil
-                        if inside { model.hoveredKey = row.key } else if model.hoveredKey == row.key { model.hoveredKey = nil }
-                    }
+    /// M28-02: the list's "Smaller items" is open on this statistic.
+    private var isOpen: Bool { summary.smallerRow != nil && model.smallerOpen(for: model.selected) }
+    /// The rows "Smaller items" shows while open.
+    private var openedRows: [SummaryRow] { isOpen ? summary.smallerRows : [] }
+    /// Enough rows to fill the tallest window: the layout measures no more of the opened rows.
+    static let measuredOpenedRows = 40
+
+    @ViewBuilder private func rows(lazy: Bool) -> some View {
+        if lazy {
+            LazyVStack(spacing: 0) { rowList }
+        } else {
+            VStack(spacing: 0) { rowList }
+        }
+    }
+
+    /// The list's rows: "Smaller items" a button, and while open the rows it folds under it,
+    /// then, past 200, one line for the rest.
+    @ViewBuilder private var rowList: some View {
+        ForEach(atSmaller ? Array(summary.listRows.suffix(2)) : summary.listRows) { row in
+            if row.isOther {
+                smallerButton(row)
+            } else {
+                listRow(row)
             }
         }
+        if isOpen {
+            ForEach(summary.smallerRows) { row in listRow(row) }
+            if let beyond = summary.smallerBeyond { beyondLine(beyond) }
+        }
+    }
+
+    /// The rows in a scroll view, the only part of the screen that scrolls. Closing "Smaller
+    /// items" while scrolled down brings its row back into view (M28-02).
+    private func scrollingRows(lazy: Bool) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) { rows(lazy: lazy) }
+                .scrollIndicators(.automatic)
+                .onChange(of: isOpen) { _, open in
+                    guard !open else { return }
+                    Task { @MainActor in proxy.scrollTo(SummaryRow.otherKey, anchor: nil) }
+                }
+        }
+        // A new scroll view per statistic, so each one opens at the top.
+        .id(statistic.id)
+    }
+
+    private func listRow(_ row: SummaryRow) -> some View {
+        ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
+                lensBrand: model.lensBrands[row.key], hovered: isHovered(row), split: splitLine(row, hover: true),
+                overTime: overTimeLine(row, hover: true))
+            .onHover { inside in hover(row, inside) }
+    }
+
+    /// "Smaller items": a button that opens and closes it (M28-02). Its row says how many items
+    /// it holds and what a click does; VoiceOver reads its name, the items, the photos and
+    /// whether it is open.
+    private func smallerButton(_ row: SummaryRow) -> some View {
+        let open = isOpen
+        return Button { model.setSmallerOpen(!open, for: model.selected) } label: {
+            ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
+                    lensBrand: nil, hovered: isHovered(row), split: splitLine(row, hover: true),
+                    overTime: overTimeLine(row, hover: true), smaller: smallerLine(row))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in hover(row, inside) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Smaller items, \(summary.smallerCount) other \(statistic.itemNoun), \(row.value.formatted()) \(row.value == 1 ? "photo" : "photos")")
+        .accessibilityValue(open ? "Open" : "Closed")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("statistics.smallerItems")
+        .id(SummaryRow.otherKey)
+    }
+
+    /// The words "Smaller items" adds to its row: how many it holds, and what a click does.
+    private func smallerLine(_ row: SummaryRow) -> ListRow.SmallerLine? {
+        guard row.isOther, summary.smallerCount > 0 else { return nil }
+        return ListRow.SmallerLine(items: "\(summary.smallerCount.formatted()) other \(statistic.itemNoun)", action: isOpen ? "Show fewer" : "Show all")
+    }
+
+    /// Past 200 opened rows: how many more and their photos. It does not open.
+    private func beyondLine(_ beyond: StatisticSummary.Beyond) -> some View {
+        Text("And \(beyond.items.formatted()) more · \(beyond.photos.formatted()) \(beyond.photos == 1 ? "photo" : "photos")")
+            .labelText(11, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            .padding(.horizontal, 6)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
+            .accessibilityIdentifier("statistics.smallerBeyond")
+    }
+
+    private func hover(_ row: SummaryRow, _ inside: Bool) {
+        // A list row lights its whole bar (M20-02).
+        model.hoveredSegment = nil
+        // M24-02: a list row lights its row of the grid, no column.
+        model.hoveredColumn = nil
+        model.hoveredCellLine = nil
+        if inside { model.hoveredKey = row.key } else if model.hoveredKey == row.key { model.hoveredKey = nil }
     }
 
     /// A row's strip of cells and its span line with Over time drawn (M24-01).
     private func overTimeLine(_ row: SummaryRow, hover: Bool) -> ListRow.OverTimeLine? {
-        guard let overTime, let line = overTime.row(for: row.key) else { return nil }
+        // M28-01: a row the grid folds, and the list's "Smaller items", have lines of their own.
+        guard let overTime, let line = overTime.listRow(row, of: summary.listRows) else { return nil }
         let ramp = ChartPalette.ramp(accent)
         let cells = line.levels.map { $0 > 0 ? ramp[min($0, ramp.count) - 1] : nil }
         // M24-02: while one of the row's cells is hovered, the line gives that cell's numbers.
@@ -483,11 +580,14 @@ private struct StatisticList: View {
         return ListRow.SplitLine(row: row, split: split, colors: splitColors, hovered: hovered)
     }
 
-    /// A list row lights for its own key, and "Smaller items" for any folded key.
+    /// A list row lights for its own key, and "Smaller items" for any folded key the list does
+    /// not show; M28-02: while open, a folded key lights its own row. With no "Smaller items"
+    /// in the list (a fold of one is listed), the chart's "Smaller items" lights the one item.
     private func isHovered(_ row: SummaryRow) -> Bool {
         guard let hovered = model.hoveredKey else { return false }
         if row.key == hovered { return true }
-        return row.isOther && !summary.listRows.contains { $0.key == hovered }
+        if row.isOther { return !summary.listRows.contains { $0.key == hovered } && !openedRows.contains { $0.key == hovered } }
+        return hovered == SummaryRow.otherKey && summary.smallerRow == nil && !summary.chartRows.contains { $0.key == row.key }
     }
 
     private func totalLine(_ label: String, _ value: Int) -> some View {
@@ -616,6 +716,19 @@ struct ListRow: View {
     var split: SplitLine?
     /// M24-01: with Over time drawn, the row's strip of cells and its span line.
     var overTime: OverTimeLine?
+    /// M28-02: on "Smaller items", how many items it holds and what a click does.
+    var smaller: SmallerLine?
+
+    @Environment(\.accentColors) private var accent
+
+    /// "31 other cameras" and "Show all" (or "Show fewer"), drawn in capitals on one line under
+    /// the name; "31 others" when the whole line does not fit. Never a broken word.
+    struct SmallerLine {
+        let items: String
+        let action: String
+        /// "31 others": the count alone with "others", for a narrow row.
+        var short: String { "\(items.prefix { $0 != " " }) others" }
+    }
 
     /// A row over time: its cells in the grid's fills and order (`nil` for an empty cell), and
     /// its second line, widest first ("2019 – 2025 · most in 2022", then shorter, the span
@@ -638,10 +751,11 @@ struct ListRow: View {
         ///   - hovered: the segment of this row's bar under the pointer, if any.
         init(row: SummaryRow, split: SplitSummary, colors: [String: Color], hovered: SplitSummary.Segment? = nil,
              segments: [SplitSummary.Segment]? = nil, mostly: SplitSummary.Mostly? = nil) {
-            strip = (segments ?? split.listSegments(for: row)).filter { $0.value > 0 }.map { (colors[$0.series] ?? Theme.ink, $0.value) }
+            // M28-01: a row the chart folds, listed or opened, has its own strip and line.
+            strip = (segments ?? split.strip(for: row)).filter { $0.value > 0 }.map { (colors[$0.series] ?? Theme.ink, $0.value) }
             if let hovered {
                 text = (nil, hovered.label, "· \(hovered.value.formatted()) · \(Self.percent(hovered.value, of: row.value))")
-            } else if let mostly = mostly ?? split.mostly[row.key] {
+            } else if let mostly = mostly ?? split.mostlyLine(for: row) {
                 text = mostly.key == nil ? (nil, mostly.label, "· 100%")
                     : ("Mostly", mostly.label, "· \(Self.percent(mostly.value, of: row.value))")
             } else {
@@ -700,8 +814,18 @@ struct ListRow: View {
                     }
                     .labelText(11, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary)
                     .accessibilityIdentifier("statistics.span")
-                } else if let subtitle {
+                } else if smaller == nil, let subtitle {
                     Text(subtitle).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary).lineLimit(1)
+                }
+                // M28-02: on "Smaller items", in place of "All other cameras", or under its strip's line.
+                if let smaller {
+                    ViewThatFits(in: .horizontal) {
+                        smallerWords(smaller.items, smaller.action)
+                        smallerWords(smaller.short, smaller.action)
+                        smallerWords(nil, smaller.action)
+                    }
+                    .labelText(11, weight: .regular, tracking: 0.08)
+                    .accessibilityIdentifier("statistics.smallerLine")
                 }
             }
             Spacer(minLength: 8)
@@ -717,7 +841,18 @@ struct ListRow: View {
         .accessibilityElement(children: .combine)
     }
 
+    private func smallerWords(_ items: String?, _ action: String) -> some View {
+        HStack(spacing: 4) {
+            if let items {
+                Text(items).lineLimit(1).fixedSize().foregroundStyle(Theme.inkSecondary)
+                Text("·").fixedSize().foregroundStyle(Theme.inkSecondary)
+            }
+            Text(action).lineLimit(1).fixedSize().foregroundStyle(accent.accent)
+        }
+    }
+
     private var hasSecondLine: Bool {
+        if smaller != nil { return true }
         if let split { return split.text != nil }
         if let overTime, !overTime.forms.isEmpty { return true }
         return subtitle != nil
@@ -866,7 +1001,8 @@ private struct ChartPanel: View {
     /// controls leave (M26-00a): its name is cut first, down to a few letters, then the
     /// share goes, then the whole line is not drawn.
     @ViewBuilder private var readout: some View {
-        let rows = summary.chartRows + summary.listRows
+        // M28-02: a row "Smaller items" opens into reads its own numbers.
+        let rows = summary.chartRows + summary.listRows + summary.smallerRows
         if let key = model.hoveredKey, let row = rows.first(where: { $0.key == key }) {
             let name = Text(row.label).displayText(20).lineLimit(1)
                 .frame(minWidth: Self.readoutNameMinimum, idealWidth: Self.readoutNameMinimum, alignment: .leading)

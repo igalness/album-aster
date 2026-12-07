@@ -1472,6 +1472,27 @@ final class StatisticsModel {
     /// Bumped when a stored choice changes, so views re-read it.
     private(set) var revision = 0
 
+    // MARK: Smaller items, opened (M28-02)
+
+    /// The list's "Smaller items" shows the rows it folds. Remembered per statistic in the
+    /// app's settings (`smallerOpen.<statistic id>`), for every source and between launches;
+    /// Reset forgets it with every other setting; a saved view does not hold it.
+    func smallerOpen(for statistic: Statistic) -> Bool {
+        _ = revision
+        return defaults.bool(forKey: Self.smallerOpenKey(statistic))
+    }
+
+    func setSmallerOpen(_ open: Bool, for statistic: Statistic) {
+        guard open != smallerOpen(for: statistic) else { return }
+        if open { defaults.set(true, forKey: Self.smallerOpenKey(statistic)) } else { defaults.removeObject(forKey: Self.smallerOpenKey(statistic)) }
+        revision += 1
+    }
+
+    nonisolated static func smallerOpenKey(_ statistic: Statistic) -> String { "smallerOpen.\(statistic.id)" }
+
+    /// The statistic showing has a "Smaller items" row in its list (View › Show Smaller Items).
+    var hasSmallerItems: Bool { summary(for: selected)?.smallerRow != nil }
+
     // MARK: saved views (M25-02)
 
     /// The saved views in this screen's settings, the same list on every source's screen (M25-03).

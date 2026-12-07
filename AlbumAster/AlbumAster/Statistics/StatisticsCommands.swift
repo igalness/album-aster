@@ -38,6 +38,14 @@ struct StatisticsCommands {
         model.setChartStyle(next, for: statistic)
     }
 
+    /// M28-02: the list's "Smaller items" opens and closes; not where the list has none.
+    var hasSmallerItems: Bool { model.hasSmallerItems }
+    var smallerOpen: Bool { model.smallerOpen(for: selected) }
+    func toggleSmallerItems() {
+        guard hasSmallerItems else { return }
+        model.setSmallerOpen(!smallerOpen, for: selected)
+    }
+
     /// M20-03: the splits the statistic showing allows (none on Focal lengths), the one
     /// chosen, and choosing one.
     var splits: [Split] { selected.splits }
@@ -95,6 +103,11 @@ struct ViewCommands: Commands {
             Button("Next Chart Kind") { commands?.nextChartKind() }
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(commands?.canNextChartKind != true)
+            // M28-02: reads Hide while the rows show; disabled where the list has no "Smaller items". No shortcut.
+            Button(commands?.hasSmallerItems == true && commands?.smallerOpen == true ? "Hide Smaller Items" : "Show Smaller Items") {
+                commands?.toggleSmallerItems()
+            }
+            .disabled(commands?.hasSmallerItems != true)
             // M20-03: None and the statistic's splits, the current one ticked. No key
             // equivalent. Disabled with the other items, and on Focal lengths.
             // AppKit enables an item with a submenu whenever it updates the menu, so the

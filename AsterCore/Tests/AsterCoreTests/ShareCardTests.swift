@@ -289,9 +289,10 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
                     #expect(row.value == 0 || mostly != nil, "\(what): \(row.label)")
                     if let mostly { #expect(mostly.value <= row.value, "\(what): \(row.label)") }
                 }
-                // The folded keys are the list rows the card does not show on their own.
-                let folds = !statistic.fillsYearGaps && summary.listRows.count > ShareCard.rowLimit + 1
-                #expect(card.foldedKeys == (folds ? summary.listRows.dropFirst(ShareCard.rowLimit).map(\.key) : []), "\(what)")
+                // The folded keys are the list rows the card does not show on their own, of the list
+                // as 1.3.0 folds it (M28-01: the screen's list no longer folds one item; a card does).
+                let folds = !statistic.fillsYearGaps && summary.cardListRows.count > ShareCard.rowLimit + 1
+                #expect(card.foldedKeys == (folds ? summary.cardListRows.dropFirst(ShareCard.rowLimit).map(\.key) : []), "\(what)")
             }
         }
     }

@@ -281,6 +281,31 @@ public struct StatisticSummary: Sendable, Hashable {
     public let total: Int
     /// Items counted under the unknown key.
     public let unknown: Int
+    /// M28-01: the list's rows as a share card takes them, folded as 1.3.0 folds the list, so
+    /// a "Smaller items" of one item is kept: a card folds its own list by its own rule, and
+    /// the no-fold-of-one rule is the screen's list only. Equal to `listRows` but there.
+    public let cardListRows: [SummaryRow]
+    /// M28-01: the items the list's "Smaller items" holds, largest first (the chart's order
+    /// for equals), each as a row of its own with its share of `total`; at most `smallerLimit`.
+    /// Empty when the list has no "Smaller items".
+    public let smallerRows: [SummaryRow]
+    /// How many items the list's "Smaller items" holds, those past `smallerLimit` included.
+    public let smallerCount: Int
+    /// What lies past the `smallerLimit` largest folded items: how many and their photos.
+    public let smallerBeyond: Beyond?
+
+    /// The folded items past the ones listed when "Smaller items" is opened (M28-01):
+    /// "AND 112 MORE · 340 PHOTOS".
+    public struct Beyond: Sendable, Hashable {
+        public let items: Int
+        public let photos: Int
+    }
+
+    /// The most rows "Smaller items" opens into (M28-01).
+    public static let smallerLimit = 200
+
+    /// The list's "Smaller items" row, if it has one.
+    public var smallerRow: SummaryRow? { listRows.last(where: \.isOther) }
 
     private static func label(_ key: String, _ statistic: Statistic) -> String {
         switch key {
@@ -320,6 +345,10 @@ public struct StatisticSummary: Sendable, Hashable {
             let rest = sorted.dropFirst(keep).reduce(0) { $0 + Int($1.value) }
             return sorted.prefix(keep).map { row($0.key, Int($0.value)) } + [row(SummaryRow.otherKey, rest)]
         }
+        /// M28-01: the list never folds a single item; where one would be folded, it is listed.
+        func listFold(_ sorted: [GroupCount], keep: Int) -> [SummaryRow] {
+            folded(sorted, keep: sorted.count == keep + 1 ? keep + 1 : keep)
+        }
 
         let topN = statistic.dimension.topN
         // A folded tail ("Earlier", "Shorter", "Longer") always has its own row, after the largest and before the rest.
@@ -327,8 +356,11 @@ public struct StatisticSummary: Sendable, Hashable {
         let ranked = largestFirst.filter { !pinned.contains($0.key) }
         let tail = largestFirst.filter { pinned.contains($0.key) }
         let keep = min(Self.listLimit, topN ?? Self.listLimit) - tail.count
-        let top = folded(ranked, keep: keep)
-        let listed = top.filter { !$0.isOther } + tail.map { row($0.key, Int($0.value)) } + top.filter(\.isOther)
+        func ordered(_ top: [SummaryRow]) -> [SummaryRow] {
+            top.filter { !$0.isOther } + tail.map { row($0.key, Int($0.value)) } + top.filter(\.isOther)
+        }
+        let listed = ordered(listFold(ranked, keep: keep))
+        let listedAsCard = ordered(folded(ranked, keep: keep))
 
         let chartRows: [SummaryRow]
         // M23-04: Over time draws the bar chart's rows, so it is summarised as bars.
@@ -354,6 +386,22 @@ public struct StatisticSummary: Sendable, Hashable {
         // A ranking's list folds where its chart does (M14-03): the list scrolls,
         // so it no longer stops at seven. Timelines and focal buckets draw every
         // value, so their list keeps the seven largest and folds the rest.
-        listRows = statistic.dimension.ordering == .countDescending ? chartRows : listed
+        // M28-01: except that the list never folds a single item, which a chart may.
+        let ranking = statistic.dimension.ordering == .countDescending
+        let chartKept = chartRows.filter { !$0.isOther }.count
+        let listRows = ranking
+            ? (chartRows.last?.isOther == true && largestFirst.count == chartKept + 1
+                ? chartRows.dropLast() + [row(largestFirst[chartKept].key, Int(largestFirst[chartKept].value))] : chartRows)
+            : listed
+        self.listRows = listRows
+        cardListRows = ranking ? chartRows : listedAsCard
+        // The items behind the list's "Smaller items", in the order they were ranked.
+        let rest: [GroupCount] = listRows.last?.isOther == true
+            ? Array((ranking ? largestFirst : ranked).dropFirst(listRows.filter { !$0.isOther && !pinned.contains($0.key) }.count))
+            : []
+        smallerCount = rest.count
+        smallerRows = rest.prefix(Self.smallerLimit).map { row($0.key, Int($0.value)) }
+        let beyond = rest.dropFirst(Self.smallerLimit)
+        smallerBeyond = beyond.isEmpty ? nil : Beyond(items: beyond.count, photos: beyond.reduce(0) { $0 + Int($1.value) })
     }
 }

@@ -71,6 +71,11 @@ public struct OverTimeSummary: Sendable, Hashable {
     private let low: Int, high: Int
     /// The columns are months, as Years draws them for a range of 24 months or fewer.
     public let byMonth: Bool
+    /// M28-01: the photos of each group the grid folds into "Smaller items", in each column,
+    /// and with no date: for a row the list lists on its own and the items "Smaller items"
+    /// opens into.
+    private let itemCells: [String: [Int]]
+    private let itemUndated: [String: Int]
 
     /// Photos of the rows with no date: in the list's counts, on no column.
     public var undated: Int { rows.reduce(0) { $0 + $1.undated } }
@@ -109,15 +114,20 @@ public struct OverTimeSummary: Sendable, Hashable {
         let folded = rowKeys.contains(SummaryRow.otherKey) ? SummaryRow.otherKey : nil
         var cells: [String: [Int]] = [:]
         var undated: [String: Int] = [:]
+        var itemCells: [String: [Int]] = [:]
+        var itemUndated: [String: Int] = [:]
         for count in counts where !count.isUnknown {
             guard let row = rowKeys.contains(count.key) ? count.key : folded else { continue }
+            let isItem = row != count.key
             guard let time = count.splitKey else {
                 undated[row, default: 0] += count.value
+                if isItem { itemUndated[count.key, default: 0] += count.value }
                 continue
             }
             // A year or month before the first column is in "Earlier", as Years folds it.
             guard let column = columnIndex[time] ?? earlier else { continue }
             cells[row, default: Array(repeating: 0, count: columns.count)][column] += count.value
+            if isItem { itemCells[count.key, default: Array(repeating: 0, count: columns.count)][column] += count.value }
         }
         let byMonth = columns.contains { Month(key: $0.key) != nil }
         var rows = summary.chartRows.map { row in
@@ -129,16 +139,21 @@ public struct OverTimeSummary: Sendable, Hashable {
         if let first = used.first, let last = used.last {
             drawn = Array(columns[first...last])
             rows = rows.map { ($0.row, Array($0.cells[first...last]), $0.undated) }
+            itemCells = itemCells.mapValues { Array($0[first...last]) }
         } else {
             drawn = []
             rows = rows.map { ($0.row, [], $0.undated) }
+            itemCells = itemCells.mapValues { _ in [] }
         }
-        self.init(columns: drawn, byMonth: byMonth, rows: rows)
+        self.init(columns: drawn, byMonth: byMonth, rows: rows, itemCells: itemCells, itemUndated: itemUndated)
     }
 
-    private init(columns: [Column], byMonth: Bool, rows: [(row: SummaryRow, cells: [Int], undated: Int)]) {
+    private init(columns: [Column], byMonth: Bool, rows: [(row: SummaryRow, cells: [Int], undated: Int)],
+                 itemCells: [String: [Int]], itemUndated: [String: Int]) {
         self.columns = columns
         self.byMonth = byMonth
+        self.itemCells = itemCells
+        self.itemUndated = itemUndated
         // M24-00: the scale is set by named rows in real columns; "Smaller items" and "Earlier"
         // take their levels from it.
         var largest: Cell?
@@ -174,10 +189,10 @@ public struct OverTimeSummary: Sendable, Hashable {
         let foldedCount = columns.count - (limit - 1)
         let earlier = hasEarlier ? columns[0] : Column(key: SummaryRow.earlierKey, label: "Earlier", longLabel: "Earlier")
         let kept = Array(columns.suffix(limit - 1))
-        let newRows = rows.map { row in
-            (row.row, [row.cells.prefix(foldedCount).reduce(0, +)] + Array(row.cells.suffix(limit - 1)), row.undated)
-        }
-        return OverTimeSummary(columns: [earlier] + kept, byMonth: byMonth, rows: newRows)
+        let fold = { (cells: [Int]) in [cells.prefix(foldedCount).reduce(0, +)] + Array(cells.suffix(limit - 1)) }
+        let newRows = rows.map { row in (row.row, fold(row.cells), row.undated) }
+        return OverTimeSummary(columns: [earlier] + kept, byMonth: byMonth, rows: newRows,
+                               itemCells: itemCells.mapValues(fold), itemUndated: itemUndated)
     }
 
     /// The legend's words for the largest cell: "Most: 1,204 in 2022", "Most: 96 in AUG 2024".
@@ -191,6 +206,26 @@ public struct OverTimeSummary: Sendable, Hashable {
     /// The row of a statistic's bar.
     public func row(for key: String) -> Row? { rows.first { $0.row.key == key } }
 
+    /// M28-01: the line of a row of the screen's list (`listRows`), or of an item "Smaller
+    /// items" opens into: the grid's own row; for the list's "Smaller items", every grid row
+    /// the list does not name added up (`cardRow`); for an item the grid folds, its own cells,
+    /// levelled on the grid's one scale. `nil` for a key the grid never counted.
+    public func listRow(_ row: SummaryRow, of listRows: [SummaryRow]) -> Row? {
+        if let own = self.row(for: row.key) { return own }
+        if row.isOther { return cardRow(row, of: listRows) }
+        guard itemCells[row.key] != nil || itemUndated[row.key] != nil else { return nil }
+        let cells = itemCells[row.key] ?? Array(repeating: 0, count: columns.count)
+        return line(row, cells: cells, undated: itemUndated[row.key] ?? 0)
+    }
+
+    /// A row from its cells, levelled on the grid's one scale, with its span and busiest column.
+    private func line(_ row: SummaryRow, cells: [Int], undated: Int) -> Row {
+        let dated = cells.indices.filter { cells[$0] > 0 }
+        let top = cells.max() ?? 0
+        return Row(row: row, cells: cells, levels: cells.map { Self.level($0, smallest: low, largest: high) }, undated: undated,
+                   first: dated.first, last: dated.last, busiest: top > 0 ? cells.firstIndex(of: top) : nil)
+    }
+
     /// A row of a share card (M24-04), among the card's `rows`: the grid's own row for a row
     /// it names; for the card's "Smaller items", every grid row the card does not name added
     /// up (the rows it folds, and the grid's own "Smaller items"), levelled on the grid's one
@@ -200,14 +235,11 @@ public struct OverTimeSummary: Sendable, Hashable {
         let named = Set(cardRows.filter { !$0.isOther }.map(\.key))
         var cells = Array(repeating: 0, count: columns.count)
         var undated = 0
-        for line in rows where !named.contains(line.row.key) {
-            cells = zip(cells, line.cells).map(+)
-            undated += line.undated
+        for other in rows where !named.contains(other.row.key) {
+            cells = zip(cells, other.cells).map(+)
+            undated += other.undated
         }
-        let dated = cells.indices.filter { cells[$0] > 0 }
-        let top = cells.max() ?? 0
-        return Row(row: row, cells: cells, levels: cells.map { Self.level($0, smallest: low, largest: high) }, undated: undated,
-                   first: dated.first, last: dated.last, busiest: top > 0 ? cells.firstIndex(of: top) : nil)
+        return line(row, cells: cells, undated: undated)
     }
 
     // MARK: words (M24-01, M24-02)

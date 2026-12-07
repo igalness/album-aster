@@ -364,12 +364,14 @@ private struct Cell: Hashable {
             let statistics = Statistics(store: store)
             let counts = try statistics.splitCounts(drawn.dimension, by: split.dimension, filters: filters)
             for row in drawn.summary.listRows where row.value > 0 {
-                guard let mostly = drawn.split.mostly[row.key] else {
+                // M28-01: the screen's list never folds one item; that item's line is its own.
+                guard let mostly = drawn.split.mostlyLine(for: row) else {
                     Issue.record("\(what): no mostly line for \(row.label)")
                     continue
                 }
                 // The keys of the bars folded into this row, as the chart folds them.
-                let keys = Set(counts.filter { !$0.isUnknown }.map(\.key)).filter { drawn.split.listRow(for: $0) == row.key }
+                let keys = drawn.summary.cardListRows.contains(row) ? Set(counts.filter { !$0.isUnknown }.map(\.key)).filter { drawn.split.listRow(for: $0) == row.key }
+                    : [row.key]
                 var byValue: [String: Int] = [:]
                 for count in counts where keys.contains(count.key) && !count.isUnknown {
                     if let value = count.splitKey { byValue[value, default: 0] += count.value }
@@ -503,7 +505,8 @@ private struct Cell: Hashable {
         try everyPair { what, _, _, _, drawn in
             let chartKeys = Set(drawn.summary.chartRows.map(\.key))
             for row in drawn.summary.listRows {
-                let segments = drawn.split.listSegments(for: row)
+                // M28-01: an item listed rather than folded alone has its own strip.
+                let segments = drawn.split.strip(for: row)
                 #expect(segments.reduce(0) { $0 + $1.value } == row.value, "\(what): \(row.label)")
                 #expect(segments.map(\.series) == drawn.split.series.map(\.id), "\(what): \(row.label)")
                 if chartKeys.contains(row.key) { #expect(segments == drawn.split.segments(for: row), "\(what)") } else { summed += 1 }
@@ -686,7 +689,8 @@ private struct Cell: Hashable {
                 }
             }
             for row in drawn.summary.listRows {
-                let segments = drawn.split.listSegments(for: row)
+                // M28-01: an item listed rather than folded alone has its own strip.
+                let segments = drawn.split.strip(for: row)
                 #expect(segments.reduce(0) { $0 + $1.value } == row.value, "\(what): \(row.label)")
                 #expect(segments.allSatisfy { $0.key == ($0.kind == .unknown ? nil : $0.series) }, "\(what)")
             }

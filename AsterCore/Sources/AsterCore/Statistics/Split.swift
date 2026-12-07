@@ -357,6 +357,9 @@ public struct SplitSummary: Sendable, Hashable {
     public let mostly: [String: Mostly]
     /// Each list row's photos by split value (`nil`: none), for combining rows (the card's fold).
     private let listCells: [String: [String?: Int]]
+    /// M28-01: each of the statistic's groups' photos by split value, for a row the list lists
+    /// on its own while the chart folds it, and the items "Smaller items" opens into.
+    private let itemCells: [String: [String?: Int]]
     private let timeline: Bool
     /// The statistic as summarised, for naming a value on its own row (M21-00a).
     private let statistic: Statistic
@@ -374,18 +377,24 @@ public struct SplitSummary: Sendable, Hashable {
         rule = statistic.splitRule(split)
         timeline = statistic.fillsYearGaps
         chartKeys = Set(summary.chartRows.map(\.key))
-        listKeys = Set(summary.listRows.map(\.key))
+        // M28-01: the list as 1.3.0 folds it, which a share card's fold is made from. The
+        // screen's list differs only by an item listed rather than folded alone, which
+        // `strip(for:)` and `mostlyLine(for:)` read from its own photos.
+        listKeys = Set(summary.cardListRows.map(\.key))
 
         // Each chart row's and list row's photos by split value, as the summary folds them.
         var chartCells: [String: [String?: Int]] = [:]
         var listCells: [String: [String?: Int]] = [:]
+        var itemCells: [String: [String?: Int]] = [:]
         let mapping = Self.mapping(timeline: timeline, chartKeys: chartKeys, listKeys: listKeys)
         for count in counts where !count.isUnknown {
             guard let row = mapping.chart(count.key) else { continue }
             chartCells[row, default: [:]][count.splitKey, default: 0] += count.value
             listCells[mapping.list(row), default: [:]][count.splitKey, default: 0] += count.value
+            itemCells[count.key, default: [:]][count.splitKey, default: 0] += count.value
         }
         self.listCells = listCells
+        self.itemCells = itemCells
 
         let rows = summary.chartRows.map(\.key)
         switch rule {
@@ -398,7 +407,7 @@ public struct SplitSummary: Sendable, Hashable {
         }
 
         var mostly: [String: Mostly] = [:]
-        for row in summary.listRows {
+        for row in summary.cardListRows {
             if let line = Self.mostly(listCells[row.key] ?? [:], split: split, row: row.key, statistic: statistic) { mostly[row.key] = line }
         }
         self.mostly = mostly
@@ -538,6 +547,61 @@ public struct SplitSummary: Sendable, Hashable {
     /// A list row's segments, for its strip (M20-01): its bar's, or for a list row the
     /// chart draws as several bars (the timelines' "Smaller items"), their sums by series.
     public func listSegments(for row: SummaryRow) -> [Segment] { listSegments(combining: [row.key]) }
+
+    /// M28-01: the strip of a row of the screen's list, or of an item "Smaller items" opens
+    /// into: a bar's own segments; the list's "Smaller items" as `listSegments(for:)`; an item
+    /// the chart folds, its own photos by the bar's rule, as its bar would have them (each bar's
+    /// own: its own four largest values by rank). Every series of the legend, empty ones included.
+    public func strip(for row: SummaryRow) -> [Segment] {
+        if row.isOther { return listSegments(for: row) }
+        if let own = segments[row.key] { return own }
+        return itemSegments(itemCells[row.key] ?? [:], row: row.key)
+    }
+
+    /// M28-01: the "mostly" line of a row of the screen's list, or of an item "Smaller items"
+    /// opens into, from its own photos; `nil` for a row with none.
+    public func mostlyLine(for row: SummaryRow) -> Mostly? {
+        if let line = mostly[row.key] { return line }
+        guard !row.isOther, let cells = itemCells[row.key] else { return nil }
+        return Self.mostly(cells, split: split, row: row.key, statistic: statistic)
+    }
+
+    /// One group's photos as segments of the legend's series, by the chart's rule.
+    private func itemSegments(_ cells: [String?: Int], row: String) -> [Segment] {
+        switch rule {
+        case .sharedSeries:
+            let named = Set(series.filter { if case .named = $0.kind { true } else { false } }.map(\.id))
+            var values: [String: Int] = [:]
+            for (key, value) in cells {
+                let id = key.map { named.contains($0) ? $0 : Self.otherId } ?? Self.unknownId
+                values[id, default: 0] += value
+            }
+            return series.map { series in
+                Segment(series: series.id, kind: series.kind, key: named.contains(series.id) ? series.id : nil,
+                        label: series.label, value: values[series.id] ?? 0)
+            }
+        case .ordered:
+            return series.map { series in
+                let key = series.kind == .unknown ? nil : series.id
+                return Segment(series: series.id, kind: series.kind, key: key, label: series.label, value: cells[key] ?? 0)
+            }
+        case .eachBarsOwn:
+            let known = Self.largestFirst(cells)
+            let ranks = series.filter { if case .named = $0.kind { true } else { false } }.count
+            let other = known.dropFirst(ranks).reduce(0) { $0 + $1.value }
+            return series.map { series in
+                switch series.kind {
+                case .other: return Segment(series: series.id, kind: .other, key: nil, label: split.otherLabel, value: other)
+                case .unknown: return Segment(series: series.id, kind: .unknown, key: nil, label: split.unknownLabel, value: cells[nil] ?? 0)
+                case .named(let rank), .ordered(let rank, _):
+                    let value = rank < known.count ? known[rank] : nil
+                    return Segment(series: series.id, kind: series.kind, key: value?.key,
+                                   label: value.map { split.label(for: $0.key, onRow: row, of: statistic) } ?? Self.rankLabels(rank),
+                                   value: value?.value ?? 0)
+                }
+            }
+        }
+    }
 
     /// The strip of several list rows taken together (M20-06), such as the rows a share
     /// card folds into "Smaller items": their segments summed by series.

@@ -70,10 +70,10 @@ public struct ShareCard: Sendable, Hashable {
         if style == .overTime { parts.append("Over time") }
         context = parts.joined(separator: " · ")
         self.lens = lens
-        rows = statistic.fillsYearGaps ? Self.largest(of: summary.listRows)
-            : Self.rows(from: summary.listRows, total: summary.total)
-        foldedKeys = !statistic.fillsYearGaps && summary.listRows.count > Self.rowLimit + 1
-            ? summary.listRows.dropFirst(Self.rowLimit).map(\.key) : []
+        // M28-01: from the list as 1.3.0 folds it: a card folds its own list by its own rule.
+        let list = summary.cardListRows
+        rows = statistic.fillsYearGaps ? Self.largest(of: list) : Self.rows(from: list, total: summary.total)
+        foldedKeys = !statistic.fillsYearGaps && list.count > Self.rowLimit + 1 ? list.dropFirst(Self.rowLimit).map(\.key) : []
         chartRows = summary.chartRows
         total = summary.total
         layout = Layout(for: statistic, style: style)

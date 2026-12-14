@@ -418,3 +418,162 @@ private func day(_ key: String) -> Day { Day(key: key)! }
         #expect(plain.cameras.map(\.name) == ticked.cameras.map(\.name) && ticked.cameras.allSatisfy { $0.ticked })
     }
 }
+
+// MARK: the panel's years and "mostly" (M29-01)
+
+@Suite struct GearPanelTests {
+    let store: MediaStore
+    let sources: [(name: String, filters: FilterSet)]
+    let today = day("2026-12-07")
+
+    init() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        store = try MediaStore.inMemory()
+        let fixture = try store.importSource(LightroomSource(library: Fixture.library, workingDirectory: temp.url)).sourceId
+        let sample = try store.importSource(SampleSource()).sourceId
+        sources = [("fixture", FilterSet(sourceIds: [fixture])), ("sample", FilterSet(sourceIds: [sample])),
+                   ("both", FilterSet(sourceIds: [fixture, sample]))]
+    }
+
+    private func ids(_ filters: FilterSet) -> [Int64] { filters.sourceIds!.sorted() }
+
+    private func direct(_ sql: String, _ filters: FilterSet, _ arguments: [any DatabaseValueConvertible]) throws -> [Row] {
+        let ids = ids(filters)
+        let full = sql.replacingOccurrences(of: "SOURCES", with: ids.map { _ in "?" }.joined(separator: ","))
+        return try store.writer.read { db in
+            try Row.fetchAll(db, sql: full, arguments: StatementArguments(ids.map { $0 as any DatabaseValueConvertible } + arguments))
+        }
+    }
+
+    /// The years row: a cell per year from the gear's first year to the newest year the source
+    /// has (Years' last column at all time), each the photos of that year, counted here with SQL
+    /// written here; levels on the row's own scale, as Over time levels a cell.
+    @Test func theYearsRowAgreesWithADirectCount() throws {
+        let statistics = Statistics(store: store)
+        for source in sources {
+            var ranged = source.filters
+            ranged.dateRange = DateRange(first: Month(key: "2019-01")!, last: Month(key: "2019-06")!)
+            ranged.lens = "a lens the panel does not filter by"
+            let counts = try statistics.gearPanelCounts(filters: ranged)
+            #expect(counts == (try statistics.gearPanelCounts(filters: source.filters)), "\(source.name): the range and lens play no part")
+            let years = try statistics.groupedCounts(.year, filters: source.filters).filter { !$0.isUnknown }.compactMap { Int($0.key) }
+            #expect(counts.newestYear == years.max(), "\(source.name)")
+            let list = GearList(uses: try statistics.gearUse(filters: source.filters, today: today), owned: OwnedGear())
+            var checked = 0
+            for row in list.cameras + list.lenses {
+                guard let first = row.firstYear else {
+                    #expect(GearYears(row: row, counts: counts) == nil, "\(source.name) \(row.name): no date, no years")
+                    continue
+                }
+                let key = row.kind == .camera ? Dimension.camera.keyExpression : Dimension.lensName.keyExpression
+                let perYear = Dictionary(uniqueKeysWithValues: try direct("""
+                    SELECT substr(m.capture_date, 1, 4) AS y, COUNT(*) AS n FROM media_item m
+                    WHERE m.media_kind = 'photo' AND m.source_id IN (SOURCES) AND \(key) = ?
+                      AND substr(m.capture_date, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'
+                      AND CAST(substr(m.capture_date, 1, 4) AS INTEGER) BETWEEN 1975 AND ?
+                    GROUP BY y
+                    """, source.filters, [row.name, Calendar.current.component(.year, from: Date())]).map { (Int($0["y"] as String)!, $0["n"] as Int) })
+                guard let row2 = GearYears(row: row, counts: counts) else {
+                    Issue.record("\(source.name) \(row.name): a dated gear has years")
+                    continue
+                }
+                #expect(row2.first == first && row2.last == years.max(), "\(source.name) \(row.name)")
+                #expect(row2.counts == (first...years.max()!).map { perYear[$0] ?? 0 }, "\(source.name) \(row.name)")
+                let filled = row2.counts.filter { $0 > 0 }
+                #expect(row2.levels == row2.counts.map { OverTimeSummary.level($0, smallest: filled.min() ?? 0, largest: filled.max() ?? 0) },
+                        "\(source.name) \(row.name)")
+                checked += 1
+            }
+            #expect(checked > 3, "\(source.name)")
+        }
+    }
+
+    /// "Mostly": for a camera the lens it was used with most, for a lens the camera it was used on
+    /// most, by the 1.2.0 rule (the largest known value, ties in byte order); left out when no
+    /// value is known, or the largest is a phone's or tablet's own lens. Against a direct count.
+    @Test func mostlyAgreesWithADirectCount() throws {
+        let statistics = Statistics(store: store)
+        for source in sources {
+            let counts = try statistics.gearPanelCounts(filters: source.filters)
+            let list = GearList(uses: try statistics.gearUse(filters: source.filters, today: today), owned: OwnedGear())
+            var named = 0
+            for row in list.cameras + list.lenses {
+                let (mine, other) = row.kind == .camera
+                    ? (Dimension.camera.keyExpression, Dimension.lensName.keyExpression)
+                    : (Dimension.lensName.keyExpression, Dimension.camera.keyExpression)
+                let pairs = try direct("""
+                    SELECT \(other) AS partner, COUNT(*) AS n FROM media_item m
+                    WHERE m.media_kind = 'photo' AND m.source_id IN (SOURCES) AND \(mine) = ? AND \(other) IS NOT NULL
+                    GROUP BY partner ORDER BY n DESC
+                    """, source.filters, [row.name]).map { ($0["partner"] as String, $0["n"] as Int) }
+                let top = pairs.filter { $0.1 == pairs.first?.1 }.map(\.0).sorted { Array($0.utf8).lexicographicallyPrecedes($1.utf8) }.first
+                let mostly = row.mostly(in: counts)
+                if let top, !(row.kind == .camera && CleanUp.isDeviceLens(top)) {
+                    #expect(mostly?.key == top, "\(source.name) \(row.name)")
+                    #expect(mostly?.photos == pairs.first?.1, "\(source.name) \(row.name)")
+                    let expected = row.kind == .camera ? "mostly with \(top)"
+                        : "mostly on \([CleanUp.splitCameraKey(top).brand, CleanUp.splitCameraKey(top).camera].compactMap { $0 }.joined(separator: " "))"
+                    #expect(mostly?.text == expected, "\(source.name) \(row.name)")
+                    named += 1
+                } else {
+                    #expect(mostly == nil, "\(source.name) \(row.name): \(String(describing: mostly))")
+                }
+            }
+            #expect(named > 2, "\(source.name)")
+        }
+    }
+
+    /// The rule's edges on an invented store: ties in byte order; unknown values do not count
+    /// while any is known; nothing known, or a phone's own lens largest, leaves it out.
+    @Test func mostlyEdges() throws {
+        func photo(_ id: String, make: String, model: String, lens: String?) -> MediaItem {
+            var item = MediaItem(sourceItemId: id, kind: .photo)
+            item.captureDate = "2020-01-01T10:00:00"
+            item.makeRaw = make
+            item.modelRaw = model
+            item.lens = lens
+            return item
+        }
+        let store = try MediaStore.inMemory()
+        var items: [MediaItem] = []
+        // X-T5: 2 with XF35, 2 with XF23 (a tie: XF23 first by bytes), 5 with no lens.
+        items += (0..<2).map { photo("a\($0)", make: "FUJIFILM", model: "X-T5", lens: "XF35mmF1.4 R") }
+        items += (0..<2).map { photo("b\($0)", make: "FUJIFILM", model: "X-T5", lens: "XF23mmF2 R WR") }
+        items += (0..<5).map { photo("c\($0)", make: "FUJIFILM", model: "X-T5", lens: nil) }
+        // X100V: no lens named at all.
+        items += (0..<3).map { photo("d\($0)", make: "FUJIFILM", model: "X100V", lens: nil) }
+        // iPhone 13: its own lens.
+        items += (0..<3).map { photo("e\($0)", make: "Apple", model: "iPhone 13", lens: "iPhone 13 back camera 5.1mm f/1.6") }
+        // A lens used on no named camera.
+        items += (0..<2).map { photo("f\($0)", make: "", model: "", lens: "85.0 mm f/1.8") }
+        let id = try store.importSource(ListSource(location: "/mostly", items: items)).sourceId
+        let filters = FilterSet(sourceIds: [id])
+        let statistics = Statistics(store: store)
+        let counts = try statistics.gearPanelCounts(filters: filters)
+        let list = GearList(uses: try statistics.gearUse(filters: filters, today: today), owned: OwnedGear())
+        func row(_ name: String) -> GearList.Row { (list.cameras + list.lenses).first { $0.name == name }! }
+        #expect(row("Fujifilm · X-T5").mostly(in: counts)?.text == "mostly with XF23mmF2 R WR")
+        #expect(row("Fujifilm · X-T5").mostly(in: counts)?.photos == 2)
+        #expect(row("Fujifilm · X100V").mostly(in: counts) == nil)
+        #expect(row("Apple · iPhone 13").mostly(in: counts) == nil)
+        #expect(row("XF35mmF1.4 R").mostly(in: counts)?.text == "mostly on Fujifilm X-T5")
+        #expect(row("85.0 mm f/1.8").mostly(in: counts) == nil)
+    }
+
+    /// The facts line's first part, and the panel's whole line: "5,590 photos since 2001 · mostly with …".
+    @Test func theFactsLine() throws {
+        let one = GearList.Row(kind: .camera, name: "Fujifilm · X-T5", label: "X-T5", photos: 1, first: day("2019-04-02"),
+                               last: day("2020-01-01"), ticked: true, isPhoneOrTablet: false)
+        #expect(one.photosSince == "1 photo since 2019")
+        let many = GearList.Row(kind: .camera, name: "Fujifilm · X-T5", label: "X-T5", photos: 2310, first: day("2019-04-02"),
+                                last: day("2020-01-01"), ticked: true, isPhoneOrTablet: false)
+        #expect(many.photosSince == "\(2310.formatted()) photos since 2019")
+        let undated = GearList.Row(kind: .camera, name: "Fujifilm · X-T5", label: "X-T5", photos: 12, first: nil, last: nil,
+                                   ticked: true, isPhoneOrTablet: false)
+        #expect(undated.photosSince == "12 photos")
+        let partner = GearPartner(kind: .lens, key: "XF23mmF2 R WR", label: "XF23mmF2 R WR", photos: 3, share: 0.5)
+        #expect(many.facts(mostly: partner) == "\(2310.formatted()) photos since 2019 · mostly with XF23mmF2 R WR")
+        #expect(many.facts(mostly: nil) == "\(2310.formatted()) photos since 2019")
+    }
+}

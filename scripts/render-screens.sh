@@ -3,6 +3,16 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m29" it renders M29's screens, each at 2880 x 1800 and at the minimum
+# window (minimum-window/), from in-memory stores only, today fixed at
+# 7 December 2026: Cameras, Lenses and Cameras by Lens with Smaller items opened
+# the way a click opens it (smaller/), from the large invented store; on the
+# sample, My gear on Cameras with nothing ticked, on Lenses, on Mine with the
+# pick marked, on Cameras ticked, a camera pick and a lens pick with their years
+# and "mostly", Another stepped once, facts on two lines (an invented source with
+# a long lens name), each state with no pick (gear/); and My gear on Lenses from
+# the large invented store. Ticks are written only to each render's own settings.
+#
 # With "m28" it renders Smaller items and My gear (1.4.0), at 2880 x 1800 and
 # at the minimum window (minimum-window/), from in-memory stores only, with
 # today fixed at 7 December 2026: on the large invented store, Cameras, Lenses

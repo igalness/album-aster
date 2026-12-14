@@ -84,6 +84,8 @@ final class GearModel {
     private(set) var owned: OwnedGear
     /// What the one gear query gave for the open source; `nil` until counted.
     private(set) var uses: [GearUse]?
+    /// M29-01: the panel's years and "mostly", counted with the gear; `nil` until counted.
+    private(set) var panelCounts: GearPanelCounts?
     private(set) var list: GearList?
     var view: ListView = .cameras
     private(set) var sections: [Section] = []
@@ -119,10 +121,12 @@ final class GearModel {
             counted.dateRange = nil
             counted.lens = nil
             let today = today
-            let uses = await Task.detached(priority: .userInitiated) {
-                (try? Statistics(store: store).gearUse(filters: counted, today: today)) ?? []
+            let (uses, panel) = await Task.detached(priority: .userInitiated) {
+                let statistics = Statistics(store: store)
+                return ((try? statistics.gearUse(filters: counted, today: today)) ?? [], try? statistics.gearPanelCounts(filters: counted))
             }.value
             self.uses = uses
+            panelCounts = panel
             countedSources = filters.sourceIds
             owned = memory.load()
             list = GearList(uses: uses, owned: owned)
@@ -140,6 +144,7 @@ final class GearModel {
     /// A scan changed the source: count again when the tab opens next.
     func sourcesChanged() {
         uses = nil
+        panelCounts = nil
         countedSources = nil
     }
 
@@ -196,6 +201,12 @@ final class GearModel {
         guard case .pick(let pick) = takeOut, pick.candidates.count > 1 else { return nil }
         return pick.position(at: step)
     }
+
+    /// The panel's "mostly" for `row`; `nil` until counted, or none known.
+    func mostly(for row: GearList.Row) -> GearPartner? { panelCounts.flatMap { row.mostly(in: $0) } }
+
+    /// The panel's years row for `row`; `nil` until counted, or with no dated photo.
+    func years(for row: GearList.Row) -> GearYears? { panelCounts.flatMap { GearYears(row: row, counts: $0) } }
 
     func another() {
         guard case .pick(let pick) = takeOut else { return }

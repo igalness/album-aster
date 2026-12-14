@@ -503,6 +503,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m26") { return await ScreenRenderer.m26Screens() }
             // `-renderScreens m28` renders the M28 screens: Smaller items open, and My gear.
             if arguments.contains("m28") { return await ScreenRenderer.m28Screens() }
+            // `-renderScreens m29`: Smaller items opened the real way, and the rest of My gear.
+            if arguments.contains("m29") { return await ScreenRenderer.m29Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

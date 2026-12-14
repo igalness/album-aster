@@ -252,17 +252,14 @@ private struct TakeOutPanel: View {
             // M29-00f: a year reads "Last used in 2017".
             Text(row.lastUsed(today: gear.today).panelText).labelText(14, tracking: 0.12)
                 .accessibilityIdentifier("gear.lastUsed")
-            Text(facts(row)).font(Typography.body(16)).foregroundStyle(Theme.panelInkSecondary)
-                .accessibilityIdentifier("gear.facts")
+            GearFacts(row: row, mostly: gear.mostly(for: row))
+            if let years = gear.years(for: row) {
+                GearYearsRow(years: years).padding(.top, 4)
+            }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Take out today: \([row.label, row.secondLine(lensBrand: lensBrands[row.name])].compactMap { $0 }.joined(separator: ", ")), \(row.lastUsed(today: gear.today).spoken), \(facts(row))")
+        .accessibilityLabel("Take out today: \([row.label, row.secondLine(lensBrand: lensBrands[row.name])].compactMap { $0 }.joined(separator: ", ")), \(row.lastUsed(today: gear.today).spoken), \(row.facts(mostly: gear.mostly(for: row)))")
         .accessibilityIdentifier("gear.pick")
-    }
-
-    private func facts(_ row: GearList.Row) -> String {
-        let photos = row.photos == 1 ? "1 photo" : "\(row.photos.formatted()) photos"
-        return row.firstYear.map { "\(photos) since \(String($0))" } ?? photos
     }
 
     private func message(_ text: String) -> some View {
@@ -273,5 +270,75 @@ private struct TakeOutPanel: View {
                 .accessibilityIdentifier("gear.message")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// M29-01: "5,590 photos since 2001 · mostly with XF23mmF2 R WR" on one line; where that does
+/// not fit, "mostly …" on a line of its own. No word broken, nothing cut.
+private struct GearFacts: View {
+    let row: GearList.Row
+    let mostly: GearPartner?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(row.facts(mostly: mostly)).lineLimit(1).fixedSize()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.photosSince).lineLimit(1).fixedSize()
+                if let mostly {
+                    Text(mostly.text).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("gear.mostly")
+                }
+            }
+        }
+        .font(Typography.body(16)).foregroundStyle(Theme.panelInkSecondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("gear.facts")
+    }
+}
+
+/// M29-01: the pick's years, a cell a year from its first to the source's newest, in Over time's
+/// four fills on the row's own scale, a dot for a year with none; the first and last year under
+/// its ends.
+private struct GearYearsRow: View {
+    let years: GearYears
+    @Environment(\.accentColors) private var accent
+
+    /// Cells are no wider than this, so a few years do not make blocks.
+    static let widest: CGFloat = 28
+    static let height: CGFloat = 18
+
+    var body: some View {
+        let ramp = ChartPalette.ramp(accent)
+        GeometryReader { geometry in
+            let column = min(Self.widest, geometry.size.width / CGFloat(years.counts.count))
+            let width = column * CGFloat(years.counts.count)
+            VStack(alignment: .leading, spacing: 4) {
+                Canvas { context, _ in
+                    for (index, level) in years.levels.enumerated() {
+                        let cell = CGRect(x: CGFloat(index) * column, y: 0, width: column - OverTimeChart.gap, height: Self.height)
+                        if level > 0 {
+                            context.fill(Path(cell), with: .color(ramp[min(level, ramp.count) - 1]))
+                        } else {
+                            // An empty year: the panel, with Over time's small dot.
+                            let dot = min(3, cell.width / 3, cell.height / 3)
+                            context.fill(Path(ellipseIn: CGRect(x: cell.midX - dot / 2, y: cell.midY - dot / 2, width: dot, height: dot)),
+                                         with: .color(Theme.gridLine))
+                        }
+                    }
+                }
+                .frame(width: width, height: Self.height)
+                HStack(spacing: 8) {
+                    Text(String(years.first))
+                    Spacer(minLength: 0)
+                    if years.last != years.first { Text(String(years.last)) }
+                }
+                .font(Typography.body(12)).foregroundStyle(Theme.panelInkSecondary)
+                .frame(width: max(width, 80))
+            }
+        }
+        .frame(height: Self.height + 4 + 16)
+        .accessibilityElement()
+        .accessibilityLabel("Photos each year, \(years.first) to \(years.last)")
+        .accessibilityIdentifier("gear.years")
     }
 }

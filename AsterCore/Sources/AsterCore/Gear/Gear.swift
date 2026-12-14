@@ -446,3 +446,151 @@ public enum TakeOut: Sendable, Hashable {
         }
     }
 }
+
+// MARK: the panel's years and "mostly" (M29-01)
+
+/// What the take-out panel adds to a pick (M29-01), for every gear of a source at once, from
+/// three split counts the screen's splits already make, at all time (no range, no lens):
+/// Cameras by Lens (each camera's lenses, each lens's cameras), Cameras by Year and Lenses by
+/// Year (each gear's photos a year). No new query.
+public struct GearPanelCounts: Sendable, Hashable {
+    /// Photos by partner, per gear: a camera's lenses, a lens's cameras; known partners only.
+    let partners: [GearMark: [String: Int]]
+    /// Photos with a partner known or not, per gear: what a share is of.
+    let totals: [GearMark: Int]
+    /// Photos a year, per gear (years Years counts: 1975 to this year).
+    let years: [GearMark: [Int: Int]]
+    /// The newest year the source has: where every years row ends. `nil` with nothing dated.
+    public let newestYear: Int?
+
+    public init(cameraByLens: [SplitCount], cameraByYear: [SplitCount], lensByYear: [SplitCount]) {
+        var partners: [GearMark: [String: Int]] = [:]
+        var totals: [GearMark: Int] = [:]
+        for count in cameraByLens where count.value > 0 {
+            let lens = count.splitKey.flatMap { $0.isEmpty ? nil : $0 }
+            if !count.isUnknown {
+                let camera = GearMark(kind: .camera, name: count.key)
+                totals[camera, default: 0] += count.value
+                if let lens { partners[camera, default: [:]][lens, default: 0] += count.value }
+            }
+            if let lens {
+                let mark = GearMark(kind: .lens, name: lens)
+                totals[mark, default: 0] += count.value
+                if !count.isUnknown { partners[mark, default: [:]][count.key, default: 0] += count.value }
+            }
+        }
+        var years: [GearMark: [Int: Int]] = [:]
+        var newest: Int?
+        for (kind, counts) in [(GearKind.camera, cameraByYear), (.lens, lensByYear)] {
+            for count in counts where count.value > 0 {
+                guard let year = count.splitKey.flatMap(Int.init) else { continue }
+                newest = max(newest ?? year, year)
+                if !count.isUnknown { years[GearMark(kind: kind, name: count.key), default: [:]][year, default: 0] += count.value }
+            }
+        }
+        self.partners = partners
+        self.totals = totals
+        self.years = years
+        newestYear = newest
+    }
+
+    /// The filters the panel counts with: the source's sources and media kinds, at all time.
+    public static func filters(_ filters: FilterSet) -> FilterSet {
+        var all = filters
+        all.dateRange = nil
+        all.lens = nil
+        return all
+    }
+}
+
+extension Statistics {
+    /// M29-01: the panel's counts for `filters`' sources and media kinds, at all time.
+    public func gearPanelCounts(filters: FilterSet) throws -> GearPanelCounts {
+        let all = GearPanelCounts.filters(filters)
+        return GearPanelCounts(cameraByLens: try splitCounts(.camera, by: .lensName, filters: all),
+                               cameraByYear: try splitCounts(.camera, by: .year, filters: all),
+                               lensByYear: try splitCounts(.lensName, by: .year, filters: all))
+    }
+
+    /// The same counts as `gearPanelCounts`, stopped when its task is cancelled (a count ahead).
+    public func cancellableGearPanelCounts(filters: FilterSet) async throws -> GearPanelCounts {
+        let all = GearPanelCounts.filters(filters)
+        let byLens = try await cancellableSplitCounts(.camera, by: .lensName, filters: all)
+        let cameraYears = try await cancellableSplitCounts(.camera, by: .year, filters: all)
+        let lensYears = try await cancellableSplitCounts(.lensName, by: .year, filters: all)
+        return GearPanelCounts(cameraByLens: byLens, cameraByYear: cameraYears, lensByYear: lensYears)
+    }
+}
+
+/// The panel's years row (M29-01): a cell a year, from the gear's first year to the newest year
+/// the source has, each its photos that year, on the row's own scale as Over time draws a cell.
+public struct GearYears: Sendable, Hashable {
+    public let first: Int
+    public let last: Int
+    /// Photos a year, `first` to `last`.
+    public let counts: [Int]
+    /// Each cell's fill, 0 (none: a dot) to `OverTimeSummary.fills`, scaled within the row.
+    public let levels: [Int]
+
+    /// `nil` for gear with no dated photo, or a source with no dated year after its first.
+    public init?(row: GearList.Row, counts panel: GearPanelCounts) {
+        guard let first = row.firstYear, let last = panel.newestYear, first <= last else { return nil }
+        let perYear = panel.years[row.mark] ?? [:]
+        let counts = (first...last).map { perYear[$0] ?? 0 }
+        let filled = counts.filter { $0 > 0 }
+        self.first = first
+        self.last = last
+        self.counts = counts
+        levels = counts.map { OverTimeSummary.level($0, smallest: filled.min() ?? 0, largest: filled.max() ?? 0) }
+    }
+
+    public var years: [Int] { Array(first...last) }
+}
+
+/// The gear a camera or lens was used with most (M29-01): "mostly with XF23mmF2 R WR".
+public struct GearPartner: Sendable, Hashable {
+    /// What the partner is: a lens for a camera, a camera for a lens.
+    public let kind: GearKind
+    /// Its clean name.
+    public let key: String
+    /// As the line names it: a lens as it is, a camera with its brand, "Fujifilm X-T5".
+    public let label: String
+    public let photos: Int
+    /// Of the gear's photos.
+    public let share: Double
+
+    public var text: String { kind == .lens ? "mostly with \(label)" : "mostly on \(label)" }
+}
+
+extension GearList.Row {
+    /// "2,310 photos since 2019"; "12 photos" with no dated photo.
+    public var photosSince: String {
+        let photos = photos == 1 ? "1 photo" : "\(photos.formatted()) photos"
+        return firstYear.map { "\(photos) since \(String($0))" } ?? photos
+    }
+
+    /// The panel's facts line: "2,310 photos since 2019 · mostly with XF23mmF2 R WR".
+    public func facts(mostly: GearPartner?) -> String {
+        [photosSince, mostly?.text].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Its partner by the rule 1.2.0's "mostly" line uses: the largest known value, ties in byte
+    /// order. `nil` when no partner is known, or for a camera whose largest is a phone's or
+    /// tablet's own lens.
+    public func mostly(in counts: GearPanelCounts) -> GearPartner? {
+        guard let cells = counts.partners[mark], let total = counts.totals[mark], total > 0 else { return nil }
+        guard let largest = cells.filter({ $0.value > 0 }).sorted(by: {
+            $0.value != $1.value ? $0.value > $1.value : Array($0.key.utf8).lexicographicallyPrecedes($1.key.utf8)
+        }).first else { return nil }
+        if kind == .camera, CleanUp.isDeviceLens(largest.key) { return nil }
+        let label: String
+        if kind == .camera {
+            label = largest.key
+        } else {
+            let parts = CleanUp.splitCameraKey(largest.key)
+            label = [parts.brand, parts.camera].compactMap { $0 }.joined(separator: " ")
+        }
+        return GearPartner(kind: kind == .camera ? .lens : .camera, key: largest.key, label: label, photos: largest.value,
+                           share: Double(largest.value) / Double(total))
+    }
+}

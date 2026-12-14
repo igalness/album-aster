@@ -1156,6 +1156,7 @@ enum PressChecks {
         guard let window = C.window else { return }
         let frame = window.frame
         let screen = window.screen?.visibleFrame ?? frame
+        FileHandle.standardError.write(Data("  press checks: the window at \(frame) on \(screen), made taller for the tile, then put back\n".utf8))
         window.setFrame(NSRect(x: frame.minX, y: screen.minY, width: frame.width, height: screen.height), display: true)
         await C.settle(600)
         if let tile = C.element(id) { await C.click(tile, x: 0.96, y: 0.68) }
@@ -1229,6 +1230,17 @@ enum PressChecks {
         }
         C.check(OwnedGearMemory(defaults: LaunchEnvironment.defaults).load().marks.isEmpty, "and a second press unticks them")
         await C.key(.character("2"), .command)
+        // Back to the grid as the checks after this one expect it: the invented folder taken
+        // away again (from the isolated store; nothing on disk changes).
+        while C.exists("back") {
+            await C.key(.escape)
+            await C.settle(300)
+        }
+        if let invented = library.folders.last(where: { $0.url?.lastPathComponent == "Invented large" }) {
+            library.removeFolder(invented.id)
+        }
+        _ = await C.wait(timeout: 10) { C.element(id) == nil }
+        await C.settle(400)
     }
 }
 #endif

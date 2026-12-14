@@ -17,9 +17,6 @@ struct StatisticsView: View {
     var scrolls = true
     /// Rendered screenshots: show the end of a list that does not fit, as if scrolled down.
     var listAtEnd = false
-    /// Renders only (M28-05): the list drawn as if scrolled down to its "Smaller items" row,
-    /// the row above it first.
-    var listAtSmaller = false
 
     @Environment(\.accentColors) private var accent
     /// The Share image sheet's image while it is open (M16-03).
@@ -37,6 +34,9 @@ struct StatisticsView: View {
     /// totals stay put; the chart panel takes the height left and draws the
     /// whole chart; only the list scrolls, and only when its rows do not fit.
     var body: some View {
+        #if DEBUG
+        let _ = TickProbe.count("screen body")
+        #endif
         VStack(alignment: .leading, spacing: 14) {
             topBar
             StatisticStrip(place: $model.place) {
@@ -195,17 +195,24 @@ struct StatisticsView: View {
         let chosen = model.shownStyle(for: model.selected)
         let style = model.drawnStyle(for: model.selected)
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
+        #if DEBUG
+        TickProbe.count("screen content")
+        let colors = TickProbe.measure("colours") {
+            palette.colors(for: summary.chartRows, style: style)
+                .merging(palette.colors(for: summary.listRows + summary.smallerRows, style: style)) { chart, _ in chart }
+        }
+        #else
         // M28-02: the rows "Smaller items" opens into are coloured as the list goes on.
         let colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows + summary.smallerRows, style: style)) { chart, _ in chart }
+        #endif
         let split = model.splitSummary(for: model.selected)
         let splitColors = palette.splitColors(split)
         return HStack(alignment: .top, spacing: 32) {
             StatisticList(model: model, statistic: statistic, summary: summary, colors: colors,
                           split: style == .bar ? split : nil, splitColors: splitColors,
                           overTime: style == .overTime ? model.overTimeSummary(for: model.selected) : nil,
-                          addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd,
-                          atSmaller: listAtSmaller && !scrolls)
+                          addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd)
                 .frame(width: 430)
                 .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             ChartPanel(model: model, statistic: statistic, style: style, chosen: chosen, summary: summary, colors: colors,
@@ -301,7 +308,10 @@ struct StatisticStrip<Trailing: View>: View {
     }
 
     private func names(_ step: (spacing: CGFloat, short: Bool)) -> some View {
-        HStack(spacing: step.spacing) {
+        #if DEBUG
+        let _ = TickProbe.count("strip step built")
+        #endif
+        return HStack(spacing: step.spacing) {
             ForEach(StripPlace.all) { item in
                 let on = item == place
                 Button { place = item } label: {
@@ -347,7 +357,6 @@ private struct StatisticList: View {
     var addICloudDetails: (() -> Void)?
     var scrolls = true
     var atEnd = false
-    var atSmaller = false
 
     @Environment(\.accentColors) private var accent
 
@@ -355,6 +364,9 @@ private struct StatisticList: View {
     /// list on a whole row with its rule, and steps the headline down at short
     /// window heights so at least four whole rows always show.
     var body: some View {
+        #if DEBUG
+        let _ = TickProbe.count("list body")
+        #endif
         ListColumnLayout(atEnd: atEnd) {
             // The headline in steps, largest first; the layout offers the height left after four rows.
             ViewThatFits(in: .vertical) {
@@ -379,7 +391,10 @@ private struct StatisticList: View {
                         if scrolls {
                             scrollingRows(lazy: false)
                         } else {
-                            rows(lazy: false).frame(minHeight: 0, maxHeight: .infinity, alignment: atEnd ? .bottom : .top).clipped()
+                            // A render cannot scroll: the rows stand where the scroll view
+                            // would put them (M29-00a: after a real open or close too).
+                            ScrolledRows(place: renderedPlace) { rowList }
+                                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
                         }
                     }
                 }
@@ -506,7 +521,7 @@ private struct StatisticList: View {
     /// The list's rows: "Smaller items" a button, and while open the rows it folds under it,
     /// then, past 200, one line for the rest.
     @ViewBuilder private var rowList: some View {
-        ForEach(atSmaller ? Array(summary.listRows.suffix(2)) : summary.listRows) { row in
+        ForEach(summary.listRows) { row in
             if row.isOther {
                 smallerButton(row)
             } else {
@@ -519,27 +534,42 @@ private struct StatisticList: View {
         }
     }
 
-    /// The rows in a scroll view, the only part of the screen that scrolls. Closing "Smaller
-    /// items" while scrolled down brings its row back into view (M28-02).
+    /// The rows in a scroll view, the only part of the screen that scrolls.
+    ///
+    /// M29-00a/b: opening "Smaller items" (its row or the View menu) makes the open list, a
+    /// lazy list, anew: it scrolls so that the row is the first row in view, with the rows it
+    /// holds under it. Closing makes the closed list anew: where it scrolls, it ends on the row,
+    /// in view, wherever it was scrolled to (a closed list ends on that row). Each scroll view
+    /// takes only the move made for it, once, as it appears.
     private func scrollingRows(lazy: Bool) -> some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical) { rows(lazy: lazy) }
                 .scrollIndicators(.automatic)
-                .onChange(of: isOpen) { _, open in
-                    guard !open else { return }
-                    Task { @MainActor in proxy.scrollTo(SummaryRow.otherKey, anchor: nil) }
-                }
-                // Opening makes this lazy list anew, at its top: scroll only as far as keeps
-                // "Smaller items" in view, so the row stays where it was (the closed list's last
-                // row), rather than lose the row just clicked. The opened rows are under it.
-                .onChange(of: model.revealSmaller, initial: true) { _, reveal in
-                    guard lazy, reveal == statistic else { return }
-                    model.revealSmaller = nil
-                    Task { @MainActor in proxy.scrollTo(SummaryRow.otherKey, anchor: nil) }
+                .onChange(of: model.smallerScroll, initial: true) { _, scroll in
+                    guard let scroll, scroll.statistic == model.selected.id, scroll.place == (lazy ? .rowFirst : .endsOnRow) else { return }
+                    Task { @MainActor in
+                        proxy.scrollTo(SummaryRow.otherKey, anchor: lazy ? .top : .bottom)
+                        model.smallerScrolled(scroll)
+                    }
                 }
         }
         // A new scroll view per statistic, so each one opens at the top.
         .id(statistic.id)
+    }
+
+    /// Where a render's rows stand: where the scroll view would be after the open or close
+    /// just made (`StatisticsModel.smallerScroll`); else at the top, or at the end for a render
+    /// of a list scrolled down.
+    private var renderedPlace: ScrolledRows.Place {
+        if let scroll = model.smallerScroll, scroll.statistic == model.selected.id,
+           let index = summary.listRows.firstIndex(where: \.isOther) {
+            switch scroll.place {
+            case .rowFirst where isOpen: return .rowFirst(index)
+            case .endsOnRow where !isOpen: return .rowLast(index)
+            default: break
+            }
+        }
+        return atEnd ? .end : .top
     }
 
     private func listRow(_ row: SummaryRow) -> some View {
@@ -562,10 +592,11 @@ private struct StatisticList: View {
         }
         .buttonStyle(.plain)
         .onHover { inside in hover(row, inside) }
-        .accessibilityElement(children: .ignore)
+        // M29-00c: the Button itself is the element, so its press (VoiceOver's VO-Space) is the
+        // click's action. In M28 `.accessibilityElement(children: .ignore)` put a new element in
+        // its place, with the button trait added but no action: a press was taken and did nothing.
         .accessibilityLabel("Smaller items, \(summary.smallerCount) other \(statistic.itemNoun), \(row.value.formatted()) \(row.value == 1 ? "photo" : "photos")")
         .accessibilityValue(open ? "Open" : "Closed")
-        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("statistics.smallerItems")
         .id(SummaryRow.otherKey)
     }
@@ -638,6 +669,52 @@ private struct StatisticList: View {
         .labelText(12.5, weight: .regular, tracking: 0.06)
         .foregroundStyle(Theme.inkSecondary)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// M29-00a: a render's stand-in for the list's scroll view, which an off-screen render cannot
+/// draw. The rows are stacked as the scroll view stacks them, then moved up as `scrollTo` would:
+/// so that a row is the first in view (anchor top) or the last (anchor bottom), or to the end,
+/// never past either end of the list.
+struct ScrolledRows: Layout {
+    enum Place: Equatable {
+        case top
+        case end
+        case rowFirst(Int)
+        case rowLast(Int)
+    }
+
+    var place: Place
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let total = heights(subviews, width: width).reduce(0, +)
+        return CGSize(width: width, height: min(proposal.height ?? total, total))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let heights = heights(subviews, width: bounds.width)
+        var tops: [CGFloat] = []
+        var y: CGFloat = 0
+        for height in heights {
+            tops.append(y)
+            y += height
+        }
+        let furthest = max(0, y - bounds.height)
+        let offset: CGFloat = switch place {
+        case .top: 0
+        case .end: furthest
+        case .rowFirst(let index): index < tops.count ? min(furthest, tops[index]) : 0
+        case .rowLast(let index): index < tops.count ? min(furthest, max(0, tops[index] + heights[index] - bounds.height)) : 0
+        }
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: bounds.minX, y: bounds.minY + tops[index] - offset), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: bounds.width, height: heights[index]))
+        }
+    }
+
+    private func heights(_ subviews: Subviews, width: CGFloat) -> [CGFloat] {
+        subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
     }
 }
 
@@ -809,6 +886,9 @@ struct ListRow: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = TickProbe.count("list row body")
+        #endif
         HStack(spacing: 12) {
             if let split { SplitStrip(strip: split.strip) }
             else if let overTime { OverTimeStrip(cells: overTime.cells) }
@@ -949,6 +1029,9 @@ private struct ChartPanel: View {
     var share: (() -> Void)?
 
     var body: some View {
+        #if DEBUG
+        let _ = TickProbe.count("chart panel body")
+        #endif
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 readout

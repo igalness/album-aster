@@ -46,21 +46,30 @@ enum StripPlace: Hashable, Identifiable {
 }
 
 /// My gear's state on one screen (M28-04): the gear of the open source with the user's ticks,
-/// the view of the list (Mine or All found) and its order, and Another's step. Everything it
+/// the view of the list (Mine, Cameras or Lenses) and its order, and Another's step. Everything it
 /// shows is the core's `GearList`; this keeps what the screen adds: an order that stays put
 /// while ticks change, and the step.
 @MainActor @Observable
 final class GearModel {
+    /// M29-00d: three views, in this order. Cameras and Lenses each hold everything of their
+    /// kind, most photos first; Mine the ticked gear, longest unused first.
     enum ListView: String, CaseIterable {
         case mine
-        case all
+        case cameras
+        case lenses
 
-        var title: String { self == .mine ? "Mine" : "All found" }
+        var title: String {
+            switch self {
+            case .mine: "Mine"
+            case .cameras: "Cameras"
+            case .lenses: "Lenses"
+            }
+        }
     }
 
     /// A group of rows in the order set when the tab opened or the switch changed.
     struct Section: Identifiable {
-        /// "Cameras" or "Lenses" on All found; none on Mine.
+        /// "Cameras" or "Lenses" on those views; none on Mine.
         let title: String?
         /// How many there are, past the rows shown too.
         let count: Int
@@ -76,7 +85,7 @@ final class GearModel {
     /// What the one gear query gave for the open source; `nil` until counted.
     private(set) var uses: [GearUse]?
     private(set) var list: GearList?
-    var view: ListView = .all
+    var view: ListView = .cameras
     private(set) var sections: [Section] = []
     /// Another's step through the candidates; not remembered, back to the first on opening.
     private(set) var step = 0
@@ -122,7 +131,8 @@ final class GearModel {
             reloadTicks()
         }
         guard let list else { return }
-        view = list.opensOnMine ? .mine : .all
+        // With nothing ticked it opens on Cameras, otherwise on Mine; not remembered.
+        view = list.opensOnMine ? .mine : .cameras
         step = 0
         arrange()
     }
@@ -133,7 +143,7 @@ final class GearModel {
         countedSources = nil
     }
 
-    /// Mine or All found, put in order now.
+    /// Mine, Cameras or Lenses, put in order now.
     func show(_ view: ListView) {
         self.view = view
         arrange()
@@ -142,11 +152,10 @@ final class GearModel {
     private func arrange() {
         guard let list else { sections = []; return }
         switch view {
-        case .all:
-            sections = [
-                Section(title: "Cameras", count: list.cameras.count + list.camerasBeyond, ids: list.cameras.map(\.id), beyond: list.camerasBeyond),
-                Section(title: "Lenses", count: list.lenses.count + list.lensesBeyond, ids: list.lenses.map(\.id), beyond: list.lensesBeyond),
-            ]
+        case .cameras:
+            sections = [Section(title: "Cameras", count: list.cameras.count + list.camerasBeyond, ids: list.cameras.map(\.id), beyond: list.camerasBeyond)]
+        case .lenses:
+            sections = [Section(title: "Lenses", count: list.lenses.count + list.lensesBeyond, ids: list.lenses.map(\.id), beyond: list.lensesBeyond)]
         case .mine:
             sections = [Section(title: nil, count: list.mine.count, ids: list.mine.map(\.id), beyond: 0)]
         }

@@ -38,9 +38,10 @@ private struct GearListColumn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // The headline as the other screens draw it at their smallest step, on one line.
+            // M29-00e: "My GEAR": "My" in the italic that draws the other screens' "Photos by",
+            // GEAR in the accent, at the size of their smallest step, on one line.
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Photos by").font(Typography.serif(22)).fixedSize()
+                Text("My").font(Typography.serif(22)).fixedSize()
                 Text("Gear").headlineText(40).foregroundStyle(accent.accent).lineLimit(1)
                     .accessibilityIdentifier("gear.headline")
             }
@@ -84,7 +85,7 @@ private struct GearListColumn: View {
     }
 }
 
-/// Mine or All found, drawn like the chart switch, on the dark ground.
+/// Mine, Cameras or Lenses (M29-00d), drawn like the chart switch, on the dark ground.
 private struct GearSwitch: View {
     let view: GearModel.ListView
     let pick: (GearModel.ListView) -> Void
@@ -152,9 +153,7 @@ private struct GearRow: View {
         .accessibilityValue(row.ticked ? "ticked" : "not ticked")
     }
 
-    private var secondLine: String? {
-        row.kind == .camera ? row.secondLine : lensBrand.map { "On \($0) cameras" }
-    }
+    private var secondLine: String? { row.secondLine(lensBrand: lensBrand) }
 }
 
 /// The Saved list's tick mark in a ruled box.
@@ -240,16 +239,24 @@ private struct TakeOutPanel: View {
     private func pickView(_ row: GearList.Row) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             GearIcon(row: row, size: 112, color: Theme.panelInk)
-            Text(row.label).displayText(64).lineLimit(2).minimumScaleFactor(0.5)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("gear.pickName")
-            Text("Last used \(row.lastUsed(today: gear.today).text)").labelText(14, tracking: 0.12)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(row.label).displayText(64).lineLimit(2).minimumScaleFactor(0.5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("gear.pickName")
+                // M29-00f: whose it is, as its list row says under its name.
+                if let second = row.secondLine(lensBrand: lensBrands[row.name]) {
+                    Text(second).font(Typography.body(16)).foregroundStyle(Theme.panelInkSecondary)
+                        .accessibilityIdentifier("gear.pickSecondLine")
+                }
+            }
+            // M29-00f: a year reads "Last used in 2017".
+            Text(row.lastUsed(today: gear.today).panelText).labelText(14, tracking: 0.12)
                 .accessibilityIdentifier("gear.lastUsed")
             Text(facts(row)).font(Typography.body(16)).foregroundStyle(Theme.panelInkSecondary)
                 .accessibilityIdentifier("gear.facts")
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Take out today: \(row.label), \(row.lastUsed(today: gear.today).spoken), \(facts(row))")
+        .accessibilityLabel("Take out today: \([row.label, row.secondLine(lensBrand: lensBrands[row.name])].compactMap { $0 }.joined(separator: ", ")), \(row.lastUsed(today: gear.today).spoken), \(facts(row))")
         .accessibilityIdentifier("gear.pick")
     }
 

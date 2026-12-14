@@ -22,6 +22,8 @@ final class StatisticsModel {
         // While results grow, a statistic is counted afresh when it is picked.
         didSet {
             guard selected != oldValue else { return }
+            // M29-00a: another statistic's list starts at its top.
+            smallerScroll = nil
             // M21-00b: what was counted ahead was for the statistic that was showing.
             discardAhead()
             Task { await countSplitIfNeeded() }
@@ -923,6 +925,8 @@ final class StatisticsModel {
         if !final || range != filters.dateRange { discardAhead() }
         if range != filters.dateRange {
             filters.dateRange = range
+            // M29-00: a list that recounts keeps where it is scrolled to.
+            smallerScroll = nil
             rangeGeneration += 1
             staleForRange = Set(Statistic.standard.map(\.id))
             // All time needs no counting: the label and its count change together now.
@@ -981,8 +985,19 @@ final class StatisticsModel {
         let order = keepOrder ? splitCounted[statistic.id].flatMap { $0.split == split?.id ? $0.order : nil } : nil
         // M23-05: Over time re-counts with its bars, the grid and the list from one query.
         let overTime = showsOverTime(statistic)
+        // M29-00g: the band's count from the month histogram the band already has, the same
+        // number as its query, so a tick runs one query, not two. While a scan feeds the store
+        // the histogram may be behind it: then the query.
+        let fromHistogram = !scanInProgress && !isPartial
         let start = ContinuousClock.now
+        #if DEBUG
+        TickProbe.mark("recount starts", at: start)
+        #endif
         let result = await Task.detached(priority: .userInitiated) { () -> ((groups: [GroupCount], dimension: String), Int, SplitCounted?, OverTimeCounted?) in
+            #if DEBUG
+            let began = ContinuousClock.now
+            defer { Task { @MainActor in TickProbe.mark("query begins", at: began) } }
+            #endif
             let statistics = Statistics(store: store)
             if overTime {
                 let (counted, overTime) = Self.countWithOverTime(statistic, filters: filters, histogram: histogram, statistics: statistics)
@@ -990,9 +1005,14 @@ final class StatisticsModel {
             }
             let (counted, splitCounted) = Self.countWithSplit(statistic, split: split, filters: filters, histogram: histogram,
                                                               statistics: statistics, order: order)
-            return (counted, Self.rangeCount(store: store, filters: filters, photoCount: photoCount), splitCounted, nil)
+            let inRange = fromHistogram ? filters.dateRange.map(histogram.photos(in:)) ?? photoCount
+                : Self.rangeCount(store: store, filters: filters, photoCount: photoCount)
+            return (counted, inRange, splitCounted, nil)
         }.value
         lastRecount = ContinuousClock.now - start
+        #if DEBUG
+        TickProbe.mark("back on the main actor")
+        #endif
         guard mine == serial, myLive == liveSerial, filters == self.filters, generation == rangeGeneration else { return }
         groups[statistic.id] = result.0.groups
         countedBy[statistic.id] = result.0.dimension
@@ -1505,13 +1525,35 @@ final class StatisticsModel {
     func setSmallerOpen(_ open: Bool, for statistic: Statistic) {
         guard open != smallerOpen(for: statistic) else { return }
         if open { defaults.set(true, forKey: Self.smallerOpenKey(statistic)) } else { defaults.removeObject(forKey: Self.smallerOpenKey(statistic)) }
-        revealSmaller = open ? statistic : nil
+        smallerScrollSerial += 1
+        smallerScroll = SmallerScroll(statistic: statistic.id, place: open ? .rowFirst : .endsOnRow, serial: smallerScrollSerial)
         revision += 1
     }
 
-    /// Opened just now (by its row or the View menu): the list, made anew as a lazy list that
-    /// starts at its top, scrolls only as far as keeps "Smaller items" in view, then clears this. A statistic shown with its list already open starts at the top as usual.
-    var revealSmaller: Statistic?
+    /// M29-00a/b: where the list stands after "Smaller items" was opened or closed just now, by
+    /// its row or the View menu alike. Opened, the row is the first row in view with the rows it
+    /// holds under it; closed, the list ends on the row, wherever it was scrolled to. The list's
+    /// scroll view goes there and clears it (`smallerScrolled`); a render, which cannot scroll,
+    /// draws the rows where the scroll view would put them. A statistic shown with its list
+    /// already open starts at its top as usual.
+    struct SmallerScroll: Equatable {
+        enum Place: Equatable {
+            case rowFirst
+            case endsOnRow
+        }
+
+        let statistic: String
+        let place: Place
+        let serial: Int
+    }
+
+    private(set) var smallerScroll: SmallerScroll?
+    @ObservationIgnored private var smallerScrollSerial = 0
+
+    /// The list's scroll view is where `scroll` puts it.
+    func smallerScrolled(_ scroll: SmallerScroll) {
+        if smallerScroll == scroll { smallerScroll = nil }
+    }
 
     nonisolated static func smallerOpenKey(_ statistic: Statistic) -> String { "smallerOpen.\(statistic.id)" }
 
@@ -1580,14 +1622,24 @@ final class StatisticsModel {
         return statistic
     }
 
-    func summary(for statistic: Statistic) -> StatisticSummary? { summarised(statistic)?.1 }
+    func summary(for statistic: Statistic) -> StatisticSummary? {
+        #if DEBUG
+        return TickProbe.measure("summary") { summarised(statistic)?.1 }
+        #else
+        return summarised(statistic)?.1
+        #endif
+    }
 
     /// The statistic's split numbers, lined up with its bars (M19-04); `nil` with no
     /// split, or until the split is counted for the bars showing.
     func splitSummary(for statistic: Statistic) -> SplitSummary? {
         guard let split = split(for: statistic), let counted = splitCounted[statistic.id], counted.split == split.id,
               counted.dimension == countedBy[statistic.id], let (summarisedBy, summary) = summarised(statistic) else { return nil }
+        #if DEBUG
+        return TickProbe.measure("split summary") { SplitSummary(statistic: summarisedBy, summary: summary, counts: counted.counts, order: counted.order, split: split) }
+        #else
         return SplitSummary(statistic: summarisedBy, summary: summary, counts: counted.counts, order: counted.order, split: split)
+        #endif
     }
 
     /// The summary, and the statistic as it was summarised.

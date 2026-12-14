@@ -74,10 +74,16 @@ enum InteractionCheck {
             await ControlWidthChecks.run()
             return failures
         }
+        // M29-00c: `-onlyPressChecks` runs the accessibility press checks alone.
+        if CommandLine.arguments.contains("-onlyPressChecks") {
+            await PressChecks.run(library: library)
+            return failures
+        }
         await SourcesChecks.run(library: library)
         await StatisticsChecks.run(library: library)
         await SplitChecks.run()
         await ControlWidthChecks.run()
+        await PressChecks.run(library: library)
         await CarriedOverChecks.lensPicker()
         await CarriedOverChecks.dropFolder(library: library)
         await CarriedOverChecks.setCustomAccent()
@@ -526,6 +532,18 @@ enum ControlWidthChecks {
                 "at the minimum window the strip's nine names and SAVED are on one line (step \(StripFit.drawnStep): "
                 + "spacing \(Int(StripPlace.steps[StripFit.drawnStep].spacing))"
                 + (StripPlace.steps[StripFit.drawnStep].short ? ", \"Gear\")" : ")"))
+        // M29-00d: My gear's switch, Mine, Cameras and Lenses, on one line, none wrapped, inside the list column.
+        await C.press("statistic.gear")
+        _ = await C.wait(timeout: 5) { C.exists("gear.view.cameras") }
+        await C.settle(300)
+        let choices = GearModel.ListView.allCases.compactMap { C.element("gear.view.\($0.rawValue)")?.axFrame }
+        let headline = C.element("gear.headline")?.axFrame
+        C.check(choices.count == 3 && choices.allSatisfy { abs($0.midY - choices[0].midY) < 1 && $0.height <= 46 }
+                    && zip(choices, choices.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 1 }
+                    && headline.map { choices.last!.maxX <= $0.minX + 430 } == true,
+                "at the minimum window My gear's three choices are on one line (\(choices.map { "\(Int($0.width))×\(Int($0.height))" }))")
+        await C.press("statistic.cameras")
+        await C.settle(300)
         // At the minimum window the line is mostly not drawn, so it is waited for less.
         let (narrow, narrowReadouts) = await measure(waitingForTheLine: 0.8)
         FileHandle.standardError.write(Data(("  at the minimum window the hover line is drawn in \(narrowReadouts.count) of \(hoveredStates.count) hovered states "
@@ -1099,6 +1117,98 @@ private enum SourcesChecks {
             await C.press("back")
             _ = await C.wait { !C.exists("back") }
         }
+    }
+}
+/// M29-00c: the accessibility press, the one VoiceOver sends on VO-Space, performed on the
+/// element as an assistive app does: on "Smaller items" it opens the row, and a second closes
+/// it; on a gear row it ticks it; on the gear switch's choice it shows that view; on Another it
+/// steps on. Ticks go to this isolated run's own settings only, and are taken off again.
+@MainActor
+enum PressChecks {
+    typealias C = InteractionCheck
+
+    /// Sends the accessibility press to `node`; whether the element has the press at all. (What
+    /// it returns is a BOOL, not an object, so it is not read.)
+    @discardableResult
+    static func press(_ node: AXNode?) -> Bool {
+        if let element = node as? NSAccessibilityProtocol { return element.accessibilityPerformPress() }
+        guard let node, node.responds(to: NSSelectorFromString("accessibilityPerformPress")) else { return false }
+        _ = node.perform(NSSelectorFromString("accessibilityPerformPress"))
+        return true
+    }
+
+    static func run(library: Library) async {
+        // From the grid: the large invented library, which folds a list on every statistic.
+        while C.exists("back") {
+            await C.key(.escape)
+            await C.settle(300)
+        }
+        let before = Set(C.elements().compactMap(\.axIdentifier).filter { $0.hasPrefix("tile.folder.") })
+        library.addLargeInventedFolder()
+        guard await C.wait(timeout: 60, {
+            library.folders.last.map { $0.record != nil && $0.url?.lastPathComponent == "Invented large" } ?? false
+        }) else { return C.check(false, "the large invented folder is read") }
+        guard await C.wait(timeout: 10, { Set(C.elements().compactMap(\.axIdentifier).filter { $0.hasPrefix("tile.folder.") }).count > before.count }),
+              let id = Set(C.elements().compactMap(\.axIdentifier).filter { $0.hasPrefix("tile.folder.") }).subtracting(before).first,
+              C.element(id) != nil else { return C.check(false, "the large invented folder's tile") }
+        // The new tile is below the window's edge at its size: the window is made taller to
+        // click it, and put back once the statistics are open.
+        guard let window = C.window else { return }
+        let frame = window.frame
+        let screen = window.screen?.visibleFrame ?? frame
+        window.setFrame(NSRect(x: frame.minX, y: screen.minY, width: frame.width, height: screen.height), display: true)
+        await C.settle(600)
+        if let tile = C.element(id) { await C.click(tile, x: 0.96, y: 0.68) }
+        defer { window.setFrame(frame, display: true) }
+        guard await C.wait(timeout: 10, { C.exists("back") }) else { return C.check(false, "the large invented folder's statistics open") }
+        await C.key(.character("2"), .command)
+        _ = await C.wait(timeout: 3) { C.isSelected("statistic.cameras") }
+        guard await C.wait(timeout: 10, { C.exists("statistics.smallerItems") }) else {
+            return C.check(false, "Cameras has a Smaller items row on the large invented library")
+        }
+        func state() -> String? { C.element("statistics.smallerItems")?.axValue }
+        if state() == "Open" { press(C.element("statistics.smallerItems")) }
+        _ = await C.wait(timeout: 3) { state() == "Closed" }
+        let took = press(C.element("statistics.smallerItems"))
+        C.check(await C.wait(timeout: 3) { state() == "Open" }, "an accessibility press opens Smaller items (took it: \(took), now \(state() ?? "-"))")
+        await C.settle(400)
+        press(C.element("statistics.smallerItems"))
+        C.check(await C.wait(timeout: 3) { state() == "Closed" }, "a second accessibility press closes it (now \(state() ?? "-"))")
+
+        // My gear: a row, the switch and Another, which worked already in M28.
+        await C.key(.character("9"), .command)
+        guard await C.wait(timeout: 10, { C.exists("gear.row") }) else { return C.check(false, "My gear lists rows") }
+        press(C.element("gear.view.cameras"))
+        C.check(await C.wait(timeout: 3) { C.isSelected("gear.view.cameras") }, "an accessibility press on Cameras shows Cameras")
+        // Rows by place: the tick is part of what a row reads, so its label changes.
+        func row(_ index: Int) -> AXNode? { C.elements().filter { $0.axIdentifier == "gear.row" }.dropFirst(index).first }
+        func ticked(_ index: Int) -> Bool { row(index)?.axValue.map { $0.contains("ticked") && !$0.contains("not") } ?? false }
+        press(row(0))
+        C.check(await C.wait(timeout: 3) { ticked(0) }, "an accessibility press on a gear row ticks it (\(row(0)?.axValue ?? "-"))")
+        // Six cameras ticked, for a pick with more than one candidate.
+        for index in 1..<6 {
+            press(row(index))
+            _ = await C.wait(timeout: 3) { ticked(index) }
+        }
+        press(C.element("gear.view.mine"))
+        C.check(await C.wait(timeout: 3) { C.isSelected("gear.view.mine") }, "an accessibility press on Mine shows Mine")
+        func position() -> String? { C.element("gear.position").flatMap { $0.axLabel ?? $0.axValue } }
+        if await C.wait(timeout: 3, { position() != nil }) {
+            let before = position()
+            press(C.element("gear.another"))
+            C.check(await C.wait(timeout: 3) { position() != before }, "an accessibility press on Another steps on (\(before ?? "-") → \(position() ?? "-"))")
+        } else {
+            C.check(false, "six ticked cameras give a pick with Another and a count")
+        }
+        // Untick them again, through the rows.
+        press(C.element("gear.view.cameras"))
+        _ = await C.wait(timeout: 3) { C.isSelected("gear.view.cameras") }
+        for index in 0..<6 {
+            press(row(index))
+            _ = await C.wait(timeout: 3) { !ticked(index) }
+        }
+        C.check(OwnedGearMemory(defaults: LaunchEnvironment.defaults).load().marks.isEmpty, "and a second press unticks them")
+        await C.key(.character("2"), .command)
     }
 }
 #endif

@@ -125,6 +125,9 @@ struct RangeBand: View {
     static let axisHeight: CGFloat = 14
 
     var body: some View {
+        #if DEBUG
+        let _ = TickProbe.count("band body")
+        #endif
         VStack(alignment: .leading, spacing: 6) {
             labelLine
             GeometryReader { geometry in

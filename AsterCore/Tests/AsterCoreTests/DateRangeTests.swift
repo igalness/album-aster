@@ -267,6 +267,52 @@ private func month(_ key: String) -> Month { Month(key: key)! }
     }
 }
 
+// MARK: the band's count from the histogram (M29-00g)
+
+@Suite struct BandCountFromTheHistogramTests {
+    /// The photos inside a range, from the month histogram the band already has, are exactly what
+    /// the band's own query counts (Years' groups for the range, no lens), for every range: open
+    /// ends, ends past the track, one month, years; on the fixture, the sample, both, and an
+    /// invented store with dates before 1975, in the future, unreadable and videos.
+    @Test func theSameAsTheQuery() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let store = try MediaStore.inMemory()
+        let fixture = try store.importSource(LightroomSource(library: Fixture.library, workingDirectory: temp.url)).sourceId
+        let sample = try store.importSource(SampleSource()).sourceId
+        var items = [photo("old", "1974-12-31T10:00:00"), photo("first", "1975-01-01T00:00:00"), photo("undated", nil),
+                     photo("bad", "0000-00-00T00:00:00"), photo("future", "2099-06-01T10:00:00"), photo("year only", "2018")]
+        items += (0..<300).map { photo("p\($0)", String(format: "20%02d-%02d-%02dT10:00:00", 10 + $0 % 9, 1 + $0 % 12, 1 + $0 % 28)) }
+        var video = MediaItem(sourceItemId: "v", kind: .video)
+        video.captureDate = "2016-03-01T00:00:00"
+        items.append(video)
+        let invented = try store.importSource(ListSource(location: "band", items: items)).sourceId
+        let statistics = Statistics(store: store)
+        for ids in [[fixture], [sample], [invented], [fixture, sample, invented]] {
+            let filters = FilterSet(sourceIds: Set(ids))
+            let histogram = try statistics.monthHistogram(filters: filters)
+            guard let start = histogram.start, let end = histogram.end else { continue }
+            let ranges: [DateRange?] = [
+                nil, DateRange(first: start, last: end), DateRange(first: start.advanced(by: 1), last: end),
+                DateRange(first: nil, last: start.advanced(by: 14)), DateRange(first: end.advanced(by: -30), last: nil),
+                DateRange(first: end.advanced(by: -35), last: end.advanced(by: -12)), DateRange(first: end, last: end),
+                DateRange(first: start.advanced(by: -40), last: end.advanced(by: 40)), DateRange(first: month("1975-01"), last: month("2016-03")),
+            ]
+            for range in ranges {
+                var ranged = filters
+                ranged.dateRange = range
+                ranged.lens = "a lens, which the band's count does not filter by"
+                var unlensed = ranged
+                unlensed.lens = nil
+                let query = try statistics.groupedCounts(.year, filters: unlensed).reduce(0) { $0 + Int($1.value) }
+                if let range {
+                    #expect(histogram.photos(in: range) == query, "\(ids) \(range)")
+                }
+            }
+        }
+    }
+}
+
 // MARK: open ends, clamping and the months rule
 
 @Suite struct DateRangeTrackTests {

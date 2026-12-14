@@ -40,6 +40,23 @@ private func day(_ key: String) -> Day { Day(key: key)! }
         #expect(LastUsed(day("2027-01-01"), today: day("2026-12-07")) == .today)
     }
 
+    /// M29-00f: the panel's line. A year reads "Last used in 2017", as VoiceOver says it; the
+    /// list's column keeps the year alone. The other wordings are the list's.
+    @Test(arguments: [
+        ("2026-12-07", "Last used today"), ("2026-12-06", "Last used yesterday"), ("2026-12-05", "Last used 2 days ago"),
+        ("2025-10-06", "Last used 14 months ago"), ("2017-03-01", "Last used in 2017"),
+    ])
+    func thePanelsLine(last: String, words: String) {
+        let used = LastUsed(day(last), today: day("2026-12-07"))
+        #expect(used.panelText == words, "\(last)")
+        #expect(used.spoken == words.lowercased(), "\(last)")
+    }
+
+    @Test func thePanelsLineWithNoDate() {
+        #expect(LastUsed.noDate.panelText == "No dated photo")
+        #expect(LastUsed.year(2017).text == "2017")
+    }
+
     @Test func monthsAtTheEndOfAMonth() {
         // 31 days back from the first of March lands in January: a whole month at least.
         #expect(LastUsed(day("2025-01-29"), today: day("2025-03-01")).text == "1 month ago")
@@ -219,6 +236,10 @@ private func day(_ key: String) -> Day { Day(key: key)! }
         #expect(list.cameras.first { $0.name == "Apple · iPhone 13" }?.isPhoneOrTablet == true)
         #expect(list.cameras.first { $0.name == "Nikon · D610" }?.isPhoneOrTablet == false)
         #expect(list.cameras.first { $0.name == "Fujifilm · X-T5" }?.secondLine == "Fujifilm · mirrorless")
+        // M29-00f: the same line on the panel; a lens's from the brand of the cameras it is used on.
+        #expect(list.cameras.first { $0.name == "Fujifilm · X-T5" }?.secondLine(lensBrand: "Nikon") == "Fujifilm · mirrorless")
+        #expect(list.lenses.first { $0.name == "85.0 mm f/1.8" }?.secondLine(lensBrand: "Nikon") == "On Nikon cameras")
+        #expect(list.lenses.first { $0.name == "85.0 mm f/1.8" }?.secondLine(lensBrand: nil) == nil)
         #expect(list.cameras.filter(\.ticked).map(\.name).sorted() == ["Fujifilm · X-T5", "Fujifilm · X100V"])
         // Mine: the D610's lens (2019), the X-T5 (2025), the X100V (no date) last; the R5 is not in this source.
         #expect(list.mine.map(\.name) == ["85.0 mm f/1.8", "Fujifilm · X-T5", "Fujifilm · X100V"])

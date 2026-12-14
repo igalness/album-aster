@@ -989,7 +989,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         smaller.click()
         app.buttons["back"].hover()
         XCTAssertTrue(waitFor { (smaller.value as? String) == "Open" }, "Smaller items did not open")
-        // The row stays in view, with the opened rows under it.
+        // M29-00a: the row is the first in view, with the opened rows under it.
         XCTAssertTrue(waitFor { self.rowsBelow(smaller) > 0 }, "no rows under the open Smaller items")
         smaller.click()
         app.buttons["back"].hover()
@@ -1019,6 +1019,98 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].click()
     }
 
+    // MARK: M29
+
+    /// The window made as small as it goes (1240 × 720), as the width test does.
+    @MainActor private func shrinkToTheMinimumWindow() {
+        let window = app.windows.matching(NSPredicate(format: "title == 'Album Aster'")).firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -2, dy: -2))
+        corner.press(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: -1400, dy: -600)))
+        XCTAssertEqual(window.frame.width, 1240, accuracy: 2, "the window did not shrink to its minimum width")
+    }
+
+    /// The list's scroll view: the one in the column of `row` (XCUI does not list the rows as
+    /// its descendants). `nil` when the list fits and does not scroll.
+    @MainActor private func listScrollView(column: CGFloat) -> XCUIElement? {
+        app.scrollViews.allElementsBoundByIndex.first { abs($0.frame.minX - column) < 4 }
+    }
+
+    /// The list's rows (a row's share holds a "%") in the column of `row` that lie wholly in the
+    /// list's visible area. (XCUI calls rows hittable that have scrolled out above the list, so
+    /// the area is the scroll view's frame.)
+    @MainActor private func visibleRows(column left: CGFloat) -> [XCUIElement] {
+        let area = listScrollView(column: left)?.frame ?? app.windows.firstMatch.frame
+        return app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "%")).allElementsBoundByIndex
+            .filter { abs($0.frame.minX - left) < 4 && $0.frame.height < 120 && $0.frame.minY >= area.minY - 1 && $0.frame.maxY <= area.maxY + 1 }
+    }
+
+    /// Rows under `row` that can be hit as they are, without scrolling.
+    @MainActor private func hittableRowsBelow(_ row: XCUIElement) -> Int {
+        visibleRows(column: row.frame.minX).filter { $0.frame.minY >= row.frame.maxY - 1 }.count
+    }
+
+    /// M29-00a/b, at the minimum window, on Lenses of the large invented library: opening
+    /// "Smaller items", by a click on the row and by View › Show Smaller Items, makes it the
+    /// first row in view with at least one opened row under it that can be hit as it is; closing,
+    /// by the row and by View › Hide Smaller Items while scrolled into the opened rows, leaves
+    /// the list ending on the row, in view.
+    @MainActor func testOpeningSmallerItemsShowsTheOpenedRowsAndClosingKeepsTheRow() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-addLargeInventedFolder"]
+        app.launch()
+        let open = element("tile.folder.1").button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 180), "the invented library is not in")
+        open.click()
+        XCTAssertTrue(app.buttons["statistic.lenses"].waitForExistence(timeout: 20))
+        app.buttons["statistic.lenses"].click()
+        shrinkToTheMinimumWindow()
+        let smaller = element("statistics.smallerItems")
+        XCTAssertTrue(smaller.waitForExistence(timeout: 30), "Lenses has no Smaller items")
+        if (smaller.value as? String) == "Open" { chooseInViewMenu("Hide Smaller Items") }
+        XCTAssertTrue(waitFor { (smaller.value as? String) == "Closed" })
+        // In view: wholly inside the list's visible area. First in view: at its top.
+        let column = smaller.frame.minX
+        func area() -> CGRect { listScrollView(column: column)?.frame ?? app.windows.firstMatch.frame }
+        func inView() -> Bool { smaller.exists && smaller.frame.minY >= area().minY - 1 && smaller.frame.maxY <= area().maxY + 1 }
+        func firstInView() -> Bool { inView() && abs(smaller.frame.minY - area().minY) < 3 }
+        func scrollList(_ deltaY: CGFloat) {
+            listScrollView(column: column)?.scroll(byDeltaX: 0, deltaY: deltaY)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
+        func describe() -> String {
+            "row \(smaller.exists ? "\(smaller.frame)" : "not made"), list \(area()), rows in view \(visibleRows(column: column).map { Int($0.frame.minY) })"
+        }
+        // A closed list ends on its "Smaller items": scrolled down to it if the rows do not fit.
+        for _ in 0..<8 where !inView() { scrollList(-300) }
+        XCTAssertTrue(inView(), "the closed Smaller items cannot be reached (\(describe()))")
+
+        // By the row.
+        smaller.click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(waitFor { (smaller.value as? String) == "Open" }, "a click did not open Smaller items")
+        XCTAssertTrue(waitFor(timeout: 5) { firstInView() }, "after a click Smaller items is not the first row in view (\(describe()))")
+        XCTAssertGreaterThan(hittableRowsBelow(smaller), 0, "after a click no opened row can be hit without scrolling")
+        smaller.click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(waitFor { (smaller.value as? String) == "Closed" }, "a click did not close Smaller items")
+        XCTAssertTrue(waitFor(timeout: 5) { inView() }, "after a click to close, Smaller items is out of view (\(describe()))")
+
+        // By the View menu, from the top of the list.
+        for _ in 0..<4 { scrollList(600) }
+        chooseInViewMenu("Show Smaller Items")
+        XCTAssertTrue(waitFor { (smaller.value as? String) == "Open" }, "View › Show Smaller Items did not open it")
+        XCTAssertTrue(waitFor(timeout: 5) { firstInView() }, "after the menu Smaller items is not the first row in view (\(describe()))")
+        XCTAssertGreaterThan(hittableRowsBelow(smaller), 0, "after the menu no opened row can be hit without scrolling")
+        // Scrolled into the opened rows, the menu closes it: the list ends on the row.
+        for _ in 0..<3 { scrollList(-500) }
+        XCTAssertFalse(inView(), "the list did not scroll into the opened rows (\(describe()))")
+        chooseInViewMenu("Hide Smaller Items")
+        XCTAssertTrue(waitFor { (smaller.value as? String) == "Closed" }, "View › Hide Smaller Items did not close it")
+        XCTAssertTrue(waitFor(timeout: 5) { inView() }, "after the menu closed it, Smaller items is out of view (\(describe()))")
+        app.buttons["back"].click()
+    }
+
     /// The gear rows whose words hold `name`.
     @MainActor private func gearRow(_ name: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: "gear.row")
@@ -1027,9 +1119,10 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
 
     @MainActor private func gearRows() -> Int { app.descendants(matching: .any).matching(identifier: "gear.row").count }
 
-    /// M28-05: Command-9 (from the View menu, as this Mac's keyboard layout has it) shows My gear
-    /// on All found with nothing ticked; the panel asks for ticks. Tick two cameras and a lens:
-    /// Mine lists those three, the panel names a pick, and the ticks are there after a relaunch.
+    /// M28-05, M29-00d: Command-9 (from the View menu, as this Mac's keyboard layout has it) shows
+    /// My gear on Cameras with nothing ticked; the panel asks for ticks. Tick two cameras under
+    /// Cameras and a lens under Lenses: Mine lists those three, the panel names a pick, and the
+    /// ticks are there after a relaunch, which opens on Mine.
     @MainActor func testMyGearTicksMineAndThePick() {
         app.terminate()
         app.launchArguments = ["-isolated", "-today", "2026-12-07"]
@@ -1037,15 +1130,16 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         openSample("cameras")
         chooseInViewMenu("My gear")
         XCTAssertTrue(waitFor { self.app.buttons["statistic.gear"].isSelected }, "My gear is not the place showing")
-        XCTAssertTrue(element("gear.view.all").waitForExistence(timeout: 10))
-        XCTAssertTrue(waitFor { self.element("gear.view.all").isSelected }, "My gear did not open on All found")
+        XCTAssertTrue(element("gear.view.cameras").waitForExistence(timeout: 10))
+        XCTAssertTrue(waitFor { self.element("gear.view.cameras").isSelected }, "My gear did not open on Cameras")
+        XCTAssertTrue(element("gear.view.mine").exists && element("gear.view.lenses").exists, "the switch does not offer Mine and Lenses")
         XCTAssertFalse(element("statistics.split").exists, "Split by on My gear")
         XCTAssertFalse(element("range.label").exists, "the date band on My gear")
         let message = element("gear.message")
         XCTAssertTrue(message.waitForExistence(timeout: 10))
         XCTAssertTrue(Self.text(message).contains("Tick the cameras and lenses you still own"), "the panel reads \(Self.text(message))")
-        XCTAssertEqual(gearRows(), 7, "All found lists \(gearRows()) rows, not 4 cameras and 3 lenses (no phone lens)")
-        for name in ["X-T3", "DSC-RX100M3", "XF23mmF2 R WR"] {
+        XCTAssertEqual(gearRows(), 4, "Cameras lists \(gearRows()) rows, not the sample's 4 cameras")
+        func tick(_ name: String) {
             let row = gearRow(name)
             XCTAssertTrue(row.exists, "no row for \(name)")
             row.click()
@@ -1053,7 +1147,13 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
             XCTAssertTrue(waitFor { (self.gearRow(name).value as? String)?.contains("ticked") == true && (self.gearRow(name).value as? String)?.contains("not") == false },
                           "\(name) is not ticked")
         }
-        XCTAssertEqual(gearRows(), 7, "a tick moved or took away a row")
+        for name in ["X-T3", "DSC-RX100M3"] { tick(name) }
+        XCTAssertEqual(gearRows(), 4, "a tick moved or took away a row")
+        element("gear.view.lenses").click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(waitFor { self.element("gear.view.lenses").isSelected }, "Lenses is not showing")
+        XCTAssertTrue(waitFor { self.gearRows() == 3 }, "Lenses lists \(gearRows()) rows, not 3 (no phone lens)")
+        tick("XF23mmF2 R WR")
         // The pick: the RX100 III, last used in 2019.
         let pick = element("gear.pick")
         XCTAssertTrue(pick.waitForExistence(timeout: 5), "no pick")
@@ -1084,7 +1184,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertFalse(range.localizedCaseInsensitiveContains("All time"))
         app.buttons["statistic.gear"].click()
         app.buttons["back"].hover()
-        XCTAssertTrue(element("gear.view.all").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("gear.view.cameras").waitForExistence(timeout: 10))
         XCTAssertFalse(element("range.label").exists, "the date band on My gear")
         app.buttons["statistic.cameras"].click()
         app.buttons["back"].hover()

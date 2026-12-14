@@ -285,6 +285,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M29-00g: one range tick cut into its steps, and the count on its own.
+        if arguments.contains("-timeTickParts"), LaunchEnvironment.isolated {
+            Task { @MainActor [store = library.store] in
+                FileHandle.standardError.write(Data("Album Aster: range tick parts\n\(await RangeTickTiming.run(store: store))\n".utf8))
+                exit(0)
+            }
+            return
+        }
         if arguments.contains("-timeLargeStore"), LaunchEnvironment.isolated {
             Task.detached { [store = library.store] in
                 let start = ContinuousClock.now

@@ -209,6 +209,13 @@ public enum LastUsed: Sendable, Hashable {
         default: "last used \(text.lowercased())"
         }
     }
+
+    /// M29-00f: the panel's line, "Last used 14 months ago"; a year reads "Last used in 2017",
+    /// as VoiceOver says it (the list's column keeps the year alone). Drawn in capitals.
+    public var panelText: String {
+        let words = spoken
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
 }
 
 // MARK: the query
@@ -294,14 +301,21 @@ public struct GearList: Sendable, Hashable {
             return [CleanUp.splitCameraKey(name).brand, deviceClass == .unknown ? nil : deviceClass.displayName]
                 .compactMap { $0 }.joined(separator: " · ")
         }
+
+        /// M29-00f: the line its list gives it under its name, on the list and the panel alike: a
+        /// camera's `secondLine`; a lens's "On Fujifilm cameras", from `Statistics.lensBrands`
+        /// (`nil` for a lens with no brand there).
+        public func secondLine(lensBrand: String?) -> String? {
+            kind == .camera ? secondLine : lensBrand.map { "On \($0) cameras" }
+        }
     }
 
-    /// The most rows a group of All found lists; then a line says how many more.
+    /// The most rows a view lists (M29-00d: Cameras, Lenses); then a line says how many more.
     public static let groupLimit = 500
 
-    /// All found: cameras, most photos first (equals by the name shown), at most `groupLimit`.
+    /// The Cameras view: every camera, most photos first (equals by the name shown), at most `groupLimit`.
     public let cameras: [Row]
-    /// All found: lenses, as cameras.
+    /// The Lenses view: every lens but a phone's or tablet's own, as cameras.
     public let lenses: [Row]
     /// Past `groupLimit`: how many more cameras and lenses.
     public let camerasBeyond: Int
@@ -356,7 +370,7 @@ public struct GearList: Sendable, Hashable {
     /// The source has no camera or lens at all: the screen's usual empty state.
     public var isEmpty: Bool { cameras.isEmpty && lenses.isEmpty }
 
-    /// The screen opens on Mine when something is ticked, else on All found.
+    /// The screen opens on Mine when something is ticked, else on Cameras (M29-00d).
     public var opensOnMine: Bool { anyTicked }
 
     /// A row of this list, by its mark.

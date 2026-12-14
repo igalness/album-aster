@@ -47,23 +47,23 @@ extension ScreenRenderer {
                 model.setSmallerOpen(open, for: model.selected)
                 let name = "smaller/\(index + 1)-\(id)-\(open ? "open" : "closed")"
                 log(name, model)
-                add(name, StatisticsView(model: model, scrolls: false, listAtEnd: !open, listAtSmaller: open))
+                add(name, StatisticsView(model: model, scrolls: false, listAtEnd: !open))
             }
         }
         let camerasByLens = await make("cameras", nil, .pie)
         await camerasByLens.applySplit(Split(id: "lensName")!, for: camerasByLens.selected)
         camerasByLens.setSmallerOpen(true, for: camerasByLens.selected)
         log("smaller/4-cameras-by-lens-open", camerasByLens)
-        add("smaller/4-cameras-by-lens-open", StatisticsView(model: camerasByLens, scrolls: false, listAtSmaller: true))
+        add("smaller/4-cameras-by-lens-open", StatisticsView(model: camerasByLens, scrolls: false))
         let lensesOverTime = await make("lenses", nil, .overTime)
         lensesOverTime.setSmallerOpen(true, for: lensesOverTime.selected)
         log("smaller/5-lenses-over-time-open", lensesOverTime)
-        add("smaller/5-lenses-over-time-open", StatisticsView(model: lensesOverTime, scrolls: false, listAtSmaller: true))
+        add("smaller/5-lenses-over-time-open", StatisticsView(model: lensesOverTime, scrolls: false))
         // Hover: a row the chart folds lights the chart's "Smaller items".
         let hovered = await make("lenses", nil, .pie)
         hovered.setSmallerOpen(true, for: hovered.selected)
         hovered.hoveredKey = hovered.summary(for: hovered.selected)?.smallerRows.first?.key
-        add("smaller/6-lenses-opened-row-hovered", StatisticsView(model: hovered, scrolls: false, listAtSmaller: true))
+        add("smaller/6-lenses-opened-row-hovered", StatisticsView(model: hovered, scrolls: false))
 
         // My gear, on the sample with today fixed at 7 December 2026: the strip with nine names,
         // All found with nothing ticked, Mine with a pick, and each case with no pick.
@@ -91,7 +91,7 @@ extension ScreenRenderer {
             let xf23 = GearMark(kind: .lens, name: "XF23mmF2 R WR"), iPhone = GearMark(kind: .camera, name: "Apple · iPhone 13")
             await gear("1-all-found-nothing-ticked", ticks: [])
             await gear("2-mine-with-a-pick", ticks: [xt3, rx100, xf23, iPhone])
-            await gear("3-all-found-ticked", ticks: [xt3, rx100, xf23, iPhone], view: .all)
+            await gear("3-all-found-ticked", ticks: [xt3, rx100, xf23, iPhone], view: .cameras)
             // Everything ticked used in the last 30 days: today a week after the X-T3's last photo.
             let uses = (try? Statistics(store: sample.store).gearUse(filters: FilterSet(sourceIds: [id]), today: renderToday)) ?? []
             if let last = uses.first(where: { $0.kind == .camera && $0.name == xt3.name })?.last {

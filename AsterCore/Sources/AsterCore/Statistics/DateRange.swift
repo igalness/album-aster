@@ -148,6 +148,16 @@ public struct MonthHistogram: Sendable, Hashable {
 
     public func count(_ month: Month) -> Int { counts[month] ?? 0 }
 
+    /// M29-00g: the photos inside `range`, as the band counts them (every dated photo of the
+    /// histogram's sources and kinds whose month is in the range, whatever the lens): the months
+    /// the range's SQL condition takes, added up. The same number as the band's own query,
+    /// without running it on every tick of a drag.
+    public func photos(in range: DateRange) -> Int {
+        let bounds = range.condition().arguments
+        guard bounds.count == 2, let first = Month(key: bounds[0]), let last = Month(key: bounds[1]) else { return 0 }
+        return counts.reduce(0) { $0 + ($1.key >= first && $1.key <= last ? $1.value : 0) }
+    }
+
     public var isEmpty: Bool { start == nil }
 }
 

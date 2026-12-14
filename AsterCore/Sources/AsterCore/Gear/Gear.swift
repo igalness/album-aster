@@ -434,6 +434,19 @@ public enum TakeOut: Sendable, Hashable {
         }
     }
 
+    /// M29-02: Another's step in `new`, the candidates after a tick or an untick, given the
+    /// candidate `old` showed at `step`: the same gear wherever the new order puts it, so ticking
+    /// never changes the pick; if it was unticked (or is no longer a candidate), the next one
+    /// Another would have shown that still is, coming round; with no pick before, the first.
+    public static func step(from old: Pick?, at step: Int, to new: Pick) -> Int {
+        guard let old else { return 0 }
+        let index = Dictionary(new.candidates.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for offset in 0..<old.candidates.count {
+            if let found = index[old.candidate(at: step + offset).id] { return found }
+        }
+        return 0
+    }
+
     /// The panel's line where there is no pick, word for word; `nil` for a pick and for the
     /// empty state, which the screen draws as every screen does.
     public var message: String? {

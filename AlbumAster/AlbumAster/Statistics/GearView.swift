@@ -60,6 +60,9 @@ private struct GearListColumn: View {
         }
     }
 
+    /// M29-02: the pick showing on the panel; its row's name is in the accent.
+    private var pickId: String? { gear.pick?.id }
+
     private var rows: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(gear.sections) { section in
@@ -73,7 +76,7 @@ private struct GearListColumn: View {
                 }
                 ForEach(section.ids, id: \.self) { id in
                     if let row = gear.row(id: id) {
-                        GearRow(row: row, lensBrand: lensBrands[row.name], today: gear.today) { gear.toggle(row) }
+                        GearRow(row: row, lensBrand: lensBrands[row.name], today: gear.today, isPick: row.id == pickId) { gear.toggle(row) }
                     }
                 }
                 if section.beyond > 0 {
@@ -119,8 +122,12 @@ private struct GearRow: View {
     let row: GearList.Row
     let lensBrand: String?
     let today: Day
+    /// M29-02: today's pick (at Another's step): its name in the accent, as the strip marks
+    /// the chosen place.
+    var isPick = false
     let toggle: () -> Void
     @State private var hovered = false
+    @Environment(\.accentColors) private var accent
 
     var body: some View {
         Button(action: toggle) {
@@ -129,6 +136,7 @@ private struct GearRow: View {
                 GearIcon(row: row, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.label).displayText(20).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(isPick ? accent.accent : Theme.ink)
                     if let second = secondLine {
                         Text(second).font(Typography.body(12)).foregroundStyle(Theme.inkSecondary).lineLimit(1)
                     }

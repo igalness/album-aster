@@ -169,10 +169,19 @@ final class GearModel {
     func row(id: String) -> GearList.Row? { list?.row(id: id) }
 
     /// Ticks or unticks a row, written to the settings at once. No row moves or goes.
+    /// M29-02: the pick stays what it is, except that unticking the pick itself moves it on.
     func toggle(_ row: GearList.Row) {
+        let before = currentPick
+        let step = step
         owned.set(row.mark, owned: !owned.contains(row.mark))
         memory.save(owned)
         rebuild()
+        if let now = currentPick { self.step = TakeOut.step(from: before, at: step, to: now) }
+    }
+
+    private var currentPick: TakeOut.Pick? {
+        guard case .pick(let pick) = takeOut else { return nil }
+        return pick
     }
 
     private func reloadTicks() {

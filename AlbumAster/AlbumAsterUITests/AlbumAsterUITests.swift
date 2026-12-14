@@ -1154,11 +1154,11 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(waitFor { self.element("gear.view.lenses").isSelected }, "Lenses is not showing")
         XCTAssertTrue(waitFor { self.gearRows() == 3 }, "Lenses lists \(gearRows()) rows, not 3 (no phone lens)")
         tick("XF23mmF2 R WR")
-        // The pick: the RX100 III, last used in 2019.
+        // The pick: M29-02, ticking never changes it, so it is the X-T3, the first ticked.
         let pick = element("gear.pick")
         XCTAssertTrue(pick.waitForExistence(timeout: 5), "no pick")
-        // The panel is one static text, its words in its value.
-        XCTAssertTrue(Self.text(pick).contains("DSC-RX100M3"), "the pick reads \(Self.text(pick))")
+        // The panel is one element, its words in its label.
+        XCTAssertTrue(Self.text(pick).contains("X-T3"), "the pick reads \(Self.text(pick))")
         element("gear.view.mine").click()
         app.buttons["back"].hover()
         XCTAssertTrue(waitFor { self.gearRows() == 3 }, "Mine lists \(gearRows()) rows")
@@ -1174,6 +1174,50 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].hover()
         XCTAssertTrue(waitFor { self.element("gear.view.mine").isSelected }, "My gear did not open on Mine with ticks")
         XCTAssertTrue(waitFor { self.gearRows() == 3 }, "the ticks were not kept: Mine lists \(gearRows()) rows")
+        // Opened again, the pick is the first: the RX100 III, last used in 2019.
+        XCTAssertTrue(waitFor { Self.text(self.element("gear.pick")).contains("DSC-RX100M3") }, "after a relaunch the pick reads \(Self.text(element("gear.pick")))")
+        app.buttons["back"].click()
+    }
+
+    /// M29-06: the pick's row is marked (it reads "today's pick"; drawn in the accent), the mark
+    /// moves with Another, and the panel names "mostly" where the sample has one. Ticks only in
+    /// this run's isolated settings.
+    @MainActor func testThePickIsMarkedAndMovesWithAnother() {
+        app.terminate()
+        app.launchArguments = ["-isolated", "-today", "2026-12-07"]
+        app.launch()
+        openSample("cameras")
+        chooseInViewMenu("My gear")
+        XCTAssertTrue(element("gear.view.cameras").waitForExistence(timeout: 10))
+        func tick(_ name: String) {
+            gearRow(name).click()
+            app.buttons["back"].hover()
+            XCTAssertTrue(waitFor { (self.gearRow(name).value as? String)?.lowercased() == "ticked" }, "\(name) is not ticked")
+        }
+        // The RX100 III first: it is the pick, and ticking the others keeps it (M29-02).
+        for name in ["DSC-RX100M3", "X-T3"] { tick(name) }
+        element("gear.view.lenses").click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(waitFor { self.element("gear.view.lenses").isSelected })
+        tick("XF23mmF2 R WR")
+        element("gear.view.mine").click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(waitFor { self.gearRows() == 3 }, "Mine lists \(gearRows()) rows")
+        let marked = app.descendants(matching: .any).matching(identifier: "gear.row").matching(NSPredicate(format: "label ENDSWITH %@", "today's pick"))
+        let pick = element("gear.pick")
+        XCTAssertTrue(waitFor { marked.count == 1 && Self.text(marked.firstMatch).contains("DSC-RX100M3") },
+                      "the RX100 III's row is not the one marked (\(marked.allElementsBoundByIndex.map(\.label)))")
+        XCTAssertTrue(Self.text(pick).contains("DSC-RX100M3"), "the panel reads \(Self.text(pick))")
+        // Another: the mark moves to the pick now showing, the XF23, which is mostly on the X-T3.
+        let another = element("gear.another")
+        XCTAssertTrue(another.label.lowercased().hasPrefix("another, 1 of 3"), "Another reads \(another.label)")
+        another.click()
+        app.buttons["back"].hover()
+        XCTAssertTrue(waitFor { Self.text(pick).contains("XF23mmF2 R WR") }, "Another did not step on: \(Self.text(pick))")
+        XCTAssertTrue(waitFor { marked.count == 1 && Self.text(marked.firstMatch).contains("XF23mmF2 R WR") },
+                      "the mark did not move with Another (\(marked.allElementsBoundByIndex.map(\.label)))")
+        XCTAssertTrue(Self.text(pick).contains("mostly on Fujifilm X-T3"), "the panel does not name mostly: \(Self.text(pick))")
+        XCTAssertTrue(another.label.lowercased().hasPrefix("another, 2 of 3"), "Another reads \(another.label)")
         app.buttons["back"].click()
     }
 

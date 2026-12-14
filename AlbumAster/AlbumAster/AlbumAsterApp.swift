@@ -285,6 +285,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M29-05: My gear's speed on the large invented store.
+        if arguments.contains("-timeGear"), LaunchEnvironment.isolated {
+            Task { @MainActor [store = library.store] in
+                FileHandle.standardError.write(Data("Album Aster: My gear\n\(await GearTiming.run(store: store))\n".utf8))
+                exit(0)
+            }
+            return
+        }
         // M29-00g: one range tick cut into its steps, and the count on its own.
         if arguments.contains("-timeTickParts"), LaunchEnvironment.isolated {
             Task { @MainActor [store = library.store] in

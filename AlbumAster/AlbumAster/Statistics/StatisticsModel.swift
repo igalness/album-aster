@@ -453,7 +453,11 @@ final class StatisticsModel {
     /// Each count is `countSplit`'s own query, so choosing one then gives exactly what
     /// counting it on demand gives.
     func countAhead() {
-        guard countsAhead, isOnScreen, !dragging, !fullLoadRunning, !isPartial, !scanInProgress, aheadTask == nil else { return }
+        guard countsAhead, isOnScreen, !dragging, !fullLoadRunning, !isPartial, !scanInProgress else { return }
+        // M29-03: My gear, counted once for the sources (its range and statistic play no part),
+        // so the tab draws at once.
+        if !groups.isEmpty { gear.countAhead(filters: filters) }
+        guard aheadTask == nil else { return }
         let statistic = selected
         guard groups[statistic.id] != nil, countedBy[statistic.id] != nil, !staleForRange.contains(statistic.id) else { return }
         // A chosen split still being counted is the chart being drawn: its count calls this when it lands.
@@ -707,7 +711,8 @@ final class StatisticsModel {
         let ids = await Task.detached { Self.sources(store: store, sourceId: sourceId) }.value
         guard mine == serial else { return }
         filters.sourceIds = ids
-        // M28-04: a scan or a source changed what My gear counts; it counts again on opening.
+        // M28-04: a scan or a source changed what My gear counts. M29-03: what it shows stays
+        // until it is counted again, ahead at the end of this load or on opening the tab.
         if !rangeOnly { gear.sourcesChanged() }
         let filters = filters, chosen = chosenRange
         let first = selected
@@ -1456,6 +1461,8 @@ final class StatisticsModel {
             sourceCount = result.sourceCount
             histogram = result.histogram
         }
+        // M29-03: My gear showing refreshes the way lists do: new numbers, no row moving.
+        if showsGear { await gear.refresh(filters: self.filters) }
     }
 
     private struct Refreshed: Sendable {

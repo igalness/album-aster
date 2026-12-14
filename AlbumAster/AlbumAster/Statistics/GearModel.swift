@@ -112,24 +112,86 @@ final class GearModel {
         return nil
     }
 
-    /// Counts the gear of `filters`' sources (its date range plays no part) unless counted for
-    /// them already, then puts the list in order as on opening the tab.
+    /// M29-03: the count running, for which sources, and a number that only its own landing has.
+    @ObservationIgnored private var counting: Task<Void, Never>?
+    @ObservationIgnored private var countingSources: Set<Int64>?
+    @ObservationIgnored private var countSerial = 0
+    /// A scan changed the sources since the last count: what is shown stays until the next lands.
+    @ObservationIgnored private var stale = false
+
+    private struct Counted: Sendable {
+        let uses: [GearUse]
+        let panel: GearPanelCounts?
+    }
+
+    /// M29-03: counts the gear of `filters`' sources ahead (when the statistics screen opens and
+    /// when the sources change, with the screen's other counts), unless it is counted or counting.
+    func countAhead(filters: FilterSet) {
+        _ = count(filters, priority: .utility)
+    }
+
+    /// The count for `filters`' sources: `nil` when it is counted already, else the one running,
+    /// started if need be. The date range and lens play no part.
+    private func count(_ filters: FilterSet, priority: TaskPriority) -> Task<Void, Never>? {
+        if uses != nil, !stale, countedSources == filters.sourceIds { return nil }
+        if let counting, countingSources == filters.sourceIds { return counting }
+        counting?.cancel()
+        countSerial += 1
+        let mine = countSerial, store = store, today = today, sources = filters.sourceIds
+        var counted = filters
+        counted.dateRange = nil
+        counted.lens = nil
+        let task = Task.detached(priority: priority) { [weak self] in
+            let statistics = Statistics(store: store)
+            guard let uses = try? statistics.gearUse(filters: counted, today: today), !Task.isCancelled else { return }
+            let panel = try? await statistics.cancellableGearPanelCounts(filters: counted)
+            guard !Task.isCancelled else { return }
+            await self?.land(Counted(uses: uses, panel: panel), sources: sources, serial: mine)
+        }
+        counting = task
+        countingSources = sources
+        #if DEBUG
+        countsStarted += 1
+        #endif
+        return task
+    }
+
+    #if DEBUG
+    /// For `-checkCountAhead`: counts started, and whether the sources' count is in and current.
+    @ObservationIgnored private(set) var countsStarted = 0
+    var countedAhead: Bool { uses != nil && !stale && counting == nil }
+    #endif
+
+    /// A count lands: the numbers and last use are new, ticks are kept, and no row moves: gear new
+    /// to a view is put at its end. The pick stays, unless its gear is no longer a candidate.
+    private func land(_ counted: Counted, sources: Set<Int64>?, serial: Int) {
+        guard serial == countSerial else { return }
+        counting = nil
+        countingSources = nil
+        let before = currentPick, step = step
+        uses = counted.uses
+        panelCounts = counted.panel
+        countedSources = sources
+        stale = false
+        owned = memory.load()
+        list = GearList(uses: counted.uses, owned: owned)
+        self.step = currentPick.map { TakeOut.step(from: before, at: step, to: $0) } ?? 0
+        guard !sections.isEmpty else { return }
+        let fresh = ordered()
+        sections = fresh.map { section in
+            guard let shown = sections.first(where: { $0.id == section.id }) else { return section }
+            let kept = Set(shown.ids)
+            return Section(title: section.title, count: section.count, ids: shown.ids + section.ids.filter { !kept.contains($0) },
+                           beyond: section.beyond)
+        }
+    }
+
+    /// Counts the gear of `filters`' sources unless counted for them already (waiting for a count
+    /// ahead still running rather than starting another), then puts the list in order as on
+    /// opening the tab.
     func open(filters: FilterSet) async {
-        if uses == nil || countedSources != filters.sourceIds {
-            let store = store
-            var counted = filters
-            counted.dateRange = nil
-            counted.lens = nil
-            let today = today
-            let (uses, panel) = await Task.detached(priority: .userInitiated) {
-                let statistics = Statistics(store: store)
-                return ((try? statistics.gearUse(filters: counted, today: today)) ?? [], try? statistics.gearPanelCounts(filters: counted))
-            }.value
-            self.uses = uses
-            panelCounts = panel
-            countedSources = filters.sourceIds
-            owned = memory.load()
-            list = GearList(uses: uses, owned: owned)
+        if let running = count(filters, priority: .userInitiated) {
+            await running.value
         } else {
             // Ticks made under another source are the same ticks.
             reloadTicks()
@@ -141,11 +203,19 @@ final class GearModel {
         arrange()
     }
 
-    /// A scan changed the source: count again when the tab opens next.
+    /// A scan changed the sources: what was counted is shown until the count again lands.
     func sourcesChanged() {
-        uses = nil
-        panelCounts = nil
-        countedSources = nil
+        stale = true
+        counting?.cancel()
+        counting = nil
+        countingSources = nil
+        countSerial += 1
+    }
+
+    /// M29-03: during a scan, while the tab shows, counted again the way lists refresh.
+    func refresh(filters: FilterSet) async {
+        if counting == nil { stale = true }
+        await count(filters, priority: .userInitiated)?.value
     }
 
     /// Mine, Cameras or Lenses, put in order now.
@@ -154,15 +224,18 @@ final class GearModel {
         arrange()
     }
 
-    private func arrange() {
-        guard let list else { sections = []; return }
+    private func arrange() { sections = ordered() }
+
+    /// The view's rows in the list's own order.
+    private func ordered() -> [Section] {
+        guard let list else { return [] }
         switch view {
         case .cameras:
-            sections = [Section(title: "Cameras", count: list.cameras.count + list.camerasBeyond, ids: list.cameras.map(\.id), beyond: list.camerasBeyond)]
+            return [Section(title: "Cameras", count: list.cameras.count + list.camerasBeyond, ids: list.cameras.map(\.id), beyond: list.camerasBeyond)]
         case .lenses:
-            sections = [Section(title: "Lenses", count: list.lenses.count + list.lensesBeyond, ids: list.lenses.map(\.id), beyond: list.lensesBeyond)]
+            return [Section(title: "Lenses", count: list.lenses.count + list.lensesBeyond, ids: list.lenses.map(\.id), beyond: list.lensesBeyond)]
         case .mine:
-            sections = [Section(title: nil, count: list.mine.count, ids: list.mine.map(\.id), beyond: 0)]
+            return [Section(title: nil, count: list.mine.count, ids: list.mine.map(\.id), beyond: 0)]
         }
     }
 

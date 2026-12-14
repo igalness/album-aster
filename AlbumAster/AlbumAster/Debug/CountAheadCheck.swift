@@ -138,6 +138,37 @@ enum CountAheadCheck {
         model.isOnScreen = false
         check(model.aheadCount(of: lens) == nil && model.aheadOverTimeCount() == nil, "off screen: discarded")
 
+        // M29-03: My gear, counted ahead with the screen's other counts, exactly as on demand, so
+        // opening the tab counts nothing; refreshed during a scan with no row moving.
+        for (sourceId, name) in [(sampleId as Int64?, "sample"), (nil, "all sources")] {
+            defaults.removePersistentDomain(forName: suite)
+            let model = StatisticsModel(store: library.store, sourceId: sourceId, sourceName: name, selected: cameras, defaults: defaults)
+            await model.load()
+            check(model.gear.countsStarted == 0, "\(name) gear: a model not on screen counts nothing ahead")
+            model.isOnScreen = true
+            check(await waitUntil { model.gear.countedAhead }, "\(name) gear: counted ahead")
+            var plain = model.filters
+            plain.dateRange = nil
+            plain.lens = nil
+            let statistics = Statistics(store: library.store)
+            check(model.gear.uses == (try? statistics.gearUse(filters: plain, today: model.gear.today)), "\(name) gear: counted ahead = on demand")
+            check(model.gear.panelCounts == (try? statistics.gearPanelCounts(filters: plain)), "\(name) gear: years and mostly counted ahead = on demand")
+            // A range changes nothing My gear counts: nothing is counted again.
+            if let end = model.histogram.end {
+                let range = DateRange(first: end.advanced(by: -20), last: end)
+                model.setRange(range, final: true)
+                let counted = await waitUntil { model.countedRange?.first == range.first && model.aheadFinished }
+                check(counted, "\(name) gear: a range let go is counted (\(String(describing: model.countedRange)) for \(range), ahead \(model.aheadFinished))")
+            }
+            let started = model.gear.countsStarted
+            model.showsGear = true
+            await model.gear.open(filters: model.filters)
+            check(model.gear.countsStarted == started && started == 1, "\(name) gear: opening the tab counts nothing (\(model.gear.countsStarted) counts)")
+            check(!model.gear.sections.isEmpty && model.gear.takeOut != nil, "\(name) gear: drawn at once")
+            model.isOnScreen = false
+        }
+        await checkGearRefresh(check: check, defaults: defaults, suite: suite)
+
         // M21-00c: a stored split.lenses of "brand" is ignored, like any split a statistic no longer allows.
         defaults.removePersistentDomain(forName: suite)
         defaults.set("brand", forKey: "split.lenses")
@@ -149,6 +180,69 @@ enum CountAheadCheck {
         check(stored.shownStyle(for: lenses) == .pie, "Lenses by Brand, stored: the remembered pie")
         check(stored.shareCard().map { !$0.context.contains("SPLIT BY") } == true, "Lenses by Brand, stored: a plain card")
         return failures
+    }
+
+    /// M29-03: a scan adds photos while My gear shows: the numbers and last use are new, ticks are
+    /// kept, no row moves and new gear comes at the end; opening the tab again puts it in order.
+    /// On a throwaway in-memory store, ticks in the check's own settings.
+    private static func checkGearRefresh(check: (Bool, String) -> Void, defaults: UserDefaults, suite: String) async {
+        defaults.removePersistentDomain(forName: suite)
+        func waitUntil(_ seconds: Double, _ done: () -> Bool) async -> Bool {
+            let end = ContinuousClock.now + .seconds(seconds)
+            while !done() {
+                if ContinuousClock.now > end { return false }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+            return true
+        }
+        func photos(_ prefix: String, _ count: Int, model: String, date: String) -> [MediaItem] {
+            (0..<count).map { index in
+                var item = MediaItem(sourceItemId: "\(prefix)-\(index)", kind: .photo)
+                item.captureDate = date
+                item.makeRaw = "FUJIFILM"
+                item.modelRaw = model
+                return item
+            }
+        }
+        guard let store = try? MediaStore.inMemory(),
+              (try? store.importSource(ScreenRenderer.ListedSource(location: "gear-one",
+                  items: photos("a", 30, model: "X-T3", date: "2019-05-01T10:00:00") + photos("b", 20, model: "X-E1", date: "2015-05-01T10:00:00")
+                         + photos("c", 10, model: "X100V", date: "2021-05-01T10:00:00")))) != nil else {
+            return check(false, "gear refresh: a store")
+        }
+        let model = StatisticsModel(store: store, sourceId: nil, sourceName: "listed", selected: Statistic.standard[1], defaults: defaults)
+        model.isOnScreen = true
+        await model.load()
+        guard await waitUntil(30, { model.gear.countedAhead }) else { return check(false, "gear refresh: counted ahead") }
+        model.showsGear = true
+        await model.gear.open(filters: model.filters)
+        let xe1 = GearMark(kind: .camera, name: "Fujifilm · X-E1")
+        if let row = model.gear.list?.row(xe1) { model.gear.toggle(row) }
+        model.gear.show(.cameras)
+        let before = model.gear.sections.first?.ids ?? []
+        check(before.count == 3, "gear refresh: three cameras (\(before.count))")
+        // A scan: the X-E1 used again, more than any other, and a camera new to the source.
+        _ = try? store.importSource(ScreenRenderer.ListedSource(location: "gear-two",
+            items: photos("d", 40, model: "X-E1", date: "2024-05-01T10:00:00") + photos("e", 50, model: "X-H2", date: "2023-05-01T10:00:00")))
+        await model.refreshLive()
+        let during = model.gear.sections.first?.ids ?? []
+        let xe1Row = model.gear.list?.row(xe1)
+        check(Array(during.prefix(before.count)) == before, "gear refresh during a scan: no row moves")
+        check(during.count == 4 && model.gear.row(id: during[3])?.name == "Fujifilm · X-H2", "gear refresh during a scan: the new camera at the end")
+        check(xe1Row?.photos == 60 && xe1Row?.last == Day(key: "2024-05-01") && xe1Row?.ticked == true,
+              "gear refresh during a scan: new numbers and last use, the tick kept")
+        // The scan ends: the full reload counts again, still with no row moving.
+        await model.load()
+        check(await waitUntil(30, { model.gear.countedAhead }), "gear refresh at the scan's end: counted again")
+        check(model.gear.sections.first?.ids == during, "gear refresh at the scan's end: no row moves")
+        // Opening the tab again, or changing the switch, puts the order right: most photos first.
+        await model.gear.open(filters: model.filters)
+        model.gear.show(.cameras)
+        check(model.gear.sections.first.map { $0.ids.compactMap { model.gear.row(id: $0)?.label } } == ["X-E1", "X-H2", "X-T3", "X100V"],
+              "gear refresh: in order again on opening")
+        check(OwnedGearMemory(defaults: defaults).load().contains(xe1), "gear refresh: the tick is kept in the settings")
+        model.isOnScreen = false
+        defaults.removePersistentDomain(forName: suite)
     }
 }
 #endif

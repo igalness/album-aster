@@ -598,6 +598,24 @@ private func day(_ key: String) -> Day { Day(key: key)! }
         #expect(row("85.0 mm f/1.8").mostly(in: counts) == nil)
     }
 
+    /// M29-04: what VoiceOver reads for a row (its value says ticked or not) and for Another.
+    @Test func theSpokenWords() throws {
+        let camera = GearList.Row(kind: .camera, name: "Fujifilm · X-T5", label: "X-T5", photos: 2310, first: day("2019-04-02"),
+                                  last: day("2025-10-01"), ticked: true, isPhoneOrTablet: false)
+        #expect(camera.spoken(lensBrand: nil, today: today, isPick: false)
+                == "X-T5, camera, Fujifilm · mirrorless, \(2310.formatted()) photos, last used 14 months ago")
+        #expect(camera.spoken(lensBrand: nil, today: today, isPick: true)
+                == "X-T5, camera, Fujifilm · mirrorless, \(2310.formatted()) photos, last used 14 months ago, today's pick")
+        let lens = GearList.Row(kind: .lens, name: "85.0 mm f/1.8", label: "85.0 mm f/1.8", photos: 1, first: nil, last: nil,
+                                ticked: false, isPhoneOrTablet: false)
+        #expect(lens.spoken(lensBrand: "Nikon", today: today, isPick: false) == "85.0 mm f/1.8, lens, On Nikon cameras, 1 photo, no dated photo")
+        #expect(lens.spoken(lensBrand: nil, today: today, isPick: false) == "85.0 mm f/1.8, lens, 1 photo, no dated photo")
+        #expect(camera.tickedValue == "ticked" && lens.tickedValue == "not ticked")
+        // Another names where it is.
+        let pick = TakeOut.Pick(candidates: [camera, lens, camera, lens, camera, lens])
+        #expect(pick.another(at: 1) == "Another, 2 of 6")
+    }
+
     /// The facts line's first part, and the panel's whole line: "5,590 photos since 2001 · mostly with …".
     @Test func theFactsLine() throws {
         let one = GearList.Row(kind: .camera, name: "Fujifilm · X-T5", label: "X-T5", photos: 1, first: day("2019-04-02"),

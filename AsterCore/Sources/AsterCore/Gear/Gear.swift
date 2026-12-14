@@ -428,6 +428,8 @@ public enum TakeOut: Sendable, Hashable {
         public func candidate(at step: Int) -> GearList.Row { candidates[((step % candidates.count) + candidates.count) % candidates.count] }
         /// The step Another goes to.
         public func next(after step: Int) -> Int { (step + 1) % candidates.count }
+        /// M29-04: Another as VoiceOver reads it, "Another, 2 of 6".
+        public func another(at step: Int) -> String { "Another, \(position(at: step))" }
         /// "2 of 6", drawn in capitals.
         public func position(at step: Int) -> String {
             "\(((step % candidates.count) + candidates.count) % candidates.count + 1) of \(candidates.count)"
@@ -581,6 +583,16 @@ extension GearList.Row {
         let photos = photos == 1 ? "1 photo" : "\(photos.formatted()) photos"
         return firstYear.map { "\(photos) since \(String($0))" } ?? photos
     }
+
+    /// M29-04: what VoiceOver reads for its row: "X-T5, camera, Fujifilm · mirrorless, 2,310
+    /// photos, last used 14 months ago", then ", today's pick" for the pick showing. Ticked or
+    /// not is its value (`tickedValue`).
+    public func spoken(lensBrand: String?, today: Day, isPick: Bool) -> String {
+        [label, kind == .camera ? "camera" : "lens", secondLine(lensBrand: lensBrand), photos == 1 ? "1 photo" : "\(photos.formatted()) photos",
+         lastUsed(today: today).spoken, isPick ? "today's pick" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    public var tickedValue: String { ticked ? "ticked" : "not ticked" }
 
     /// The panel's facts line: "2,310 photos since 2019 · mostly with XF23mmF2 R WR".
     public func facts(mostly: GearPartner?) -> String {

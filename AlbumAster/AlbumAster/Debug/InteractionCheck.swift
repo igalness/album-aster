@@ -1192,7 +1192,8 @@ enum PressChecks {
         }
         press(C.element("gear.view.mine"))
         C.check(await C.wait(timeout: 3) { C.isSelected("gear.view.mine") }, "an accessibility press on Mine shows Mine")
-        func position() -> String? { C.element("gear.position").flatMap { $0.axLabel ?? $0.axValue } }
+        // M29-04: Another says where it is, "Another, 2 of 6".
+        func position() -> String? { C.element("gear.another").flatMap(\.axLabel).flatMap { $0.lowercased().contains(" of ") ? $0 : nil } }
         if await C.wait(timeout: 3, { position() != nil }) {
             let before = position()
             press(C.element("gear.another"))
@@ -1200,6 +1201,25 @@ enum PressChecks {
         } else {
             C.check(false, "six ticked cameras give a pick with Another and a count")
         }
+        // M29-04: what VoiceOver reads, and what Full Keyboard Access can reach: every row, each
+        // choice of the switch and Another are buttons; the panel is one element.
+        let buttons = C.elements().filter { node in
+            node.axIdentifier.map { $0 == "gear.row" || $0.hasPrefix("gear.view.") || $0 == "gear.another" } ?? false
+        }
+        C.check(buttons.count >= 5 && buttons.allSatisfy { $0.axRole == NSAccessibility.Role.button.rawValue },
+                "My gear's rows, switch and Another are buttons (\(buttons.map { "\($0.axIdentifier ?? "-") \($0.axRole ?? "-")" }))")
+        let first = row(0)
+        C.check(first.map { ($0.axLabel ?? "").contains(", camera, ") && ($0.axLabel ?? "").contains(" photo") && ($0.axLabel ?? "").contains("last used") } ?? false,
+                "a gear row reads its name, kind, photos and last use (\(first?.axLabel ?? "-"), \(first?.axValue ?? "-"))")
+        // (Drawn in capitals, and so read: VoiceOver reads "CHOSEN" as the word.)
+        C.check(C.element("gear.view.mine")?.axValue?.lowercased() == "chosen" && C.element("gear.view.cameras")?.axValue?.lowercased() == "not chosen",
+                "the switch says which is chosen (\(C.element("gear.view.mine")?.axValue ?? "-"))")
+        C.check(C.element("gear.another")?.axLabel?.lowercased().hasPrefix("another, ") == true, "Another says where it is (\(C.element("gear.another")?.axLabel ?? "-"))")
+        let pick = C.element("gear.pick")
+        C.check(pick?.axLabel?.hasPrefix("Take out today: ") == true && C.elements().filter { $0.axIdentifier == "gear.facts" || $0.axIdentifier == "gear.years" }.isEmpty,
+                "the panel is one element (\(pick?.axLabel ?? "-"))")
+        C.check(C.elements().contains { $0.axIdentifier == "gear.row" && ($0.axLabel ?? "").hasSuffix("today's pick") },
+                "the pick's row says it is today's pick")
         // Untick them again, through the rows.
         press(C.element("gear.view.cameras"))
         _ = await C.wait(timeout: 3) { C.isSelected("gear.view.cameras") }

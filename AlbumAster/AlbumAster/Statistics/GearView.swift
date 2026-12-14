@@ -108,6 +108,8 @@ private struct GearSwitch: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("gear.view.\(option.rawValue)")
                 .accessibilityAddTraits(on ? .isSelected : [])
+                // M29-04: each choice says whether it is the one chosen.
+                .accessibilityValue(on ? "chosen" : "not chosen")
             }
         }
         .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.ruleWidth))
@@ -156,9 +158,11 @@ private struct GearRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+        // M29-04: one element, the Button's own, so its press toggles the tick (M29-00c).
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(row.spoken(lensBrand: lensBrand, today: today, isPick: isPick))
         .accessibilityIdentifier("gear.row")
-        .accessibilityValue(row.ticked ? "ticked" : "not ticked")
+        .accessibilityValue(row.tickedValue)
     }
 
     private var secondLine: String? { row.secondLine(lensBrand: lensBrand) }
@@ -201,16 +205,18 @@ private struct TakeOutPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // M29-04: the panel reads as one element, its label starting "Take out today".
             Text("Take out today").labelText(12, tracking: 0.16).foregroundStyle(Theme.panelInkSecondary)
-                .accessibilityAddTraits(.isHeader)
+                .accessibilityHidden(true)
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             HStack(alignment: .bottom) {
-                Text(String(format: "%02d", StripPlace.gear.number)).font(Typography.display(44))
+                Text(String(format: "%02d", StripPlace.gear.number)).font(Typography.display(44)).accessibilityHidden(true)
                 Spacer()
                 if gear.pick != nil {
                     if let position = gear.position {
+                        // Another says where it is: the count is not read twice.
                         Text(position).labelText(12, weight: .regular, tracking: 0.12).foregroundStyle(Theme.panelInkSecondary)
-                            .accessibilityIdentifier("gear.position")
+                            .accessibilityHidden(true)
                     }
                     Button { gear.another() } label: {
                         Text("Another").labelText(12, tracking: 0.1)
@@ -221,6 +227,7 @@ private struct TakeOutPanel: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(gear.position == nil)
+                    .accessibilityLabel(gear.anotherSpoken ?? "Another")
                     .accessibilityIdentifier("gear.another")
                 }
             }
@@ -235,6 +242,7 @@ private struct TakeOutPanel: View {
         switch gear.takeOut {
         case nil:
             Text("Counting…").labelText().foregroundStyle(Theme.panelInkSecondary)
+                .accessibilityLabel("Take out today: counting")
         case .pick?:
             if let row = gear.pick { pickView(row) }
         case .noCameraDetails?:
@@ -266,7 +274,8 @@ private struct TakeOutPanel: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Take out today: \([row.label, row.secondLine(lensBrand: lensBrands[row.name])].compactMap { $0 }.joined(separator: ", ")), \(row.lastUsed(today: gear.today).spoken), \(row.facts(mostly: gear.mostly(for: row)))")
+        .accessibilityLabel("Take out today: \([row.label, row.secondLine(lensBrand: lensBrands[row.name])].compactMap { $0 }.joined(separator: ", ")), \(row.lastUsed(today: gear.today).spoken), \(row.facts(mostly: gear.mostly(for: row)))"
+                            + (gear.years(for: row).map { ", photos every year from \($0.first) to \($0.last)" } ?? ""))
         .accessibilityIdentifier("gear.pick")
     }
 
@@ -275,8 +284,10 @@ private struct TakeOutPanel: View {
             GlyphView(glyph: .crosshair, size: 44, lineWidth: 1.5, color: Theme.panelInkSecondary)
             Text(text).font(Typography.body(16)).foregroundStyle(Theme.panelInk)
                 .multilineTextAlignment(.center).frame(maxWidth: 360)
-                .accessibilityIdentifier("gear.message")
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Take out today: \(text)")
+        .accessibilityIdentifier("gear.message")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

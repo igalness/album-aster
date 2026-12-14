@@ -290,6 +290,12 @@ final class GearModel {
     /// The panel's years row for `row`; `nil` until counted, or with no dated photo.
     func years(for row: GearList.Row) -> GearYears? { panelCounts.flatMap { GearYears(row: row, counts: $0) } }
 
+    /// M29-04: "Another, 2 of 6".
+    var anotherSpoken: String? {
+        guard case .pick(let pick) = takeOut, pick.candidates.count > 1 else { return nil }
+        return pick.another(at: step)
+    }
+
     func another() {
         guard case .pick(let pick) = takeOut else { return }
         step = pick.next(after: step)

@@ -180,6 +180,11 @@ private struct TickBox: View {
 }
 
 /// The icon the Cameras or Lenses list draws for the gear.
+///
+/// M30-00d: a lens is the outline the list draws, with the camera glyphs' line weight at every
+/// size (1.4 in the glyph's 24-unit box, which `GlyphView` scales with the size). M28 scaled the
+/// weight by the size a second time, so at the panel's 112 points the lines ran together into
+/// a solid block.
 struct GearIcon: View {
     let row: GearList.Row
     let size: CGFloat
@@ -191,7 +196,7 @@ struct GearIcon: View {
             DeviceIcon(deviceClass: CleanUp.deviceClass(cameraKey: row.name), brand: CleanUp.splitCameraKey(row.name).brand,
                        size: size, color: color)
         case .lens:
-            GlyphView(glyph: Glyph.forLens(row.name, isPhone: false) ?? .prime, size: size, lineWidth: 1.4 * size / 28, color: color)
+            GlyphView(glyph: Glyph.forLens(row.name, isPhone: false) ?? .prime, size: size, lineWidth: 1.4, color: color)
         }
     }
 }

@@ -283,25 +283,49 @@ struct ScanProgressRow: View {
 
 /// The numbered strip of statistics across the top, and at its right end what the screen
 /// puts there (M25-03: the Saved list).
+///
+/// M30-00c: the strip chooses its step by arithmetic, not by a `ViewThatFits` that measured
+/// six steps of nine names on every layout of the screen. The nine names and SAVED's place are
+/// constants: each name is measured once (`StripMetrics`), and the first step whose total
+/// width fits what the strip has beside SAVED is the only one drawn. The strip's own width and
+/// SAVED's are read as they change; a range tick changes neither.
 struct StatisticStrip<Trailing: View>: View {
     @Binding var place: StripPlace
     @ViewBuilder var trailing: Trailing
     @Environment(\.accentColors) private var accent
+    /// The strip's width and SAVED's, as laid out; `nil` until first laid out.
+    @State private var stripWidth: CGFloat?
+    @State private var trailingWidth: CGFloat?
+
+    /// What the names have: the strip less the spacer's 14 points and SAVED, as the `HStack`
+    /// gives its first, higher-priority child.
+    private var available: CGFloat? {
+        guard let stripWidth, let trailingWidth else { return nil }
+        return stripWidth - StripMetrics.spacerMinimum - trailingWidth
+    }
 
     var body: some View {
+        let step = StripMetrics.step(fitting: available)
+        #if DEBUG
+        let _ = StripFit.drawnStep = step
+        #endif
         HStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                ForEach(Array(StripPlace.steps.enumerated()), id: \.offset) { index, step in
-                    names(step)
-                        #if DEBUG
-                        .onAppear { StripFit.drawnStep = index }
-                        #endif
-                }
-            }
-            .layoutPriority(1)
-            Spacer(minLength: 14)
+            names(StripPlace.steps[step])
+                .layoutPriority(1)
+            Spacer(minLength: StripMetrics.spacerMinimum)
             trailing.fixedSize()
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { trailingWidth = $0 }
         }
+        // The width the strip is offered, whatever the names drawn take: with both a minimum and
+        // a maximum, the frame always takes the width proposed to it, so a step drawn too wide
+        // (before the first measure, or as the window narrows) cannot make itself look as if it fits.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { stripWidth = $0 }
+        #if DEBUG
+        // `-onlyStripSteps`: the `ViewThatFits` this replaces, drawn unseen over the strip with
+        // the same proposal, so the check can compare the steps the two choose.
+        .overlay { if StripFit.comparing { reference } }
+        #endif
         .padding(.vertical, 10)
         .overlay(alignment: .top) { Rectangle().fill(Theme.ink).frame(height: Theme.ruleWidth) }
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.ink).frame(height: Theme.ruleWidth) }
@@ -315,16 +339,11 @@ struct StatisticStrip<Trailing: View>: View {
             ForEach(StripPlace.all) { item in
                 let on = item == place
                 Button { place = item } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(String(format: "%02d", item.number)).font(Typography.body(11, weight: .semibold))
-                        Text(step.short ? item.shortTitle : item.title).displayText(19).tracking(0.57)
-                    }
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundStyle(on ? accent.accent : Theme.ink)
-                    .frame(minHeight: Theme.minHitTarget)
-                    .overlay(alignment: .bottom) { if on { Rectangle().fill(accent.accent).frame(height: 3) } }
-                    .contentShape(Rectangle())
+                    StripLabel(number: item.number, title: step.short ? item.shortTitle : item.title)
+                        .foregroundStyle(on ? accent.accent : Theme.ink)
+                        .frame(minHeight: Theme.minHitTarget)
+                        .overlay(alignment: .bottom) { if on { Rectangle().fill(accent.accent).frame(height: 3) } }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
@@ -333,12 +352,82 @@ struct StatisticStrip<Trailing: View>: View {
         }
         .fixedSize()
     }
+
+    #if DEBUG
+    /// The strip as M28 and M29 drew it, for the check only: unseen, untouchable, not read.
+    private var reference: some View {
+        HStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array(StripPlace.steps.enumerated()), id: \.offset) { index, step in
+                    names(step)
+                        .onAppear { StripFit.referenceStep = index }
+                }
+            }
+            .layoutPriority(1)
+            Spacer(minLength: StripMetrics.spacerMinimum)
+            trailing.fixedSize()
+        }
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+    #endif
+}
+
+/// One name on the strip: its number and its title, at their own width.
+struct StripLabel: View {
+    let number: Int
+    let title: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(String(format: "%02d", number)).font(Typography.body(11, weight: .semibold))
+            Text(title).displayText(19).tracking(0.57)
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+}
+
+/// M30-00c: the widths of the strip's names, measured once, and the step that fits a width.
+/// The names and the type are constants, so nothing here is measured again; this is the one
+/// cache M30 allows, and the only one.
+@MainActor
+enum StripMetrics {
+    /// The spacer between the names and SAVED never goes below this.
+    static let spacerMinimum: CGFloat = 14
+
+    /// Each name's width, full and short, by place, measured by SwiftUI's own layout once.
+    private static let widths: [(full: CGFloat, short: CGFloat)] = StripPlace.all.map { place in
+        (measure(StripLabel(number: place.number, title: place.title)),
+         measure(StripLabel(number: place.number, title: place.shortTitle)))
+    }
+
+    private static func measure(_ label: StripLabel) -> CGFloat {
+        NSHostingController(rootView: label)
+            .sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)).width
+    }
+
+    /// Each step's total width: its names and the spaces between them.
+    static let stepWidths: [CGFloat] = StripPlace.steps.map { step in
+        widths.map { step.short ? $0.short : $0.full }.reduce(0, +) + step.spacing * CGFloat(widths.count - 1)
+    }
+
+    /// The first step whose names fit `available`, else the last, as `ViewThatFits` chose;
+    /// the first while the strip has not been laid out yet.
+    static func step(fitting available: CGFloat?) -> Int {
+        guard let available else { return 0 }
+        return stepWidths.firstIndex { $0 <= available } ?? StripPlace.steps.count - 1
+    }
 }
 
 #if DEBUG
-/// The step the strip last drew (M28-04), for the width check and the report.
+/// The step the strip last drew (M28-04), for the width check and the report; and (M30-00c)
+/// the step the old `ViewThatFits` chose, when `-onlyStripSteps` compares them.
 enum StripFit {
     nonisolated(unsafe) static var drawnStep = 0
+    nonisolated(unsafe) static var referenceStep: Int?
+    static let comparing = CommandLine.arguments.contains("-onlyStripSteps")
 }
 #endif
 

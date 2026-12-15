@@ -436,10 +436,15 @@ public enum TakeOut: Sendable, Hashable {
         }
     }
 
-    /// M29-02: Another's step in `new`, the candidates after a tick or an untick, given the
-    /// candidate `old` showed at `step`: the same gear wherever the new order puts it, so ticking
-    /// never changes the pick; if it was unticked (or is no longer a candidate), the next one
+    /// M30-00b: Another's step whenever the ticks change (a tick, an untick, the pick unticked):
+    /// the pick is the first candidate by the ranking again, and Another starts over at "1 of N".
+    public static let stepAfterTicksChange = 0
+
+    /// M29-03: Another's step in `new`, the candidates after a count lands with the same ticks (a
+    /// rescan, a refresh during a scan), given the candidate `old` showed at `step`: the same gear
+    /// wherever the new order puts it; if it was used and is no longer a candidate, the next one
     /// Another would have shown that still is, coming round; with no pick before, the first.
+    /// Not for a change of ticks: that starts over (`stepAfterTicksChange`).
     public static func step(from old: Pick?, at step: Int, to new: Pick) -> Int {
         guard let old else { return 0 }
         let index = Dictionary(new.candidates.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })

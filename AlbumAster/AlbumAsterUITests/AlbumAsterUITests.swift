@@ -1149,16 +1149,24 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         }
         for name in ["X-T3", "DSC-RX100M3"] { tick(name) }
         XCTAssertEqual(gearRows(), 4, "a tick moved or took away a row")
+        // M30-00b: the RX100 III (last used 2019) ranks before the X-T3, so ticking it makes it
+        // the pick, and Another starts over: "1 of 2".
+        XCTAssertTrue(waitFor { Self.text(self.element("gear.pick")).contains("DSC-RX100M3") },
+                      "after two ticks the pick reads \(Self.text(element("gear.pick")))")
+        XCTAssertTrue(waitFor { self.element("gear.another").label.lowercased().hasPrefix("another, 1 of 2") },
+                      "after two ticks Another reads \(element("gear.another").label)")
         element("gear.view.lenses").click()
         app.buttons["back"].hover()
         XCTAssertTrue(waitFor { self.element("gear.view.lenses").isSelected }, "Lenses is not showing")
         XCTAssertTrue(waitFor { self.gearRows() == 3 }, "Lenses lists \(gearRows()) rows, not 3 (no phone lens)")
         tick("XF23mmF2 R WR")
-        // The pick: M29-02, ticking never changes it, so it is the X-T3, the first ticked.
+        // The pick: M30-00b, whenever the ticks change it is the first candidate again, the RX100 III.
         let pick = element("gear.pick")
         XCTAssertTrue(pick.waitForExistence(timeout: 5), "no pick")
         // The panel is one element, its words in its label.
-        XCTAssertTrue(Self.text(pick).contains("X-T3"), "the pick reads \(Self.text(pick))")
+        XCTAssertTrue(waitFor { Self.text(pick).contains("DSC-RX100M3") }, "the pick reads \(Self.text(pick))")
+        XCTAssertTrue(waitFor { self.element("gear.another").label.lowercased().hasPrefix("another, 1 of 3") },
+                      "after the lens tick Another reads \(element("gear.another").label)")
         element("gear.view.mine").click()
         app.buttons["back"].hover()
         XCTAssertTrue(waitFor { self.gearRows() == 3 }, "Mine lists \(gearRows()) rows")
@@ -1194,7 +1202,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
             app.buttons["back"].hover()
             XCTAssertTrue(waitFor { (self.gearRow(name).value as? String)?.lowercased() == "ticked" }, "\(name) is not ticked")
         }
-        // The RX100 III first: it is the pick, and ticking the others keeps it (M29-02).
+        // The RX100 III ranks first, so it is the pick whatever order the ticks come in (M30-00b).
         for name in ["DSC-RX100M3", "X-T3"] { tick(name) }
         element("gear.view.lenses").click()
         app.buttons["back"].hover()

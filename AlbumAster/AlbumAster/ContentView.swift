@@ -63,6 +63,10 @@ struct ContentView: View {
             if case .statistics = screen { statistics?.isOnScreen = true } else { statistics?.isOnScreen = false }
         }
         .frame(minWidth: ContentView.minimumSize.width, minHeight: ContentView.minimumSize.height)
+        #if DEBUG
+        // M30-00a: an isolated run starts from a known window, and leaves no frame behind.
+        .isolatedWindowFrame()
+        #endif
         // M11-02: after a first Apple Photos scan with many originals in iCloud, offer the Photos library file.
         .sheet(item: Binding(get: { library.iCloudOffer }, set: { if $0 == nil { library.answerICloudOffer(.notNow) } }),
                onDismiss: { library.iCloudOfferClosed() }) { offer in

@@ -74,6 +74,11 @@ enum InteractionCheck {
             await ControlWidthChecks.run()
             return failures
         }
+        // M30-00c: `-onlyStripSteps` compares the strip's step by arithmetic with `ViewThatFits`'s.
+        if CommandLine.arguments.contains("-onlyStripSteps") {
+            await StripStepCheck.run()
+            return failures
+        }
         // M29-00c: `-onlyPressChecks` runs the accessibility press checks alone.
         if CommandLine.arguments.contains("-onlyPressChecks") {
             await PressChecks.run(library: library)

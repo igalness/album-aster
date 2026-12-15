@@ -289,41 +289,79 @@ private func day(_ key: String) -> Day { Day(key: key)! }
         #expect(tomorrow.candidates.contains { $0.name == "Fujifilm · X-S10" })
     }
 
-    /// M29-02: a tick or an untick keeps the pick showing, wherever the new order puts it, except
-    /// that unticking the pick itself moves on to the one Another would have shown next.
-    @Test func ticksKeepThePick() throws {
+    /// M30-00b: whenever the ticks change, the pick is the first candidate by the ranking again,
+    /// and Another starts over at "1 of N". Unticking the pick is one case of this.
+    @Test func ticksChangeThePick() throws {
+        // As on the real library: an X-T30 last used in 2023, a DMC-FZ35 last used in 2017.
         let (store, filters) = try store(
-            [photo("c", "2019-01-01T10:00:00", make: "NIKON CORPORATION", model: "NIKON D610")]
+            [photo("t", "2023-05-01T10:00:00", model: "X-T30")]
+            + [photo("z", "2017-08-01T10:00:00", make: "Panasonic", model: "DMC-FZ35")]
             + (0..<2).map { photo("b\($0)", "2025-06-01T12:00:00", model: "X100V") }
-            + (0..<4).map { photo("a\($0)", "2025-06-01T10:00:00", model: "X-T5") }
-            + [photo("e", "2016-01-01T10:00:00", model: "X-E1")]
+            + [photo("c", "2019-01-01T10:00:00", make: "NIKON CORPORATION", model: "NIKON D610")]
         )
         let uses = try Statistics(store: store).gearUse(filters: filters, today: today)
-        func pick(_ names: [String]) -> TakeOut.Pick? {
-            var owned = OwnedGear()
-            for name in names { owned.set(GearMark(kind: .camera, name: name), owned: true) }
+        var owned = OwnedGear()
+        func pick() -> TakeOut.Pick? {
             guard case .pick(let pick) = GearList(uses: uses, owned: owned).takeOut(today: today) else { return nil }
             return pick
         }
-        let three = pick(["Nikon · D610", "Fujifilm · X100V", "Fujifilm · X-T5"])!
+        func tick(_ name: String, _ on: Bool = true) { owned.set(GearMark(kind: .camera, name: name), owned: on) }
+        let start = TakeOut.stepAfterTicksChange
+        #expect(start == 0)
+        // Nothing ticked, then the X-T30: it is the pick, 1 of 1.
+        tick("Fujifilm · X-T30")
+        #expect(pick()?.candidate(at: start).name == "Fujifilm · X-T30" && pick()?.position(at: start) == "1 of 1")
+        // Then the DMC-FZ35, which ranks first: it is the pick, and the count reads 1 of 2.
+        tick("Panasonic · DMC-FZ35")
+        #expect(pick()?.candidates.map(\.name) == ["Panasonic · DMC-FZ35", "Fujifilm · X-T30"])
+        #expect(pick()?.candidate(at: start).name == "Panasonic · DMC-FZ35" && pick()?.position(at: start) == "1 of 2")
+        // A tick that ranks after the first: the first stays the pick, and the count starts over.
+        tick("Fujifilm · X100V")
+        #expect(pick()?.candidate(at: start).name == "Panasonic · DMC-FZ35" && pick()?.position(at: start) == "1 of 3")
+        // A tick that ranks between: still the first.
+        tick("Nikon · D610")
+        #expect(pick()?.candidates.map(\.name) == ["Panasonic · DMC-FZ35", "Nikon · D610", "Fujifilm · X-T30", "Fujifilm · X100V"])
+        #expect(pick()?.candidate(at: start).name == "Panasonic · DMC-FZ35" && pick()?.position(at: start) == "1 of 4")
+        // Unticking the pick: the first of the rest.
+        tick("Panasonic · DMC-FZ35", false)
+        #expect(pick()?.candidate(at: start).name == "Nikon · D610" && pick()?.position(at: start) == "1 of 3")
+        // Unticking one that is not the pick: still the first, 1 of 2.
+        tick("Fujifilm · X-T30", false)
+        #expect(pick()?.candidate(at: start).name == "Nikon · D610" && pick()?.position(at: start) == "1 of 2")
+    }
+
+    /// M29-03, kept: a count that lands (a rescan, a refresh during a scan) keeps the pick showing,
+    /// wherever the new order puts it; if its gear was used and is no longer a candidate, the one
+    /// Another would have shown next; with no pick before, the first. The ticks are the same.
+    @Test func aCountThatLandsKeepsThePick() throws {
+        let before = [photo("c", "2019-01-01T10:00:00", make: "NIKON CORPORATION", model: "NIKON D610")]
+            + (0..<2).map { photo("b\($0)", "2025-06-01T12:00:00", model: "X100V") }
+            + (0..<4).map { photo("a\($0)", "2025-06-01T10:00:00", model: "X-T5") }
+        var owned = OwnedGear()
+        for name in ["Nikon · D610", "Fujifilm · X100V", "Fujifilm · X-T5"] { owned.set(GearMark(kind: .camera, name: name), owned: true) }
+        func pick(_ items: [MediaItem]) throws -> TakeOut.Pick? {
+            let (counted, filters) = try self.store(items)
+            let uses = try Statistics(store: counted).gearUse(filters: filters, today: today)
+            guard case .pick(let pick) = GearList(uses: uses, owned: owned).takeOut(today: today) else { return nil }
+            return pick
+        }
+        let three = try pick(before)!
         #expect(three.candidates.map(\.name) == ["Nikon · D610", "Fujifilm · X100V", "Fujifilm · X-T5"])
-        // Showing the X100V (Another once). Ticking the X-E1, which ranks first, keeps the X100V.
-        let four = pick(["Nikon · D610", "Fujifilm · X100V", "Fujifilm · X-T5", "Fujifilm · X-E1"])!
-        let kept = TakeOut.step(from: three, at: 1, to: four)
-        #expect(four.candidate(at: kept).name == "Fujifilm · X100V" && four.position(at: kept) == "3 of 4")
-        // Unticking another (the D610) keeps it too.
-        let withoutD610 = pick(["Fujifilm · X100V", "Fujifilm · X-T5"])!
-        #expect(withoutD610.candidate(at: TakeOut.step(from: three, at: 1, to: withoutD610)).name == "Fujifilm · X100V")
-        // Unticking the X100V itself moves on to the X-T5, the one after it.
-        let withoutX100V = pick(["Nikon · D610", "Fujifilm · X-T5"])!
-        #expect(withoutX100V.candidate(at: TakeOut.step(from: three, at: 1, to: withoutX100V)).name == "Fujifilm · X-T5")
-        // The last one unticked comes round to the first.
-        let withoutXT5 = pick(["Nikon · D610", "Fujifilm · X100V"])!
-        #expect(withoutXT5.candidate(at: TakeOut.step(from: three, at: 2, to: withoutXT5)).name == "Nikon · D610")
+        // Showing the X100V (Another once). The D610 was used last week: the X100V is kept, now first.
+        let d610Used = try pick(before + [photo("c2", "2026-12-01T10:00:00", make: "NIKON CORPORATION", model: "NIKON D610")])!
+        let kept = TakeOut.step(from: three, at: 1, to: d610Used)
+        #expect(d610Used.candidate(at: kept).name == "Fujifilm · X100V" && d610Used.position(at: kept) == "1 of 2")
+        // Showing the first, the D610, a recount with more old photos keeps it.
+        let more = try pick(before + [photo("c3", "2018-01-01T10:00:00", make: "NIKON CORPORATION", model: "NIKON D610")])!
+        #expect(more.candidate(at: TakeOut.step(from: three, at: 0, to: more)).name == "Nikon · D610")
+        // The X100V itself used: on to the X-T5, the one after it.
+        let x100VUsed = try pick(before + [photo("b9", "2026-12-01T10:00:00", model: "X100V")])!
+        #expect(x100VUsed.candidate(at: TakeOut.step(from: three, at: 1, to: x100VUsed)).name == "Fujifilm · X-T5")
+        // The last one used comes round to the first.
+        let xt5Used = try pick(before + [photo("a9", "2026-12-01T10:00:00", model: "X-T5")])!
+        #expect(xt5Used.candidate(at: TakeOut.step(from: three, at: 2, to: xt5Used)).name == "Nikon · D610")
         // With no pick before, the first.
-        #expect(TakeOut.step(from: nil, at: 0, to: four) == 0)
-        // Showing the first, the first stays: a new tick that ranks before it does not take its place.
-        #expect(four.candidate(at: TakeOut.step(from: three, at: 0, to: four)).name == "Nikon · D610")
+        #expect(TakeOut.step(from: nil, at: 0, to: three) == 0)
     }
 
     /// The four cases with no pick, and the source with no camera details at all.

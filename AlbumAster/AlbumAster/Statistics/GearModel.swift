@@ -173,9 +173,12 @@ final class GearModel {
         panelCounts = counted.panel
         countedSources = sources
         stale = false
-        owned = memory.load()
+        // Ticks made meanwhile under another source are the same ticks: they start the pick over.
+        let stored = memory.load(), ticksChanged = stored != owned
+        owned = stored
         list = GearList(uses: counted.uses, owned: owned)
-        self.step = currentPick.map { TakeOut.step(from: before, at: step, to: $0) } ?? 0
+        self.step = ticksChanged ? TakeOut.stepAfterTicksChange
+            : currentPick.map { TakeOut.step(from: before, at: step, to: $0) } ?? 0
         guard !sections.isEmpty else { return }
         let fresh = ordered()
         sections = fresh.map { section in
@@ -242,14 +245,12 @@ final class GearModel {
     func row(id: String) -> GearList.Row? { list?.row(id: id) }
 
     /// Ticks or unticks a row, written to the settings at once. No row moves or goes.
-    /// M29-02: the pick stays what it is, except that unticking the pick itself moves it on.
+    /// M30-00b: the ticks changed, so the pick is the first candidate again and Another starts
+    /// over (`rebuild`).
     func toggle(_ row: GearList.Row) {
-        let before = currentPick
-        let step = step
         owned.set(row.mark, owned: !owned.contains(row.mark))
         memory.save(owned)
         rebuild()
-        if let now = currentPick { self.step = TakeOut.step(from: before, at: step, to: now) }
     }
 
     private var currentPick: TakeOut.Pick? {
@@ -264,10 +265,11 @@ final class GearModel {
         rebuild()
     }
 
+    /// The ticks changed: the list again, and the pick back to the first candidate.
     private func rebuild() {
         guard let uses else { return }
         list = GearList(uses: uses, owned: owned)
-        step = 0
+        step = TakeOut.stepAfterTicksChange
     }
 
     /// The panel: today's pick (at Another's step), or why there is none; `nil` until counted.

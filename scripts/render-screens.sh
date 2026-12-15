@@ -7,8 +7,10 @@
 # only, each at 2880 x 1800 and at the minimum window (minimum-window/): My gear
 # right after two ticks where the second ranks first, a prime lens pick and a
 # zoom lens pick (gear/); the strip with each of the nine places chosen, at the
-# minimum window only (strip/). Ticks are written only to each render's own
-# settings.
+# minimum window only (strip/); and the 1.4.0 store screenshots at 2880 x 1800
+# (store/): the thirteen of 1.3.0 under their names, 14-my-gear (Mine with a lens
+# pick, from the sample) and 15-smaller-items-open (Lenses opened, from the large
+# invented store). Ticks are written only to each render's own settings.
 #
 # With "m29" it renders M29's screens, each at 2880 x 1800 and at the minimum
 # window (minimum-window/), from in-memory stores only, today fixed at

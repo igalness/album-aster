@@ -514,7 +514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // `-renderScreens m29`: Smaller items opened the real way, and the rest of My gear.
             if arguments.contains("m29") { return await ScreenRenderer.m29Screens() }
             // `-renderScreens m30`: the pick after two ticks, prime and zoom lens picks, the strip with
-            // each place chosen.
+            // each place chosen, and the 1.4.0 store screenshots (M30-03).
             if arguments.contains("m30") { return await ScreenRenderer.m30Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }

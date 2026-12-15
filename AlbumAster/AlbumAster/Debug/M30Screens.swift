@@ -4,7 +4,7 @@ import AppKit
 import AsterCore
 import SwiftUI
 
-/// M30: the renders after the fixes. `-renderScreens m30`.
+/// M30: the renders after the fixes, and the 1.4.0 store screenshots. `-renderScreens m30`.
 /// Today fixed at 7 December 2026, in-memory stores only, each screen with defaults of its own.
 extension ScreenRenderer {
     static func m30Screens() async -> [Screen] {
@@ -64,6 +64,49 @@ extension ScreenRenderer {
             add("strip/\(place.number)-\(place.id)", StatisticsView(model: model, scrolls: false), sizes: [("minimum-window/", ContentView.minimumSize)])
         }
         note("strip step widths \(StripMetrics.stepWidths.map { String(format: "%.1f", $0) })")
+
+        // M30-03: the store screenshots.
+        screens += await store140Screens()
+        return screens
+    }
+
+    /// M30-03: the store screenshots of 1.4.0 at 2880 × 1800 in the default Cyan, each with defaults
+    /// of its own: the thirteen of 1.3.0 as 1.4.0 draws them, then My gear and an opened list.
+    static func store140Screens() async -> [Screen] {
+        var screens = await storeScreens() + store130Screens()
+        let cyan = AccentColors(rgb: AccentChoice.default.rgb)
+        let size = CGSize(width: 1440, height: 900)
+        func add(_ name: String, _ view: some View) { screens.append(Screen(name: "store/" + name, size: size, view: AnyView(view), accent: cyan)) }
+        func note(_ line: String) { FileHandle.standardError.write(Data((line + "\n").utf8)) }
+
+        // 14: Mine with a lens pick, its years and "mostly", from the sample. The XF23 ranks
+        // before the X-T3 it is used on (the same last day, fewer photos); the iPhone is never picked.
+        let sample = throwawayLibrary("store140-gear", sample: true)
+        if let sampleId = sample.sample.record?.id {
+            let defaults = freshDefaults("render-store140-gear")
+            var owned = OwnedGear()
+            for mark in [GearMark(kind: .camera, name: "Fujifilm · X-T3"), GearMark(kind: .lens, name: "XF23mmF2 R WR"),
+                         GearMark(kind: .camera, name: "Apple · iPhone 13")] { owned.set(mark, owned: true) }
+            OwnedGearMemory(defaults: defaults).save(owned)
+            let model = StatisticsModel(store: sample.store, sourceId: sampleId, sourceName: "Sample library", isSample: true,
+                                        selected: Statistic.standard[1], defaults: defaults)
+            await model.load()
+            model.showsGear = true
+            model.gear.fixedToday = renderToday
+            await model.gear.open(filters: model.filters)
+            let pick = model.gear.pick
+            note("store/14-my-gear: view \(model.gear.view), mine \(model.gear.list?.mine.map(\.name) ?? []), "
+                 + "pick \(pick.map { "\($0.name) (\($0.kind)): \($0.facts(mostly: model.gear.mostly(for: $0)))" } ?? "none")")
+            add("14-my-gear", StatisticsView(model: model, scrolls: false))
+        }
+
+        // 15: Lenses with Smaller items opened the real way, from the large invented library.
+        if let large = try? MediaStore.inMemory(), (try? LargeInventedSource.addAll(to: large)) != nil {
+            let model = await storeModels("store140-large", large, sourceId: nil, sourceName: "All sources")("lenses", nil, nil)
+            model.setSmallerOpen(true, for: model.selected)
+            note("store/15-smaller-items-open: smaller items \(model.summary(for: model.selected)?.smallerCount ?? 0)")
+            add("15-smaller-items-open", StatisticsView(model: model, scrolls: false))
+        }
         return screens
     }
 }

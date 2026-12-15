@@ -3,6 +3,13 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m30" it renders, today fixed at 7 December 2026 and from in-memory stores
+# only, each at 2880 x 1800 and at the minimum window (minimum-window/): My gear
+# right after two ticks where the second ranks first, a prime lens pick and a
+# zoom lens pick (gear/); the strip with each of the nine places chosen, at the
+# minimum window only (strip/). Ticks are written only to each render's own
+# settings.
+#
 # With "m29" it renders M29's screens, each at 2880 x 1800 and at the minimum
 # window (minimum-window/), from in-memory stores only, today fixed at
 # 7 December 2026: Cameras, Lenses and Cameras by Lens with Smaller items opened

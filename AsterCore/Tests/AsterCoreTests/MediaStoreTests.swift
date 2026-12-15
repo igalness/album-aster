@@ -47,7 +47,7 @@ private func fullyPopulatedItem(id: String = "x1") -> MediaItem {
     item.isEdited = true
     item.albums = ["Bansko 2019", "Best of"]
     item.keywords = ["mountain", "snow"]
-    item.people = ["Igal"]
+    item.people = ["Alex"]
     item.attributes = [
         "focusDistance": .double(3.5),
         "serialNumber": .text("1234567"),
@@ -260,7 +260,7 @@ private func fullyPopulatedItem(id: String = "x1") -> MediaItem {
         #expect(a01.countryName == "Bulgaria")
         #expect(a01.countryCode == "BG")
         #expect(a01.city == "Bansko")
-        #expect(a01.latitude == 41.813153)
+        #expect(a01.latitude == 41.8383)
         #expect(a01.width == 6000)
         #expect(a01.fileName == "FIXTURE.JPG")
         #expect(a01.fileFormat == "JPG")

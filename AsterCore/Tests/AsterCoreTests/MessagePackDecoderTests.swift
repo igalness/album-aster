@@ -56,10 +56,10 @@ private func decode(_ bytes: [UInt8]) throws -> MessagePackValue {
     }
 
     @Test func decodesFloat64() throws {
-        // 41.8131 latitude from the fixture.
-        let value = try decode([0xCB, 0x40, 0x44, 0xE8, 0x15, 0x65, 0xC2, 0xD2, 0x78])
+        // 41.8383 latitude from the fixture.
+        let value = try decode([0xCB, 0x40, 0x44, 0xEB, 0x4D, 0x6A, 0x16, 0x1E, 0x4F])
         guard case .double(let d) = value else { Issue.record("not a double: \(value)"); return }
-        #expect(abs(d - 41.8131) < 0.0001)
+        #expect(abs(d - 41.8383) < 0.0001)
     }
 
     // MARK: strings

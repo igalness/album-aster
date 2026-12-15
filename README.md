@@ -1,8 +1,19 @@
 # Album Aster
 
-Album Aster is a native macOS app that scans your photo libraries and charts how you shoot. It shows eight statistics as pie and bar charts: brands, cameras, phone cameras, lenses, focal ranges, focal lengths, years and countries.
+Album Aster is a Mac app that reads your photo libraries and charts how you shoot: your brands, cameras, phone cameras, lenses, focal ranges, focal lengths, years and countries, as pies, bars and rows of years. It also lists the gear you have used, lets you tick what you still own, and suggests a camera or lens to take out today.
 
-Everything runs on your Mac. The app is sandboxed, has no network access, and only ever reads your libraries. It never writes to them.
+![Album Aster showing the cameras of its sample library](docs/screenshot.png)
+
+## Get it
+
+- **Mac App Store:** <https://apps.apple.com/app/album-aster/id6833754261>
+- **Direct download:** <https://albumaster.com>
+
+Both are the same app. The download adds Check for Updates…, which opens the website.
+
+## Privacy
+
+**Nothing leaves this Mac.** That is the app's own line, on its first screen and in About. It is sandboxed, has no network entitlement, and only reads your libraries; it never writes to them. When it asks macOS for your Photos library it says: "Album Aster reads your Photos library on this Mac to chart how you shoot and to show a few of your photos on its tile. Nothing leaves your Mac."
 
 ## Sources
 
@@ -33,69 +44,43 @@ Everything runs on your Mac. The app is sandboxed, has no network access, and on
 
 Once two sources are scanned, an **All sources** tile charts them together. A photo in two sources counts once in each.
 
-## Requirements
+## Build it
 
-- macOS 15 or later
-- Xcode 16 or later (built and tested with Xcode 27)
-
-## Project layout
+You need macOS 15 or later and Xcode 27 (this release builds with Xcode 27.1).
 
 | Path | What it is |
 | --- | --- |
-| `AsterCore/` | Swift package with the core logic: MessagePack decoder, Lightroom, folder and Apple Photos importers, file-header reader, country lookup, store (SQLite through GRDB), clean-up rules and statistics. No UI code. Also the `aster-scan` command-line tool. |
-| `AlbumAster/` | The SwiftUI app, a thin layer over `AsterCore`: sources grid, statistics view with Swift Charts, settings. |
-| `scripts/` | Screenshot rendering, the app icon and the country-border resource. |
+| `AsterCore/` | A Swift package with the core: the Lightroom, Apple Photos and folder readers, the file-header reader, the offline country lookup, the store (SQLite through GRDB), the clean-up rules and the statistics. No UI code. Also the `aster-scan` command-line tool. |
+| `AlbumAster/` | The SwiftUI app, a thin layer over `AsterCore`. |
+| `scripts/` | Checks, the app icon and the country-border resource. |
 
-## Build
+Open `AlbumAster/AlbumAster.xcodeproj` and run the **AlbumAster** scheme. It has two configurations for shipping:
+- **Release**, the Mac App Store build;
+- **Direct**, the direct download (scheme **AlbumAster Direct**), which differs only by Check for Updates….
 
-Open `AlbumAster/AlbumAster.xcodeproj` in Xcode and run the `AlbumAster` scheme, or from the command line:
-
-```sh
-xcodebuild -project AlbumAster/AlbumAster.xcodeproj -scheme AlbumAster build
-```
-
-A Release archive, sandboxed with the hardened runtime:
+From the command line:
 
 ```sh
-xcodebuild archive -project AlbumAster/AlbumAster.xcodeproj -scheme AlbumAster \
-  -configuration Release -archivePath build/AlbumAster.xcarchive
+xcodebuild -project AlbumAster/AlbumAster.xcodeproj -scheme AlbumAster -configuration Release build
+xcodebuild -project AlbumAster/AlbumAster.xcodeproj -scheme "AlbumAster Direct" -configuration Direct build
 ```
 
-The Debug menu and the debug launch options exist in Debug builds only:
-- `-renderScreens`
-- `-rescanLightroom`
-- `-scanApplePhotos`
-- `-measurePhotos`
-- `-simulate <case>`
+Signing uses the author's team. To build signed, set your own team in the project's Signing & Capabilities, and your own bundle identifier.
 
-## Test
+`scripts/make-dmg.sh` and `scripts/render-screens.sh` are the author's release scripts: they write into a planning folder beside the repository, which is not published.
+
+### Test
 
 ```sh
 cd AsterCore
 swift test
 ```
 
-Only one Album Aster runs at a time, whichever copy (App Store or direct download) is started. `scripts/test-single-instance.sh` starts the built app twice and checks that one process is left, the first one, frontmost; quit any running copy first.
+The UI tests (the `AlbumAsterUITests` target) run the Debug app with `-isolated`: a throwaway store and settings, so they never touch your own. The core's tests use a small synthetic Lightroom library in `AsterCore/Tests/AsterCoreTests/Fixtures` and image files they make themselves. No real photos or catalogs are in the repository.
 
-The tests use a small synthetic Lightroom library in `AsterCore/Tests/AsterCoreTests/Fixtures` and image files they generate themselves. No real photos or catalogs are in the repository.
+### Scan a Lightroom library from the command line
 
-## Render screenshots
-
-```sh
-scripts/render-screens.sh [folder]
-```
-
-This builds the Debug app and renders, from the store the app has already scanned, so scan your sources in the app first:
-- the sources grid
-- every statistic for every source and for All sources
-- the error messages and empty states
-- the settings screen
-
-The PNG files are drawn by the app's own views at 1280 × 820 points.
-
-## Scan a Lightroom library from the command line
-
-`aster-scan` prints statistics for a Lightroom library as JSON: raw counts, and the clean brands, cameras, phone cameras, focal ranges and focal lengths the app charts. It only reads the library.
+`aster-scan` prints statistics for a Lightroom library as JSON. It only reads the library.
 
 ```sh
 cd AsterCore
@@ -104,8 +89,15 @@ swift run -c release aster-scan ~/Pictures/"Lightroom Library.lrlibrary"
 
 Add `--lens "<lens name>"` to also print the focal lengths of one lens.
 
-## Data and fonts
+## License
 
-- **Country lookup:** uses Natural Earth 1:50m Admin 0 country borders (public domain, naturalearthdata.com), packed by `scripts/make-countries.py` into `AsterCore/Sources/AsterCore/Resources/countries.json`.
-- **Fonts:** Anton and Playfair Display Italic are bundled under the SIL Open Font Licence; the licence texts are in `AlbumAster/AlbumAster/Fonts/`.
-- **App icon:** drawn by `scripts/make-app-icon.swift`: the layered `AppIcon.icon` (ground, petals and centre, which macOS 26 and later draw as glass), the flat PNG set in `AppIcon.appiconset`, and the three layers as SVG files for the design folder. `scripts/read-app-icon.swift` reads a built app's icon back at every size.
+The code is under the MIT license: see [`LICENSE`](LICENSE).
+
+The name "Album Aster" and the app icon are not covered by that license.
+
+Album Aster includes:
+- **GRDB** (MIT), by Gwendal Roué: [`AlbumAster/AlbumAster/Acknowledgements/GRDB-LICENSE.txt`](AlbumAster/AlbumAster/Acknowledgements/GRDB-LICENSE.txt).
+- **Anton** and **Playfair Display** (SIL Open Font License 1.1): [`Anton-OFL.txt`](AlbumAster/AlbumAster/Fonts/Anton-OFL.txt) and [`PlayfairDisplay-OFL.txt`](AlbumAster/AlbumAster/Fonts/PlayfairDisplay-OFL.txt) in `AlbumAster/AlbumAster/Fonts/`.
+- **Country borders** from Natural Earth (public domain), packed by `scripts/make-countries.py` into `AsterCore/Sources/AsterCore/Resources/countries.json`.
+
+Issues are welcome.

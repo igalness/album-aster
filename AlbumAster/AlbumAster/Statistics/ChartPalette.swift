@@ -66,7 +66,7 @@ struct ChartPalette {
     /// the split (the accent, then #111111, #3D6BE6 and #9DB4F2), "Other" is the mid
     /// grey and "Unknown" the palest; all six are existing tokens. Ordered values (M25-04)
     /// take the ordered ramp (M26-00b). A brand split
-    /// knowingly sets aside a brand's own colour (spec-1.2.0, "Choices for Igal").
+    /// knowingly sets aside a brand's own colour (spec-1.2.0, its open choices).
     func splitColors(_ split: SplitSummary?) -> [String: Color] {
         guard let split else { return [:] }
         return Dictionary(uniqueKeysWithValues: split.series.map { ($0.id, Self.splitColor($0.kind, accent: accent).color) })

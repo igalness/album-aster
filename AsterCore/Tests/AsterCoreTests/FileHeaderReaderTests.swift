@@ -35,11 +35,11 @@ var nikonProperties: [CFString: Any] { [
         kCGImagePropertyExifLensModel: "TAMRON SP 24-70mm F/2.8 Di VC USD G2 A032N",
     ],
     kCGImagePropertyGPSDictionary: [
-        kCGImagePropertyGPSLatitude: 41.8357,
+        kCGImagePropertyGPSLatitude: 41.8383,
         kCGImagePropertyGPSLatitudeRef: "N",
-        kCGImagePropertyGPSLongitude: 23.4886,
+        kCGImagePropertyGPSLongitude: 23.4885,
         kCGImagePropertyGPSLongitudeRef: "E",
-        kCGImagePropertyGPSAltitude: 936.0,
+        kCGImagePropertyGPSAltitude: 925.0,
     ],
 ] }
 
@@ -63,9 +63,9 @@ var nikonProperties: [CFString: Any] { [
         #expect(item.exposureTime == 0.004)
         #expect(item.iso == 200)
         #expect(item.flashFired == false)
-        #expect(abs((item.latitude ?? 0) - 41.8357) < 0.0001)
-        #expect(abs((item.longitude ?? 0) - 23.4886) < 0.0001)
-        #expect(item.attributes["altitude"] == .double(936))
+        #expect(abs((item.latitude ?? 0) - 41.8383) < 0.0001)
+        #expect(abs((item.longitude ?? 0) - 23.4885) < 0.0001)
+        #expect(item.attributes["altitude"] == .double(925))
         #expect(item.width == 64 && item.height == 48)
         #expect(item.fileName == "DSC_0001.JPG")
         #expect(item.fileFormat == "JPG")

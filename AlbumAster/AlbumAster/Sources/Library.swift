@@ -1129,6 +1129,20 @@ final class Library {
         }
     }
 
+    /// M30b-00: invented gear with names of chosen lengths as one folder source, for the panel
+    /// checks (isolated runs only). Like the large invented folder, its items go straight into
+    /// the store under the folder's location; the folder itself is empty and never scanned.
+    func addGearNamesFolder() {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "invented-\(UUID().uuidString)/Invented gear names", directoryHint: .isDirectory)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return }
+        folders.append(SourceState(id: Self.folderId(folder), kind: .folder, url: folder))
+        let location = FolderSource(folder: folder).location
+        Task.detached { [store] in
+            _ = try? store.importSource(GearNamesFolderSource(location: location))
+            await MainActor.run { self.refresh() }
+        }
+    }
+
     /// M19-01: the synthetic Lightroom library of the core's tests, written into the
     /// temporary folder and opened as the Lightroom library (isolated runs only), so
     /// the Lightroom tile can be scanned, rescanned and dropped on without anyone's library.

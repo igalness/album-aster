@@ -3,6 +3,13 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m30b" it renders the Take out today panel with long names, today fixed at
+# 7 December 2026 and from in-memory stores only, at 2880 x 1800 and at the minimum
+# window: the sample's zoom lens pick and an invented 45-character lens pick with
+# "mostly" on its own line (gear/); the invented 10, 25 and 70-character lens picks,
+# a camera with a short and with a long name, and a 127-character name cut in the
+# middle (long-names/); and each "no pick" line at the minimum window (no-pick/).
+#
 # With "m30" it renders, today fixed at 7 December 2026 and from in-memory stores
 # only, each at 2880 x 1800 and at the minimum window (minimum-window/): My gear
 # right after two ticks where the second ranks first, a prime lens pick and a

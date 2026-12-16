@@ -516,6 +516,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // `-renderScreens m30`: the pick after two ticks, prime and zoom lens picks, the strip with
             // each place chosen, and the 1.4.0 store screenshots (M30-03).
             if arguments.contains("m30") { return await ScreenRenderer.m30Screens() }
+            // `-renderScreens m30b`: the Take out today panel with long names, at both sizes.
+            if arguments.contains("m30b") { return await ScreenRenderer.m30bScreens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

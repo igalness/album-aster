@@ -239,8 +239,14 @@ private struct TakeOutPanel: View {
         }
         .foregroundStyle(Theme.panelInk)
         .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // M30b-00: the panel is the size it is offered, whatever is on it. With only a maximum
+        // this frame took the larger of the offer and its content, so a pick's name on two
+        // lines made the panel taller than its place; centred on that place, it covered the
+        // strip and ran off the window. Its content now fits instead (`pickView`).
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .background(Theme.panel)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("gear.panel")
     }
 
     @ViewBuilder private var content: some View {
@@ -257,31 +263,49 @@ private struct TakeOutPanel: View {
         }
     }
 
+    /// M30b-00: the pick fits the panel at every window size, whatever its name. The name's
+    /// display type steps down until the name is on at most two lines and everything fits; then
+    /// the icon gets smaller, the name starting again from the largest step; at the smallest
+    /// icon and step the name is cut in the middle of its second line. Nothing else changes size.
     private func pickView(_ row: GearList.Row) -> some View {
+        ViewThatFits(in: .vertical) {
+            ForEach(PickFit.candidates, id: \.self) { fit in
+                pickLayout(row, fit)
+            }
+            pickLayout(row, PickFit.cut)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Take out today: \([row.label, row.secondLine(lensBrand: lensBrands[row.name])].compactMap { $0 }.joined(separator: ", ")), \(row.lastUsed(today: gear.today).spoken), \(row.facts(mostly: gear.mostly(for: row)))"
+                            + (gear.years(for: row).map { ", photos every year from \($0.first) to \($0.last)" } ?? ""))
+        .accessibilityIdentifier("gear.pick")
+    }
+
+    private func pickLayout(_ row: GearList.Row, _ fit: PickFit) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            GearIcon(row: row, size: 112, color: Theme.panelInk)
+            GearIcon(row: row, size: fit.icon, color: Theme.panelInk)
             VStack(alignment: .leading, spacing: 4) {
-                Text(row.label).displayText(64).lineLimit(2).minimumScaleFactor(0.5)
-                    .fixedSize(horizontal: false, vertical: true)
+                PickName(text: row.label, size: fit.name, cut: fit.cuts)
                     .accessibilityIdentifier("gear.pickName")
                 // M29-00f: whose it is, as its list row says under its name.
                 if let second = row.secondLine(lensBrand: lensBrands[row.name]) {
                     Text(second).font(Typography.body(16)).foregroundStyle(Theme.panelInkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("gear.pickSecondLine")
                 }
             }
             // M29-00f: a year reads "Last used in 2017".
             Text(row.lastUsed(today: gear.today).panelText).labelText(14, tracking: 0.12)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("gear.lastUsed")
             GearFacts(row: row, mostly: gear.mostly(for: row))
             if let years = gear.years(for: row) {
                 GearYearsRow(years: years).padding(.top, 4)
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Take out today: \([row.label, row.secondLine(lensBrand: lensBrands[row.name])].compactMap { $0 }.joined(separator: ", ")), \(row.lastUsed(today: gear.today).spoken), \(row.facts(mostly: gear.mostly(for: row)))"
-                            + (gear.years(for: row).map { ", photos every year from \($0.first) to \($0.last)" } ?? ""))
-        .accessibilityIdentifier("gear.pick")
+        #if DEBUG
+        .onAppear { PickFit.shown = fit }
+        .onChange(of: row.id) { PickFit.shown = fit }
+        #endif
     }
 
     private func message(_ text: String) -> some View {
@@ -294,6 +318,60 @@ private struct TakeOutPanel: View {
         .accessibilityLabel("Take out today: \(text)")
         .accessibilityIdentifier("gear.message")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// M30b-00: one way to draw the pick: its icon's size, its name's display type, and whether the
+/// name may be cut. The steps run from the design's 64 points down to 32, the headline's smallest.
+struct PickFit: Hashable {
+    let icon: CGFloat
+    let name: CGFloat
+    var cuts = false
+
+    static let nameSteps: [CGFloat] = [64, 56, 48, 40, 32]
+    static let iconSteps: [CGFloat] = [112, 88, 64]
+    /// Every icon size with every step, largest first: the type steps down before the icon does.
+    static let candidates: [PickFit] = iconSteps.flatMap { icon in nameSteps.map { PickFit(icon: icon, name: $0) } }
+    /// When nothing else fits: the smallest of both, the name cut in the middle of its second line.
+    static let cut = PickFit(icon: iconSteps.last!, name: nameSteps.last!, cuts: true)
+
+    #if DEBUG
+    /// The way the pick was last drawn, for the checks and renders.
+    @MainActor static var shown: PickFit?
+    #endif
+}
+
+/// The pick's name in the display type. Uncut, it says it does not fit (an endless height) when
+/// it takes more than two lines at the width offered, so `ViewThatFits` passes over that step.
+private struct PickName: View {
+    let text: String
+    let size: CGFloat
+    let cut: Bool
+
+    var body: some View {
+        if cut {
+            Text(text).displayText(size).lineLimit(2).truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            AtMostTwoLines {
+                Text(text).displayText(size).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Lays out its one view as it is, but measures it as endlessly tall when, at the width offered,
+/// it is more than two of its own lines tall.
+private struct AtMostTwoLines: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let text = subviews.first else { return .zero }
+        let line = text.sizeThatFits(.unspecified).height
+        let size = text.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return size.height > line * 2.5 ? CGSize(width: size.width, height: 1_000_000) : size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }
 

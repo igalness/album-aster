@@ -71,7 +71,12 @@ enum InteractionCheck {
         check(await wait { exists("tile.folder.1") && !exists("back") }, "the sources grid shows the folder")
         // M26-00a: `-onlyControlWidths` runs the control width check alone.
         if CommandLine.arguments.contains("-onlyControlWidths") {
-            await ControlWidthChecks.run()
+            await ControlWidthChecks.run(library: library)
+            return failures
+        }
+        // M30b-00: `-onlyPanelFit` runs the Take out today panel's part of the width checks alone.
+        if CommandLine.arguments.contains("-onlyPanelFit") {
+            await PanelFitChecks.run(library: library)
             return failures
         }
         // M30-00c: `-onlyStripSteps` compares the strip's step by arithmetic with `ViewThatFits`'s.
@@ -87,7 +92,7 @@ enum InteractionCheck {
         await SourcesChecks.run(library: library)
         await StatisticsChecks.run(library: library)
         await SplitChecks.run()
-        await ControlWidthChecks.run()
+        await ControlWidthChecks.run(library: library)
         await PressChecks.run(library: library)
         await CarriedOverChecks.lensPicker()
         await CarriedOverChecks.dropFolder(library: library)
@@ -511,7 +516,7 @@ enum ControlWidthChecks {
         return controls.compactMap { C.element($0)?.axFrame }.allSatisfy { window.insetBy(dx: -0.5, dy: -0.5).contains($0) }
     }
 
-    static func run() async {
+    static func run(library: Library) async {
         guard let window = C.window else { return C.check(false, "a window for the control widths") }
         let before = window.frame
         await StatisticsChecks.openSample()
@@ -578,6 +583,8 @@ enum ControlWidthChecks {
         await C.settle(400)
         await C.press("back")
         _ = await C.wait { !C.exists("back") }
+        // M30b-00: the Take out today panel at the minimum window, whatever the pick's name.
+        await PanelFitChecks.run(library: library)
     }
 }
 

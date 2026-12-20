@@ -12,10 +12,33 @@ extension XCUIElement {
 /// bar switch and the accent. Runs against whatever the app has scanned on this
 /// Mac; a source that is not scanned is skipped. None of these starts a scan
 /// (M19-01: the Lightroom rescan moved to the isolated tests, on the fixture).
+/// M32-02: the statistics on the arrows' path, the strip's seven tabs, and the views of 04 Lenses.
+private let lensViews = ["lenses", "focalRanges", "focalLengths", "apertures"]
+private let allStatistics = ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "apertures", "years", "countries"]
+private let stripTabs = ["brands", "cameras", "phoneCameras", "lenses", "years", "countries", "gear"]
+
+/// M32-02: shows a statistic as a hand does: its tab on the strip, then on 04 Lenses its view on
+/// the row under the strip; waits until both are lit.
+@MainActor func showStatistic(_ statistic: String, in app: XCUIApplication) {
+    let tab = lensViews.contains(statistic) ? "lenses" : statistic
+    let button = app.buttons["statistic.\(tab)"]
+    XCTAssertTrue(button.waitForExistence(timeout: 10), "no \(tab) on the strip")
+    if !button.isSelected { button.click() }
+    let lit = NSPredicate(format: "isSelected == true")
+    XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: lit, object: button)], timeout: 5), .completed,
+                   "\(tab) is not the tab lit")
+    guard tab == "lenses" else { return }
+    let view = app.buttons["lensView.\(statistic)"]
+    XCTAssertTrue(view.waitForExistence(timeout: 5), "no \(statistic) on the row of views")
+    if !view.isSelected { view.click() }
+    XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: lit, object: view)], timeout: 5), .completed,
+                   "\(statistic) is not the view lit")
+}
+
 final class AlbumAsterUITests: XCTestCase {
     private var app: XCUIApplication!
 
-    private static let statistics = ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "years", "countries"]
+    private static let statistics = allStatistics
     private static let tiles = ["tile.lightroom", "tile.applePhotos", "tile.folder.1", "tile.all"]
 
     override func setUp() async throws {
@@ -62,10 +85,8 @@ final class AlbumAsterUITests: XCTestCase {
             guard open(tileId) else { continue }
             opened += 1
             for statistic in Self.statistics {
-                app.buttons["statistic.\(statistic)"].click()
-                // The strip updates a moment after the click: wait for it rather than read it at once.
-                let selected = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: app.buttons["statistic.\(statistic)"])
-                wait(for: [selected], timeout: 5)
+                // The strip updates a moment after the click: `show` waits for it rather than read it at once.
+                showStatistic(statistic, in: app)
                 XCTAssertTrue(app.staticTexts["statistics.headline"].waitForExistence(timeout: 10), "\(statistic) on \(tileId) shows no headline")
                 assertHeaderAtTop("\(statistic) on \(tileId)")
             }
@@ -254,7 +275,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(labelled("Donut chart").waitForExistence(timeout: 5), "None does not bring the pie back")
         XCTAssertTrue(pie.isSelected)
 
-        app.buttons["statistic.focalLengths"].click()
+        showStatistic("focalLengths", in: app)
         XCTAssertTrue(element("statistics.split").waitForNonExistence(timeout: 5), "Focal lengths has Split by")
         app.buttons["back"].click()
     }
@@ -281,7 +302,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     @MainActor private func openSample(_ statistic: String) {
         element("tile.trySample").click()
         XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
-        app.buttons["statistic.\(statistic)"].click()
+        showStatistic(statistic, in: app)
         XCTAssertTrue(element("statistics.split").waitForExistence(timeout: 5))
     }
 
@@ -648,9 +669,9 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
             let title = button.staticTexts.firstMatch
             if title.exists { XCTAssertLessThan(title.frame.height, 24, "\(id)'s title takes more than one line") }
         }
-        // M28-04: the strip's nine names and SAVED on one line at the minimum window, in order,
-        // none wrapped, and SAVED inside the window.
-        let places = ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "years", "countries", "gear"]
+        // M28-04: the strip's names and SAVED on one line at the minimum window, in order,
+        // none wrapped, and SAVED inside the window. M32-02: seven names.
+        let places = stripTabs
         let line = app.buttons["statistic.brands"].frame.midY
         var right = window.frame.minX
         for id in places {
@@ -699,8 +720,8 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         element("tile.trySample").click()
         XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open by themselves")
         XCTAssertFalse(element("tile.trySample").exists, "Try the sample still offered")
-        for statistic in ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "years", "countries"] {
-            app.buttons["statistic.\(statistic)"].click()
+        for statistic in allStatistics {
+            showStatistic(statistic, in: app)
             XCTAssertTrue(app.staticTexts["statistics.headline"].waitForExistence(timeout: 10), statistic)
             XCTAssertTrue(app.staticTexts["statistics.sampleNote"].exists, statistic)
         }
@@ -1258,23 +1279,24 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         element("tile.trySample").click()
         XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
         func selected(_ id: String) -> Bool { app.buttons["statistic.\(id)"].isSelected }
+        // M32-02: the strip has seven places; Countries is Command-6, My gear Command-7.
         app.typeKey("1", modifierFlags: .command)
         XCTAssertTrue(waitFor { selected("brands") })
         app.typeKey(.leftArrow, modifierFlags: [])
         XCTAssertTrue(selected("brands"), "Left at the first statistic moved")
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(waitFor { selected("cameras") }, "Right did not show the next statistic")
-        app.typeKey("8", modifierFlags: .command)
+        app.typeKey("6", modifierFlags: .command)
         XCTAssertTrue(waitFor { selected("countries") })
-        // M28-04: My gear is the ninth place: Right goes there, and stops there; Command-9 opens it.
+        // M28-04: My gear is the last place: Right goes there, and stops there; Command-7 opens it.
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(waitFor { selected("gear") }, "Right at Countries did not show My gear")
         app.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(selected("gear"), "Right at the last place moved")
         app.typeKey(.leftArrow, modifierFlags: [])
         XCTAssertTrue(waitFor { selected("countries") }, "Left at My gear did not show Countries")
-        app.typeKey("9", modifierFlags: .command)
-        XCTAssertTrue(waitFor { selected("gear") }, "Command-9 did not show My gear")
+        app.typeKey("7", modifierFlags: .command)
+        XCTAssertTrue(waitFor { selected("gear") }, "Command-7 did not show My gear")
         app.typeKey("1", modifierFlags: .command)
         XCTAssertTrue(waitFor { selected("brands") })
         // Past the 0.2 s cross-fade, so the switch read is Brands' own.
@@ -1313,7 +1335,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     @MainActor func testLensPickerChangesAxisAndCounts() {
         element("tile.trySample").click()
         XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
-        app.buttons["statistic.focalLengths"].click()
+        showStatistic("focalLengths", in: app)
         func shows(_ text: String) -> Bool {
             app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", text, text)).count > 0
         }
@@ -1336,6 +1358,110 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         all.click()
         XCTAssertTrue(waitFor { Self.text(total) == allLenses }, "All lenses did not bring the count back: \(Self.text(total))")
         XCTAssertTrue(shows("35mm-equivalent"))
+    }
+
+    /// M32-02: 04 Lenses and its row of views. The row shows on tab 04 only, its four views on one
+    /// line; each view is the statistic it was, its headline following it; Apertures has Bars and
+    /// Over time and the lens picker; the tab opens on the view used last (Lenses on a first
+    /// launch); the arrows walk the views as places; Command-4 opens the tab.
+    @MainActor func testLensesTabAndItsViews() {
+        app.terminate()
+        app.launchArguments = ["-isolated"]
+        app.launch()
+        openSample("cameras")
+        XCTAssertFalse(app.buttons["lensView.lenses"].exists, "a row of views on Cameras")
+        app.buttons["statistic.lenses"].click()
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.lenses"].isSelected }, "04 Lenses did not open on Lenses the first time")
+        let line = app.buttons["lensView.lenses"].frame.midY
+        var right = app.windows.firstMatch.frame.minX
+        for id in ["lenses", "focalRanges", "focalLengths", "apertures"] {
+            let view = app.buttons["lensView.\(id)"]
+            XCTAssertTrue(view.exists, "no \(id) on the row")
+            XCTAssertEqual(view.frame.midY, line, accuracy: 1, "\(id) is not on the row's line")
+            XCTAssertGreaterThan(view.frame.minX, right, "\(id) overlaps the view before it")
+            right = view.frame.maxX
+        }
+        XCTAssertTrue(app.buttons["statistic.lenses"].isSelected)
+        app.buttons["lensView.apertures"].click()
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.apertures"].isSelected })
+        XCTAssertTrue(waitFor { (self.app.staticTexts["statistics.headline"].label + (self.app.staticTexts["statistics.headline"].value as? String ?? ""))
+            .localizedCaseInsensitiveContains("Aperture") }, "the headline does not follow the view")
+        XCTAssertTrue(app.buttons["chart.overTime"].waitForExistence(timeout: 5), "Apertures has no Over time")
+        XCTAssertFalse(app.buttons["chart.pie"].exists, "Apertures has a pie")
+        XCTAssertFalse(element("statistics.split").exists, "Apertures has Split by")
+        XCTAssertTrue(app.buttons["lensPicker"].exists, "Apertures has no lens picker")
+        // The arrows: Apertures, then Years; back to Apertures, then Focal lengths.
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor { self.app.buttons["statistic.years"].isSelected }, "Right from Apertures did not show Years")
+        XCTAssertFalse(app.buttons["lensView.apertures"].exists, "the row stays on Years")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.apertures"].isSelected }, "Left from Years did not show Apertures")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.focalLengths"].isSelected }, "Left from Apertures did not show Focal lengths")
+        // The view used last: Brands, then 04 Lenses by its tab and by Command-4.
+        app.buttons["statistic.brands"].click()
+        XCTAssertTrue(waitFor { self.app.buttons["statistic.brands"].isSelected })
+        app.buttons["statistic.lenses"].click()
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.focalLengths"].isSelected }, "04 Lenses did not open on the view used last")
+        app.typeKey("1", modifierFlags: .command)
+        XCTAssertTrue(waitFor { self.app.buttons["statistic.brands"].isSelected })
+        app.typeKey("4", modifierFlags: .command)
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.focalLengths"].isSelected }, "Command-4 did not open the view used last")
+    }
+
+    /// M32-02: at the minimum window (1240 × 720) the row of views is on one line, the chart on
+    /// tab 04 starts exactly the row's height lower than on Cameras, and the totals under the list
+    /// stay inside the window: only the list scrolls.
+    @MainActor func testLensesRowFitsAtTheMinimumWindow() {
+        app.terminate()
+        app.launchArguments = ["-isolated"]
+        app.launch()
+        openSample("cameras")
+        shrinkToTheMinimumWindow()
+        let window = app.windows.matching(NSPredicate(format: "title == 'Album Aster'")).firstMatch
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let share = app.buttons["statistics.shareImage"]
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        let onCameras = share.frame.minY
+        for id in ["lenses", "focalRanges", "focalLengths", "apertures"] {
+            showStatistic(id, in: app)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            let row = app.buttons["lensView.lenses"].frame
+            for view in ["lenses", "focalRanges", "focalLengths", "apertures"] {
+                let frame = app.buttons["lensView.\(view)"].frame
+                XCTAssertEqual(frame.midY, row.midY, accuracy: 1, "on \(id), \(view) is not on the row's line")
+                XCTAssertLessThanOrEqual(frame.height, 36.5, "on \(id), \(view) has grown taller")
+                XCTAssertTrue(window.frame.contains(frame), "on \(id), \(view) is outside the window")
+            }
+            XCTAssertEqual(share.frame.minY - onCameras, 36, accuracy: 1, "on \(id) the chart gives up more than the row's height")
+            let total = element("statistics.total")
+            XCTAssertTrue(total.waitForExistence(timeout: 5) && window.frame.contains(total.frame), "on \(id) the totals are outside the window")
+        }
+    }
+
+    /// M32-03: one picked lens, shared by Focal lengths and Apertures; any other view clears it.
+    @MainActor func testLensIsSharedByFocalLengthsAndApertures() {
+        app.terminate()
+        app.launchArguments = ["-isolated"]
+        app.launch()
+        element("tile.trySample").click()
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
+        showStatistic("focalLengths", in: app)
+        let lens = "XF18-55mmF2.8-4 R LM OIS"
+        app.buttons["lensPicker"].click()
+        let option = app.popovers.buttons.matching(NSPredicate(format: "label CONTAINS %@", lens)).firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5), "the lens list has no \(lens)")
+        option.click()
+        let picker = app.buttons["lensPicker"]
+        XCTAssertTrue(waitFor { picker.label.contains(lens) }, "the lens was not picked")
+        app.buttons["lensView.apertures"].click()
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.apertures"].isSelected })
+        XCTAssertTrue(waitFor { picker.label.contains(lens) }, "Apertures lost the lens: \(picker.label)")
+        XCTAssertTrue(waitFor { Self.text(self.element("statistics.total")).localizedCaseInsensitiveContains("with this lens") })
+        app.buttons["lensView.lenses"].click()
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.lenses"].isSelected })
+        app.buttons["lensView.apertures"].click()
+        XCTAssertTrue(waitFor { picker.exists && picker.label.contains("All lenses") }, "Lenses did not clear the lens: \(picker.label)")
     }
 
     /// M17-04 (carried over from 1.0.0): a custom accent set in the system colour panel

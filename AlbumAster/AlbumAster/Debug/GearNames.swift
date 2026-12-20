@@ -138,14 +138,14 @@ enum PanelFitChecks {
         let fits = PickFit.shown
         await untick(short)
 
-        let strip = StripPlace.all.map { "statistic.\($0.id)" } + ["statistics.saved"]
+        let strip = StripTab.all.map { "statistic.\($0.id)" } + ["statistics.saved"]
         func checkPick(_ name: String, kind: String) {
             let what = "\(kind) pick \"\(name)\" (\(name.count) characters)"
             let frame = panel()
             C.check(frame.map { abs($0.minX - reference.minX) < 0.5 && abs($0.maxX - reference.maxX) < 0.5
                                  && abs($0.minY - reference.minY) < 0.5 && abs($0.maxY - reference.maxY) < 0.5 } ?? false,
                     "\(what): the panel's frame equals its frame with a short name (\(frame.map { "\($0)" } ?? "-"))")
-            // Each of the ten: inside the window, clear of the panel, and the element found at its middle.
+            // Each of the strip's buttons (M32-02: seven and SAVED): inside the window, clear of the panel, and the element found at its middle.
             var missed: [String] = []
             for identifier in strip {
                 guard let button = C.element(identifier), let buttonFrame = button.axFrame else { missed.append("\(identifier) not found"); continue }
@@ -154,7 +154,7 @@ enum PanelFitChecks {
                 if let frame, frame.intersects(buttonFrame) { missed.append("\(identifier) under the panel"); continue }
                 if !hits(identifier, at: middle) { missed.append("\(identifier) not hit at its middle (\(hitDescription(at: middle)))") }
             }
-            C.check(missed.isEmpty, "\(what): the strip's ten buttons can all be hit\(missed.isEmpty ? "" : ": " + missed.joined(separator: "; "))")
+            C.check(missed.isEmpty, "\(what): the strip's \(strip.count) buttons can all be hit\(missed.isEmpty ? "" : ": " + missed.joined(separator: "; "))")
             let another = C.element("gear.another")?.axFrame
             C.check(another.map { window.frame.insetBy(dx: -0.5, dy: -0.5).contains($0) && (frame?.insetBy(dx: -0.5, dy: -0.5).contains($0) ?? false) } ?? false,
                     "\(what): Another is inside the window and the panel (\(another.map { "\($0)" } ?? "-"))")

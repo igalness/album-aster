@@ -57,15 +57,17 @@ enum ShareImageCheck {
                     same = same && card.rows.reduce(0) { $0 + $1.value } == summary.total
                     for (index, row) in card.rows.enumerated() where !row.isOther { same = same && row == summary.listRows[index] }
                 }
-                // M19-02: Years and Years by month take the tall panel, every other card the standard layout.
-                same = same && card.layout == (statistic.id == "years" ? .tallPanel : .standard)
+                // M19-02: Years and Years by month take the tall panel, every other card the standard layout;
+                // M32-05: Apertures the tall panel too.
+                same = same && card.layout == (statistic.id == "years" || statistic.id == "apertures" ? .tallPanel : .standard)
                 // The count is the chart's total, what the shares are of (M17-00).
                 same = same && card.context.hasPrefix("Sample library · \(summary.total.formatted()) photos")
                 if !same { check(false, "\(what): the card's numbers are the screen's (\(card.context))") }
                 compared += 1
             }
         }
-        check(compared == 24, "the card's numbers are the screen's for 8 statistics × 3 ranges (\(compared) compared)")
+        check(compared == 3 * Statistic.standard.count,
+              "the card's numbers are the screen's for \(Statistic.standard.count) statistics × 3 ranges (\(compared) compared)")
         // M19-02: the sheet's image (its preview, Copy, Share and drag-out all hand out these
         // bytes) is the card in its own layout: Years by month in the tall panel, Cameras standard.
         for (id, range, layout) in [("years", ranges[2], ShareCard.Layout.tallPanel), ("years", nil, .tallPanel), ("cameras", nil, .standard)] {

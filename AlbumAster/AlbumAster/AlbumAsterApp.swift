@@ -318,6 +318,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     exit(0)
                 }
+                // M32-05: only the plain ticks of a drag, every statistic (Apertures against Focal lengths).
+                if arguments.contains("-onlyRecounts") {
+                    FileHandle.standardError.write(Data("Album Aster: re-count All sources\n\(StatisticsModel.timeRecounts(store: store, sourceId: nil, runs: 21))\n".utf8))
+                    exit(0)
+                }
                 if arguments.contains("-onlySplitRecounts") {
                     FileHandle.standardError.write(Data("Album Aster: split re-count All sources\n\(StatisticsModel.timeSplitRecounts(store: store, sourceId: nil))\n".utf8))
                     exit(0)
@@ -405,6 +410,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let failures = await CountAheadCheck.run(library: library)
                 FileHandle.standardError.write(Data("checkCountAhead: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
                 exit(failures.isEmpty ? 0 : 1)
+            }
+            return
+        }
+        // M32-02: every number and share card of Lenses, Focal ranges and Focal lengths, for
+        // comparing with the same dump built at v1.4.0-build12 (isolated runs only).
+        if arguments.contains("-dumpLensViews"), LaunchEnvironment.isolated {
+            Task { @MainActor in
+                await LensViewsDump.run()
+                exit(0)
             }
             return
         }
@@ -520,6 +534,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m30") { return await ScreenRenderer.m30Screens() }
             // `-renderScreens m30b`: the Take out today panel with long names, at both sizes.
             if arguments.contains("m30b") { return await ScreenRenderer.m30bScreens() }
+            // `-renderScreens m32`: the Lenses tab with each of its views, and Apertures.
+            if arguments.contains("m32") { return await ScreenRenderer.m32Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

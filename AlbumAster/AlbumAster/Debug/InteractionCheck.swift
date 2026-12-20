@@ -79,6 +79,11 @@ enum InteractionCheck {
             await PanelFitChecks.run(library: library)
             return failures
         }
+        // M32-02: `-onlyLensesRow` runs the row of views' part of the width checks alone.
+        if CommandLine.arguments.contains("-onlyLensesRow") {
+            await LensesRowChecks.run()
+            return failures
+        }
         // M30-00c: `-onlyStripSteps` compares the strip's step by arithmetic with `ViewThatFits`'s.
         if CommandLine.arguments.contains("-onlyStripSteps") {
             await StripStepCheck.run()
@@ -171,6 +176,28 @@ enum InteractionCheck {
     }
 
     static func isSelected(_ identifier: String) -> Bool { element(identifier)?.axSelected ?? false }
+
+    /// M32-02: shows a statistic as a hand would: its tab on the strip, then, on 04 Lenses, its
+    /// view on the row under the strip. By clicks.
+    static func show(_ id: String) async {
+        guard let place = StripPlace.all.first(where: { $0.id == id }) else { return }
+        let tab = StripTab.tab(of: place)
+        if !isSelected("statistic.\(tab.id)") {
+            await press("statistic.\(tab.id)")
+            _ = await wait(timeout: 3) { isSelected("statistic.\(tab.id)") }
+        }
+        if tab.hasViews, !isSelected("lensView.\(id)") {
+            await press("lensView.\(id)")
+            _ = await wait(timeout: 3) { isSelected("lensView.\(id)") }
+        }
+    }
+
+    /// M32-02: the place showing, by its id: a tab's, or on 04 Lenses its view's.
+    static func placeShowing() -> String? {
+        guard let tab = StripTab.all.first(where: { isSelected("statistic.\($0.id)") }) else { return nil }
+        guard tab.hasViews else { return tab.places[0].id }
+        return tab.places.first { isSelected("lensView.\($0.id)") }?.id
+    }
 
     /// Whether an element is enabled, as VoiceOver reads it.
     static func isEnabled(_ node: AXNode) -> Bool {
@@ -396,8 +423,7 @@ enum SplitChecks {
         C.check(splitMenuKeys().isEmpty, "View › Split By has no key equivalents \(splitMenuKeys())")
 
         // Focal lengths has no Split by.
-        await C.key(.character("6"), .command)
-        _ = await C.wait(timeout: 2) { C.isSelected("statistic.focalLengths") }
+        await C.show("focalLengths")
         C.check(!C.exists("statistics.split"), "Focal lengths has no Split by control")
         C.check(!splitMenuEnabled(), "View › Split By is disabled on Focal lengths")
         await C.press("back")
@@ -479,8 +505,7 @@ enum ControlWidthChecks {
         var widths: [State: [String: CGFloat]] = [:]
         var readouts: Set<State> = []
         for statistic in Statistic.standard {
-            await C.press("statistic.\(statistic.id)")
-            _ = await C.wait(timeout: 3) { C.isSelected("statistic.\(statistic.id)") }
+            await C.show(statistic.id)
             for split in [nil] + statistic.splits {
                 if !statistic.splits.isEmpty { SplitChecks.chooseInMenu(split?.name ?? "None") }
                 await C.settle(400)
@@ -533,13 +558,13 @@ enum ControlWidthChecks {
         window.setFrameTopLeftPoint(NSPoint(x: screen.minX, y: screen.maxY))
         await C.settle(500)
         C.check(abs((window.contentView?.frame.width ?? 0) - ContentView.minimumSize.width) < 1, "the window is at its minimum width (\(window.contentView?.frame.width ?? 0))")
-        // M28-04: the strip's nine names and SAVED on one line, in order, inside the window.
-        let strip = StripPlace.all.compactMap { C.element("statistic.\($0.id)")?.axFrame }
+        // M28-04: the strip's names and SAVED on one line, in order, inside the window (M32-02: seven).
+        let strip = StripTab.all.compactMap { C.element("statistic.\($0.id)")?.axFrame }
         let saved = C.element("statistics.saved")?.axFrame
-        let oneLine = strip.count == 9 && strip.allSatisfy { abs($0.midY - strip[0].midY) < 1 && $0.height <= 46 }
+        let oneLine = strip.count == StripTab.all.count && strip.allSatisfy { abs($0.midY - strip[0].midY) < 1 && $0.height <= 46 }
             && zip(strip, strip.dropFirst()).allSatisfy { $0.maxX < $1.minX }
         C.check(oneLine && saved.map { $0.minX > strip.last!.maxX && $0.maxX <= window.frame.maxX + 0.5 } == true,
-                "at the minimum window the strip's nine names and SAVED are on one line (step \(StripFit.drawnStep): "
+                "at the minimum window the strip's seven names and SAVED are on one line (step \(StripFit.drawnStep): "
                 + "spacing \(Int(StripPlace.steps[StripFit.drawnStep].spacing))"
                 + (StripPlace.steps[StripFit.drawnStep].short ? ", \"Gear\")" : ")"))
         // M29-00d: My gear's switch, Mine, Cameras and Lenses, on one line, none wrapped, inside the list column.
@@ -583,6 +608,8 @@ enum ControlWidthChecks {
         await C.settle(400)
         await C.press("back")
         _ = await C.wait { !C.exists("back") }
+        // M32-02: the row of views under the strip at the minimum window.
+        await LensesRowChecks.run()
         // M30b-00: the Take out today panel at the minimum window, whatever the pick's name.
         await PanelFitChecks.run(library: library)
     }
@@ -603,8 +630,7 @@ enum CarriedOverChecks {
         await C.click(sample, x: 0.96, y: 0.68)
         guard await C.wait({ C.exists("back") }) else { return C.check(false, "the sample's statistics open") }
         await C.settle(400)
-        await C.key(.character("6"), .command)
-        _ = await C.wait(timeout: 2) { C.isSelected("statistic.focalLengths") }
+        await C.show("focalLengths")
         let allLenses = C.containsText("One bar per 35mm-equivalent length")
         let total = C.element("statistics.total").flatMap { $0.axLabel ?? $0.axValue } ?? ""
         C.check(allLenses, "Focal lengths with all lenses: a 35mm-equivalent axis")
@@ -770,9 +796,7 @@ enum CarriedOverChecks {
 private enum StatisticsChecks {
     typealias C = InteractionCheck
 
-    static func selected() -> String? {
-        StripPlace.all.first { C.isSelected("statistic.\($0.id)") }?.id
-    }
+    static func selected() -> String? { C.placeShowing() }
 
     static func menuItem(_ title: String) -> NSMenuItem? {
         func find(_ menu: NSMenu?) -> NSMenuItem? {
@@ -843,7 +867,7 @@ private enum StatisticsChecks {
             ("Next Chart Kind", "e", .command), ("Reset Date Range", "0", .command), ("Rescan Source", "r", .command),
             ("Copy Share Image", "c", [.command, .shift]), ("Share Image…", "s", [.command, .shift]),
             ("Save View…", "s", .command),
-        ] + Statistic.standard.map { ($0.title, String($0.number), NSEvent.ModifierFlags.command) }
+        ] + StripTab.all.map { ($0.title, String($0.number), NSEvent.ModifierFlags.command) }
         // The arrows are the menu's only while they change statistic (on the grid they are the grid's).
         await openSample()
         refreshViewMenu()
@@ -889,17 +913,27 @@ private enum StatisticsChecks {
         C.check(await C.wait(timeout: 2) { selected() == "cameras" }, "Right shows the next statistic")
         await C.key(.left)
         C.check(await C.wait(timeout: 2) { selected() == "brands" }, "Left shows the previous statistic")
-        for statistic in Statistic.standard {
-            await C.key(.character(String(statistic.number)), .command)
-            C.check(await C.wait(timeout: 2) { selected() == statistic.id }, "Command-\(statistic.number) shows \(statistic.title)")
+        // M32-02: Command-1 to Command-7 open the seven places; 04 Lenses on the view used last.
+        for tab in StripTab.all {
+            await C.key(.character(String(tab.number)), .command)
+            let expected = tab.places[0].id
+            C.check(await C.wait(timeout: 2) { tab.hasViews ? tab.places.contains { $0.id == selected() } : selected() == expected },
+                    "Command-\(tab.number) shows \(tab.title) (\(selected() ?? "-"))")
         }
-        // M28-04: My gear is the ninth place: Right from Countries goes there and stops there.
+        await C.key(.character("6"), .command)
+        _ = await C.wait(timeout: 2) { selected() == "countries" }
+        for key in ["8", "9"] {
+            await C.key(.character(key), .command)
+            await C.settle(300)
+            C.check(selected() == "countries", "Command-\(key) does nothing (\(selected() ?? "-"))")
+        }
+        // M28-04: My gear is the last place: Right from Countries goes there and stops there.
         await C.key(.right)
         C.check(await C.wait(timeout: 2) { selected() == "gear" }, "Right from Countries shows My gear")
         await C.key(.right)
         C.check(selected() == "gear", "Right at My gear, the last place, stays")
-        await C.key(.character("9"), .command)
-        C.check(selected() == "gear", "Command-9 shows My gear")
+        await C.key(.character("7"), .command)
+        C.check(selected() == "gear", "Command-7 shows My gear")
         await C.key(.left)
         C.check(await C.wait(timeout: 2) { selected() == "countries" }, "Left from My gear shows Countries")
 
@@ -913,7 +947,7 @@ private enum StatisticsChecks {
             await C.key(.character("e"), .command)
             C.check(await C.wait(timeout: 2) { C.isSelected(expected) }, "Command-E steps to \(expected) (step \(step))")
         }
-        await C.key(.character("7"), .command)
+        await C.key(.character("5"), .command)
         _ = await C.wait(timeout: 2) { selected() == "years" }
         C.check(!enabled("Next Chart Kind"), "Command-E is disabled on Years (bars only)")
         C.check(!enabled("Rescan Source"), "Command-R is disabled for the sample")
@@ -944,8 +978,7 @@ private enum StatisticsChecks {
                 "Command-0 resets the range (\(rangeLabel()))")
 
         // The lens list holds Escape and the arrows while it is open.
-        await C.key(.character("6"), .command)
-        _ = await C.wait(timeout: 2) { selected() == "focalLengths" }
+        await C.show("focalLengths")
         await C.press("lensPicker")
         C.check(await C.wait(timeout: 2) { NSApp.windows.contains { $0.isVisible && $0.className.contains("Popover") } },
                 "the lens list opens")
@@ -1189,7 +1222,7 @@ enum PressChecks {
         C.check(await C.wait(timeout: 3) { state() == "Closed" }, "a second accessibility press closes it (now \(state() ?? "-"))")
 
         // My gear: a row, the switch and Another, which worked already in M28.
-        await C.key(.character("9"), .command)
+        await C.key(.character("7"), .command)
         guard await C.wait(timeout: 10, { C.exists("gear.row") }) else { return C.check(false, "My gear lists rows") }
         press(C.element("gear.view.cameras"))
         C.check(await C.wait(timeout: 3) { C.isSelected("gear.view.cameras") }, "an accessibility press on Cameras shows Cameras")

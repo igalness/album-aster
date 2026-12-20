@@ -3,6 +3,14 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m32" it renders the Lenses tab and Apertures (1.5.0), from in-memory
+# stores only (the sample, the test fixture and invented apertures), at
+# 2880 x 1800 and at the minimum window (minimum-window/): tab 04 on each of
+# its views with the row under the strip, and Brands without it (lenses-tab/);
+# Apertures as Bars and as Over time with all lenses, one lens and a phone's
+# lens, and its list scrolled to its end (apertures/); Apertures' share cards
+# (cards/); and a saved view of Focal ranges as 1.4.0 stored it, opened (saved/).
+#
 # With "m30b" it renders the Take out today panel with long names, today fixed at
 # 7 December 2026 and from in-memory stores only, at 2880 x 1800 and at the minimum
 # window: the sample's zoom lens pick and an invented 45-character lens pick with

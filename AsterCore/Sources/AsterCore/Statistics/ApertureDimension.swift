@@ -85,6 +85,51 @@ public enum ApertureScale {
 
     /// The order the store's groups come in: f/1 and what lies beyond it first.
     static let thirdsOrder = [widerKey] + thirds + [narrowerKey]
+
+    /// The whole stop of a third's key: "2" for "1.8"; f/1 and f/32 for what lies beyond them.
+    /// Any other key (unknown, phones) is kept.
+    public static func wholeStopKey(ofThirdKey key: String) -> String {
+        switch key {
+        case widerKey: return wholeStops[0]
+        case narrowerKey: return wholeStops[wholeStops.count - 1]
+        default: return thirds.firstIndex(of: key).map { wholeStops[wholeStop(ofThird: $0)] } ?? key
+        }
+    }
+
+    /// M32-05: groups counted in thirds, added up by whole stop, in f-stop order: Over time's
+    /// rows from the bars' own counts, with no query of their own. Equal to counting by
+    /// `Dimension.apertureStop` (or its all-cameras twin).
+    public static func byWholeStop(_ groups: [GroupCount]) -> [GroupCount] {
+        var values: [String: Double] = [:]
+        var order: [String] = []
+        for group in groups {
+            let key = group.isUnknown ? group.key : wholeStopKey(ofThirdKey: group.key)
+            if values[key] == nil { order.append(key) }
+            values[key, default: 0] += group.value
+        }
+        let rank = Dictionary(uniqueKeysWithValues: wholeStops.enumerated().map { ($1, $0) })
+        let unknown = Set(groups.filter(\.isUnknown).map(\.key))
+        return order.enumerated().sorted { a, b in
+            let ua = unknown.contains(a.element), ub = unknown.contains(b.element)
+            if ua != ub { return ub }
+            let ra = rank[a.element] ?? wholeStops.count, rb = rank[b.element] ?? wholeStops.count
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map { GroupCount(key: $0.element, value: values[$0.element]!, isUnknown: unknown.contains($0.element)) }
+    }
+
+    /// The same for split counts by year or month: Over time's cells from the thirds' counts.
+    public static func byWholeStop(_ counts: [SplitCount]) -> [SplitCount] {
+        struct Pair: Hashable { let key: String, splitKey: String?, isUnknown: Bool }
+        var values: [Pair: Int] = [:]
+        var order: [Pair] = []
+        for count in counts {
+            let pair = Pair(key: count.isUnknown ? count.key : wholeStopKey(ofThirdKey: count.key), splitKey: count.splitKey,
+                                       isUnknown: count.isUnknown)
+            if values[pair] == nil { order.append(pair) }
+            values[pair, default: 0] += count.value
+        }
+        return order.map { SplitCount(key: $0.key, splitKey: $0.splitKey, value: values[$0]!, isUnknown: $0.isUnknown) }
+    }
 }
 
 extension Dimension {
@@ -120,6 +165,8 @@ extension Dimension {
 
     /// The four Apertures dimensions.
     static let apertureIds: Set<String> = [apertureThird.id, apertureThirdAllCameras.id, apertureStop.id, apertureStopAllCameras.id]
-    var isAperture: Bool { Self.apertureIds.contains(id) }
-    var isApertureByStop: Bool { id == Self.apertureStop.id || id == Self.apertureStopAllCameras.id }
+    /// One of the four Apertures dimensions.
+    public var isAperture: Bool { Self.apertureIds.contains(id) }
+    /// Apertures by whole stop: Over time's rows.
+    public var isApertureByStop: Bool { id == Self.apertureStop.id || id == Self.apertureStopAllCameras.id }
 }

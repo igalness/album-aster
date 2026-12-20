@@ -317,6 +317,12 @@ private struct BarChartView: View {
                             .fixedSize()
                     }
                 }
+                // M32-05: Apertures labels its whole stops; every third is a tick.
+                if isApertures {
+                    AxisMarks(values: keys) { _ in
+                        AxisTick(centered: true, length: 5, stroke: StrokeStyle(lineWidth: 1)).foregroundStyle(Theme.panelInkSecondary)
+                    }
+                }
             }
             .chartYScale(domain: 0...axis.upper)
             .chartYAxis { valueAxis }
@@ -401,8 +407,17 @@ private struct BarChartView: View {
         }
     }
 
-    /// With many bars, label only every n-th one so labels never collide.
+    /// Apertures in thirds of a stop (M32-05).
+    private var isApertures: Bool { input.statistic.dimension.isAperture && !input.statistic.dimension.isApertureByStop }
+
+    /// With many bars, label only every n-th one so labels never collide. M32-05: Apertures labels
+    /// its whole stops and its ends, every other whole stop where there is no room for all.
     private var thinnedKeys: [String] {
+        if isApertures {
+            let named = keys.filter { ApertureScale.wholeStops.contains($0) || $0 == ApertureScale.widerKey || $0 == ApertureScale.narrowerKey }
+            let step = max(1, Int((Double(named.count) / Double(input.axisLabels)).rounded(.up)))
+            return named.enumerated().filter { $0.offset.isMultiple(of: step) }.map(\.element)
+        }
         let step = max(1, Int((Double(keys.count) / Double(input.axisLabels)).rounded(.up)))
         return keys.enumerated().filter { $0.offset.isMultiple(of: step) }.map(\.element)
     }
@@ -413,6 +428,9 @@ private struct BarChartView: View {
         case Dimension.focalRange.id:
             return label.replacingOccurrences(of: "Under ", with: "<").replacingOccurrences(of: " mm and over", with: "+")
                 .replacingOccurrences(of: " mm", with: "")
+        // M32-05: the ends that hold what lies beyond: "≤ f/1", "≥ f/32".
+        case _ where input.statistic.dimension.isAperture:
+            return label.replacingOccurrences(of: "f/1 and wider", with: "≤ f/1").replacingOccurrences(of: "f/32 and narrower", with: "≥ f/32")
         default:
             return label
         }

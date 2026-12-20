@@ -21,6 +21,8 @@ struct StatisticsCommands {
     /// M28-04: the place on the strip, a statistic or My gear; what walks the strip walks these.
     var place: StripPlace { model.place }
     func select(_ place: StripPlace) { model.place = place }
+    /// M32-02: a tab of the strip, as a click on it does: 04 Lenses opens on the view used last.
+    func open(_ tab: StripTab) { model.open(tab) }
     /// My gear shows: no chart, split, range, share image or saved view to make here.
     private var onGear: Bool { model.showsGear }
 
@@ -98,11 +100,18 @@ struct ViewCommands: Commands {
             Button("Next Statistic") { if commands?.arrowsFree == true, let next = commands?.next { commands?.select(next) } }
                 .keyboardShortcut(arrowsFree ? KeyboardShortcut(.rightArrow, modifiers: []) : nil)
                 .disabled(!arrowsFree || commands?.next == nil)
-            // M28-04: the eight statistics, then My gear on Command-9.
-            ForEach(StripPlace.all) { place in
-                Button(place.title) { commands?.select(place) }
-                    .keyboardShortcut(KeyEquivalent(Character(String(place.number))), modifiers: .command)
+            // M32-02: the seven places on Command-1 to Command-7, the views of 04 Lenses under it,
+            // set in. Command-8 and Command-9 do nothing.
+            ForEach(StripTab.all) { tab in
+                Button(tab.title) { commands?.open(tab) }
+                    .keyboardShortcut(KeyEquivalent(Character(String(tab.number))), modifiers: .command)
                     .disabled(commands == nil)
+                if tab.hasViews {
+                    ForEach(tab.places) { place in
+                        Button(Self.viewTitle(place.title)) { commands?.select(place) }
+                            .disabled(commands == nil)
+                    }
+                }
             }
             Divider()
             Button("Next Chart Kind") { commands?.nextChartKind() }
@@ -155,6 +164,9 @@ struct ViewCommands: Commands {
             Divider()
         }
     }
+
+    /// A view of 04 Lenses in the menu, set in under the tab: the menu has no indent of its own.
+    static func viewTitle(_ title: String) -> String { "\u{2003}\(title)" }
 
     private func splitItem(_ title: String, _ split: Split?) -> some View {
         Toggle(title, isOn: Binding(get: { commands != nil && commands?.split == split }, set: { if $0 { commands?.setSplit(split) } }))

@@ -148,7 +148,7 @@ enum ScreenRenderer {
             let model = StatisticsModel(store: library.store, sourceId: id, sourceName: library.sample.name, isSample: true, selected: statistic)
             await model.load()
             model.lens = "XF18-55mmF2.8-4 R LM OIS"
-            await model.loadFocalLengths()
+            await model.loadLensStatistics()
             screens.append(Screen(name: "sample-focalLengths-xf18-55", size: size, view: AnyView(StatisticsView(model: model, scrolls: false))))
         }
         return screens
@@ -362,7 +362,7 @@ enum ScreenRenderer {
         let lensModel = await model(sample.store, sampleId, "Sample", "focalLengths",
                                     range: DateRange(first: month("2016-01"), last: month("2016-12")), isSample: true)
         lensModel.lens = "XF18-55mmF2.8-4 R LM OIS"
-        await lensModel.loadFocalLengths()
+        await lensModel.loadLensStatistics()
         screens.append(screen("empty-lens-in-range", lensModel))
         // A range with no photos at all: a gap between two trips.
         if let store = try? MediaStore.inMemory() {
@@ -1227,7 +1227,7 @@ enum ScreenRenderer {
         // One lens on Focal lengths.
         let lensModel = await model("focalLengths", nil, nil)
         lensModel.lens = "XF18-55mmF2.8-4 R LM OIS"
-        await lensModel.loadFocalLengths()
+        await lensModel.loadLensStatistics()
         card("card-focalLengths-one-lens", lensModel, b: true)
         // Another accent: the card is in the user's.
         card("card-countries-safelight", await model("countries", nil, nil), accent: AccentColors(rgb: AccentPreset.safelight.rgb))
@@ -1342,7 +1342,7 @@ enum ScreenRenderer {
         // Focal lengths with the Tamron 24-70 picked (M2-05).
         let tamron = await model(5)
         tamron.lens = "TAMRON SP 24-70mm F/2.8 Di VC USD G2 A032N"
-        await tamron.loadFocalLengths()
+        await tamron.loadLensStatistics()
         screens.append(Screen(name: "lightroom-focalLengths-tamron-24-70", size: window, view: AnyView(StatisticsView(model: tamron, scrolls: false))))
 
         // Appearance (M2-06), then other screens in another accent to show it applies everywhere.

@@ -22,6 +22,10 @@ final class StatisticsModel {
         // While results grow, a statistic is counted afresh when it is picked.
         didSet {
             guard selected != oldValue else { return }
+            // M32-03: the picked lens is shared by the views with the lens picker; any other clears it.
+            if !selected.hasLensPicker, filters.lens != nil { lens = nil }
+            // M32-02: tab 04 opens on the view used last.
+            if StripTab.lenses.contains(.statistic(selected)) { defaults.set(selected.id, forKey: Self.lensViewKey) }
             // M29-00a: another statistic's list starts at its top.
             smallerScroll = nil
             // M21-00b: what was counted ahead was for the statistic that was showing.
@@ -45,13 +49,35 @@ final class StatisticsModel {
         get { showsGear ? .gear : .statistic(selected) }
         set {
             switch newValue {
-            case .gear: showsGear = true
+            case .gear:
+                // M32-03: another tab clears the picked lens.
+                if filters.lens != nil { lens = nil }
+                showsGear = true
             case .statistic(let statistic):
                 showsGear = false
                 selected = statistic
             }
         }
     }
+
+    /// M32-02: the strip's tab showing.
+    var tab: StripTab { StripTab.tab(of: place) }
+
+    /// M32-02: opens a tab of the strip (a click on it, or Command-1 to Command-7). 04 Lenses
+    /// opens on the view used last, Lenses on a first launch; already on it, it stays on its view.
+    func open(_ tab: StripTab) {
+        guard tab != self.tab || !tab.hasViews else { return }
+        place = tab.hasViews ? lastLensView : tab.places[0]
+    }
+
+    /// The view of 04 Lenses used last, remembered in the settings (`lensesTab.view`) for every
+    /// source and between launches; Reset forgets it. Lenses until one is chosen.
+    var lastLensView: StripPlace {
+        _ = revision
+        let id = defaults.string(forKey: Self.lensViewKey)
+        return StripTab.lenses.places.first { $0.id == id } ?? StripTab.lenses.places[0]
+    }
+    nonisolated static let lensViewKey = "lensesTab.view"
     /// My gear's list and pick for this source.
     @ObservationIgnored private(set) lazy var gear = GearModel(store: store, defaults: defaults)
 
@@ -80,16 +106,20 @@ final class StatisticsModel {
     /// sources the source IDs are refreshed at every load, as sources come and go.
     private(set) var filters: FilterSet
 
-    /// One lens for the focal lengths statistic; `nil` is all lenses.
+    /// One lens for the statistics with the lens picker (Focal lengths; M32-03: Apertures too),
+    /// shared by them; `nil` is all lenses.
     var lens: String? {
         get { filters.lens }
         set {
             guard newValue != filters.lens else { return }
             filters.lens = newValue
             discardAhead()
-            Task { await loadFocalLengths() }
+            Task { await loadLensStatistics() }
         }
     }
+
+    /// The lens a statistic is counted with: the picked one, only where it has the picker.
+    func pickedLens(for statistic: Statistic) -> String? { statistic.hasLensPicker ? lens : nil }
 
     /// The date range (M14-03); `nil` is all time.
     var dateRange: DateRange? { filters.dateRange }
@@ -189,7 +219,7 @@ final class StatisticsModel {
         guard let split else { return (count(statistic, filters: filters, histogram: histogram, statistics: statistics), nil) }
         let counted = countSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: statistics, order: order)
         var unlensed = filters
-        if statistic.id != "focalLengths" { unlensed.lens = nil }
+        if !statistic.hasLensPicker { unlensed.lens = nil }
         let dimension = dimension(of: statistic, filters: unlensed, histogram: histogram)
         return ((Statistics.groups(from: counted.counts, dimension: dimension), dimension.id), counted)
     }
@@ -218,7 +248,7 @@ final class StatisticsModel {
     nonisolated private static func splitQuery(_ statistic: Statistic, filters: FilterSet, histogram: MonthHistogram)
         -> (AsterCore.Dimension, FilterSet) {
         var filters = filters
-        if statistic.id != "focalLengths" { filters.lens = nil }
+        if !statistic.hasLensPicker { filters.lens = nil }
         return (dimension(of: statistic, filters: filters, histogram: histogram), filters)
     }
 
@@ -274,7 +304,7 @@ final class StatisticsModel {
             if index == 0 {
                 both.counts = (try? statistics.splitCounts(plan.counted, by: plan.time, measure: statistic.measure, filters: plan.filters)) ?? []
             } else {
-                both.years = (try? statistics.groupedCounts(plan.time, measure: years.measure, filters: plan.filters)) ?? []
+                both.years = (try? statistics.groupedCounts(plan.time, measure: years.measure, filters: plan.yearsFilters)) ?? []
             }
         }
         return plan.assemble(counts: both.counts, years: both.years)
@@ -288,7 +318,7 @@ final class StatisticsModel {
         let plan = overTimePlan(statistic, filters: filters, histogram: histogram)
         let counts = try await statistics.cancellableSplitCounts(plan.counted, by: plan.time, measure: statistic.measure, filters: plan.filters)
         if plan.yearsFromCounts { return plan.assemble(counts: counts, years: nil) }
-        let years = try await statistics.cancellableGroupedCounts(plan.time, measure: years.measure, filters: plan.filters)
+        let years = try await statistics.cancellableGroupedCounts(plan.time, measure: years.measure, filters: plan.yearsFilters)
         return plan.assemble(counts: counts, years: years)
     }
 
@@ -297,7 +327,10 @@ final class StatisticsModel {
     struct OverTimePlan: Sendable {
         let counted: AsterCore.Dimension
         let time: AsterCore.Dimension
+        /// The statistic's filters: with the lens where it has the picker (M32-03).
         let filters: FilterSet
+        /// Years' filters: never a lens, as Years is counted.
+        let yearsFilters: FilterSet
         let yearsFromCounts: Bool
 
         /// Years' groups from the counts when they add up to them, else from their own query.
@@ -309,10 +342,13 @@ final class StatisticsModel {
 
     nonisolated static func overTimePlan(_ statistic: Statistic, filters: FilterSet, histogram: MonthHistogram) -> OverTimePlan {
         var filters = filters
-        filters.lens = nil
+        if !statistic.hasLensPicker { filters.lens = nil }
+        var yearsFilters = filters
+        yearsFilters.lens = nil
         let counted = dimension(of: statistic, filters: filters, histogram: histogram)
-        return OverTimePlan(counted: counted, time: dimension(of: years, filters: filters, histogram: histogram), filters: filters,
-                            yearsFromCounts: counted.inclusion == nil && statistic.measure == years.measure)
+        return OverTimePlan(counted: counted, time: dimension(of: years, filters: yearsFilters, histogram: histogram), filters: filters,
+                            yearsFilters: yearsFilters,
+                            yearsFromCounts: counted.inclusion == nil && statistic.measure == years.measure && filters.lens == nil)
     }
 
     /// A statistic's groups with its Over time: the bars added up from the over-time counts
@@ -322,7 +358,7 @@ final class StatisticsModel {
                                               statistics: Statistics) -> ((groups: [GroupCount], dimension: String), OverTimeCounted) {
         let counted = countOverTime(statistic, filters: filters, histogram: histogram, statistics: statistics)
         var unlensed = filters
-        unlensed.lens = nil
+        if !statistic.hasLensPicker { unlensed.lens = nil }
         let dimension = dimension(of: statistic, filters: unlensed, histogram: histogram)
         return ((Statistics.groups(from: counted.counts, dimension: dimension), dimension.id), counted)
     }
@@ -364,7 +400,7 @@ final class StatisticsModel {
     /// from its counts, as `countWithOverTime` gives them.
     private func landOverTime(_ counted: OverTimeCounted, for statistic: Statistic) {
         var unlensed = filters
-        unlensed.lens = nil
+        if !statistic.hasLensPicker { unlensed.lens = nil }
         let dimension = Self.dimension(of: statistic, filters: unlensed, histogram: histogram)
         groups[statistic.id] = Statistics.groups(from: counted.counts, dimension: dimension)
         countedBy[statistic.id] = dimension.id
@@ -379,7 +415,9 @@ final class StatisticsModel {
         let byMonth = counted.time == Dimension.month.id
         let years = StatisticSummary(groups: counted.years, statistic: byMonth ? Self.years.byMonth() : Self.years, chart: .bar,
                                      timeAxis: timeAxis(for: Self.years, byMonth: byMonth))
-        return OverTimeSummary(summary: summary, years: years, counts: counted.counts)
+        // M32-05: Apertures is counted in thirds; its grid has one row per whole stop.
+        let counts = statistic.id == "apertures" ? ApertureScale.byWholeStop(counted.counts) : counted.counts
+        return OverTimeSummary(summary: summary, years: years, counts: counts)
     }
 
     /// Over time is shown and its counts are there for the bars showing.
@@ -591,19 +629,25 @@ final class StatisticsModel {
     /// Why a chart has nothing to draw, in plain words.
     func emptyReason(for statistic: Statistic, summary: StatisticSummary? = nil) -> String {
         if let summary, isEmptyRange(summary), !scanInProgress {
-            if lens != nil, statistic.id == "focalLengths" { return "No photos with this lens in this range." }
+            if lens != nil, statistic.hasLensPicker { return "No photos with this lens in this range." }
             if statistic.id == "phoneCameras", rangeCount > 0 { return "None of the photos in this range were taken with a phone." }
             return "No photos in this range"
         }
         if sourceCount == 0 { return "No source yet. Add a Lightroom library, Apple Photos or a folder on the sources screen." }
         if scanInProgress { return "Still scanning. This chart fills in when the scan has read the photos." }
         if lens != nil, statistic.id == "focalLengths" { return "No photos with this lens have a focal length." }
+        if lens != nil, statistic.id == "apertures" { return "No photos with this lens record an aperture." }
         if statistic.id == "phoneCameras" { return "No photos here were taken with a phone." }
+        // M32-05: with all lenses Apertures leaves phones and tablets out.
+        if statistic.id == "apertures", let summary, summary.leftOut > 0, summary.unknown == 0 {
+            return "Every photo here was taken with a phone or a tablet. Pick one of its lenses to see its apertures."
+        }
         let field = switch statistic.id {
         case "brands": "a camera brand"
         case "cameras": "a camera model"
         case "lenses": "a lens name"
         case "focalRanges", "focalLengths": "a focal length"
+        case "apertures": "an aperture"
         case "years": "a capture date"
         default: "a location"
         }
@@ -616,7 +660,7 @@ final class StatisticsModel {
     /// A note for statistics that need file headers while some Apple Photos have none.
     func headerNote(for statistic: Statistic) -> String? {
         guard let coverage = headerCoverage, coverage.withDetails < coverage.photos,
-              ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths"].contains(statistic.id) else { return nil }
+              ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "apertures"].contains(statistic.id) else { return nil }
         var note = "Apple Photos camera details for \(coverage.withDetails.formatted()) of \(coverage.photos.formatted()) photos"
         if coverage.notLocal > 0 { note += " · \(coverage.notLocal.formatted()) are in iCloud and not read yet" }
         if coverage.pending > 0 { note += " · still reading" }
@@ -671,7 +715,7 @@ final class StatisticsModel {
     /// Years by month for a range of 24 months or fewer (M14-02).
     nonisolated static func dimension(of statistic: Statistic, filters: FilterSet, histogram: MonthHistogram) -> AsterCore.Dimension {
         if statistic.fillsYearGaps, let range = filters.dateRange, range.showsMonths(in: histogram) { return .month }
-        return statistic.dimension(lens: statistic.id == "focalLengths" ? filters.lens : nil)
+        return statistic.dimension(lens: statistic.hasLensPicker ? filters.lens : nil)
     }
 
     /// What one statistic's count needs: the groups, by its dimension, with the
@@ -679,7 +723,7 @@ final class StatisticsModel {
     nonisolated private static func count(_ statistic: Statistic, filters: FilterSet, histogram: MonthHistogram,
                                           statistics: Statistics) -> (groups: [GroupCount], dimension: String) {
         var filters = filters
-        if statistic.id != "focalLengths" { filters.lens = nil }
+        if !statistic.hasLensPicker { filters.lens = nil }
         let dimension = dimension(of: statistic, filters: filters, histogram: histogram)
         let groups = (try? statistics.groupedCounts(dimension, measure: statistic.measure, filters: filters)) ?? []
         return (groups, dimension.id)
@@ -747,7 +791,7 @@ final class StatisticsModel {
             if let brands = quick.brandOrder { brandOrder = brands }
             histogram = quick.histogram
             self.filters.dateRange = quick.range
-            if self.lens == filters.lens || first.id != "focalLengths" {
+            if self.lens == filters.lens || !first.hasLensPicker {
                 groups[first.id] = quick.counted.groups
                 countedBy[first.id] = quick.counted.dimension
                 if splitChoice(first.id) == quick.split?.split { splitCounted[first.id] = quick.split }
@@ -840,10 +884,13 @@ final class StatisticsModel {
         for id in loadedOverTimes.keys where !Statistic.standard.contains(where: { $0.id == id && showsOverTime($0) }) {
             loadedOverTimes[id] = nil
         }
-        // The lens changed while counting: its own reload has the right focal lengths.
+        // The lens changed while counting: its own reload has the right focal lengths and apertures.
         if self.lens != filters.lens {
-            loaded["focalLengths"] = groups["focalLengths"]
-            loadedBy["focalLengths"] = countedBy["focalLengths"]
+            for statistic in Statistic.standard where statistic.hasLensPicker {
+                loaded[statistic.id] = groups[statistic.id]
+                loadedBy[statistic.id] = countedBy[statistic.id]
+                loadedOverTimes[statistic.id] = overTimeCounted[statistic.id]
+            }
         }
         withAnimation(firstLoad ? nil : Self.change) {
             groups = loaded
@@ -1477,21 +1524,37 @@ final class StatisticsModel {
         var histogram: MonthHistogram
     }
 
-    /// Reloads the focal lengths statistic for the picked lens.
-    func loadFocalLengths() async {
-        guard let statistic = Statistic.standard.first(where: { $0.id == "focalLengths" }) else { return }
+    /// Reloads the statistics with the lens picker for the picked lens (M32-03: Focal lengths
+    /// and Apertures): the one showing first, with its Over time where it is drawn so.
+    func loadLensStatistics() async {
+        let lensed = Statistic.standard.filter(\.hasLensPicker).sorted { a, _ in a == selected }
         let mine = serial
         let store = store, filters = filters, histogram = histogram
-        let (counted, crop) = await Task.detached(priority: .userInitiated) { () -> ((groups: [GroupCount], dimension: String), Double?) in
+        let overTime = Set(lensed.filter(showsOverTime).map(\.id))
+        let (counted, crop) = await Task.detached(priority: .userInitiated) {
+            () -> ([String: ((groups: [GroupCount], dimension: String), OverTimeCounted?)], Double?) in
             let statistics = Statistics(store: store)
-            let counted = Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
+            var counted: [String: ((groups: [GroupCount], dimension: String), OverTimeCounted?)] = [:]
+            for statistic in lensed {
+                if overTime.contains(statistic.id) {
+                    let (groups, grid) = Self.countWithOverTime(statistic, filters: filters, histogram: histogram, statistics: statistics)
+                    counted[statistic.id] = (groups, grid)
+                } else {
+                    counted[statistic.id] = (Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics), nil)
+                }
+            }
             let crop = filters.lens.flatMap { try? statistics.cropFactor(forLens: $0, filters: filters) }
             return (counted, crop)
         }.value
         guard mine == serial, filters.lens == self.filters.lens else { return }
-        groups[statistic.id] = counted.groups
-        countedBy[statistic.id] = counted.dimension
+        for statistic in lensed {
+            guard let (groups, grid) = counted[statistic.id] else { continue }
+            self.groups[statistic.id] = groups.groups
+            countedBy[statistic.id] = groups.dimension
+            overTimeCounted[statistic.id] = showsOverTime(statistic) ? grid : nil
+        }
         lensCropFactor = crop
+        countAhead()
     }
 
     /// The crop factor the picked lens was used at, for its prime markers.
@@ -1578,7 +1641,7 @@ final class StatisticsModel {
     var savedState: SavedView {
         _ = revision
         return SavedView(statistic: selected.id, chartKind: chartStyle(for: selected), split: split(for: selected)?.id,
-                         range: filters.dateRange, lens: selected.hasLensPicker ? lens : nil)
+                         range: filters.dateRange, lens: pickedLens(for: selected))
     }
 
     /// Opens a saved view: exactly what making its choices by hand would do, through the
@@ -1657,8 +1720,14 @@ final class StatisticsModel {
         let timeAxis = timeAxis(for: statistic, byMonth: shown.dimension.id == Dimension.month.id)
         // Summarised by the dimension actually counted: with all lenses, focal
         // lengths are 35mm equivalents and their long tail folds (M6-06).
-        let counted = shown.dimension.id == Dimension.month.id ? shown : shown.withDimension(statistic.dimension(lens: lens))
-        return (counted, StatisticSummary(groups: groups, statistic: counted, chart: drawnStyle(for: statistic), timeAxis: timeAxis))
+        let counted = shown.dimension.id == Dimension.month.id ? shown : shown.withDimension(statistic.dimension(lens: pickedLens(for: statistic)))
+        let style = drawnStyle(for: statistic)
+        // M32-05: Apertures over time has one row per whole stop, added up from its thirds.
+        if style == .overTime, counted.dimension.isAperture {
+            let byStop = statistic.withDimension(statistic.dimension(lens: pickedLens(for: statistic), overTime: true))
+            return (byStop, StatisticSummary(groups: ApertureScale.byWholeStop(groups), statistic: byStop, chart: style))
+        }
+        return (counted, StatisticSummary(groups: groups, statistic: counted, chart: style, timeAxis: timeAxis))
     }
 
     /// With a range, Years folds only what lies before the track, and by month fills the whole
@@ -1680,7 +1749,7 @@ final class StatisticsModel {
         return ShareCard(statistic: shown(selected), summary: summary,
                          span: ShareCard.span(of: countedRange, in: histogram), isRange: countedRange != nil,
                          isSample: isSample, isPartial: isPartial,
-                         lens: selected.id == "focalLengths" ? lens : nil,
+                         lens: pickedLens(for: selected),
                          // M20-06: a split card names its split, once it is counted for the bars showing.
                          split: splitSummary(for: selected)?.split,
                          // M24-04: an Over time card names the kind and takes the tall panel.

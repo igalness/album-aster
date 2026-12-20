@@ -131,6 +131,9 @@ struct LargeInventedSource: LibrarySource {
         }
     }
 
+    /// M32-05: the f-numbers the cameras shoot at, a third of a stop apart and beyond.
+    static let apertures: [Double] = [1.4, 1.8, 2, 2.2, 2.8, 3.2, 4, 4.5, 5.6, 6.3, 7.1, 8, 9, 11, 13, 16, 22]
+
     static func items(part: Int) -> [MediaItem] {
         var random = Generator(state: 0x88_000 + UInt64(part))
         var items: [MediaItem] = []
@@ -152,6 +155,9 @@ struct LargeInventedSource: LibrarySource {
                 item.lens = lens.name
                 item.focalLength = lens.focal
                 item.focalLength35 = lens.focal35
+                // M32-05: an aperture for every photo, from its place in the list, so Apertures has
+                // something to count; the random numbers drawn, and so every other statistic, are as before.
+                item.aperture = kit.make == "Apple" ? 1.6 : Self.apertures[(items.count * 7) % Self.apertures.count]
                 let month = 1 + random.below(12), day = 1 + random.below(28)
                 item.captureDate = String(format: "%04d-%02d-%02dT%02d:%02d:00", year, month, day, 8 + random.below(13), random.below(60))
                 if random.chance(kit.gps) {

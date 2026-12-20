@@ -39,7 +39,7 @@ enum SavedViewsCheck {
             await model.load()
             await model.countSplitIfNeeded()
             await model.countOverTimeIfNeeded()
-            if model.selected.hasLensPicker { await model.loadFocalLengths() }
+            if model.selected.hasLensPicker { await model.loadLensStatistics() }
             try? await Task.sleep(for: .milliseconds(100))
         }
 
@@ -65,6 +65,9 @@ enum SavedViewsCheck {
                 SavedView(statistic: "focalLengths", chartKind: .bar, split: nil, range: long, lens: lens),
                 SavedView(statistic: "focalRanges", chartKind: .pie, split: "brand", range: nil, lens: nil),
                 SavedView(statistic: "phoneCameras", chartKind: .overTime, split: nil, range: long, lens: nil),
+                // M32-03: Apertures holds a lens too; M32-05: and has Over time.
+                SavedView(statistic: "apertures", chartKind: .bar, split: nil, range: long, lens: lens),
+                SavedView(statistic: "apertures", chartKind: .overTime, split: nil, range: nil, lens: nil),
             ]
             for (index, view) in views.enumerated() {
                 let what = "\(name) view \(index) \(view.statistic) \(view.chartKind?.rawValue ?? "-") \(view.split ?? "-") \(view.range.map { "\($0.first?.key ?? "…")…\($0.last?.key ?? "…")" } ?? "all time") \(view.lens ?? "")"
@@ -143,8 +146,32 @@ enum SavedViewsCheck {
             await settle(model)
             check(model.dateRange == DateRange(first: month("1990-01"), last: month("1995-06")).clamped(to: model.histogram),
                   "\(name): a range off the track is clamped as a remembered range is")
+
+            // M32-03: one picked lens, shared by Focal lengths and Apertures; any other view or tab clears it.
+            if let lens {
+                let shared = StatisticsModel(store: library.store, sourceId: sourceId, sourceName: name, defaults: fresh("check-saved-misfit"))
+                await shared.load()
+                shared.place = .statistic(statistic("focalLengths"))
+                shared.lens = lens
+                await settle(shared)
+                shared.place = .statistic(statistic("apertures"))
+                await settle(shared)
+                check(shared.lens == lens && shared.savedState.lens == lens, "\(name): the lens picked on Focal lengths is still picked on Apertures")
+                check(shared.summary(for: statistic("apertures"))?.leftOut == 0, "\(name): with a lens picked nothing is left out")
+                shared.place = .statistic(statistic("lenses"))
+                check(shared.lens == nil, "\(name): moving to Lenses clears the lens")
+                shared.place = .statistic(statistic("focalLengths"))
+                shared.lens = lens
+                shared.place = .gear
+                check(shared.lens == nil, "\(name): moving to My gear clears the lens")
+                // M32-02: tab 04 opens on the view used last.
+                shared.place = .statistic(statistic("apertures"))
+                shared.open(StripTab.all[0])
+                shared.open(StripTab.lenses)
+                check(shared.place.id == "apertures", "\(name): 04 Lenses opens on the view used last (\(shared.place.id))")
+            }
         }
-        check(opened == 20, "every view opened (\(opened))")
+        check(opened == 24, "every view opened (\(opened))")
         check(images >= 12, "share images compared (\(images))")
         FileHandle.standardError.write(Data("  \(opened) views opened, \(images) share images compared byte for byte\n".utf8))
         for suite in ["check-saved-probe", "check-saved-opened", "check-saved-by-hand", "check-saved-misfit"] {

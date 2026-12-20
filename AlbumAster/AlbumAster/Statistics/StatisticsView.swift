@@ -39,9 +39,16 @@ struct StatisticsView: View {
         #endif
         VStack(alignment: .leading, spacing: 14) {
             topBar
-            StatisticStrip(place: $model.place) {
-                // M25-03: the Saved list, at the strip's right end.
-                SavedPicker(model: model, openSheet: { openSaveSheet() })
+            // M32-02: on tab 04, the row of its views right under the strip: the screen gives up
+            // the row's own height and nothing more.
+            VStack(alignment: .leading, spacing: 0) {
+                StatisticStrip(place: model.place, select: { model.open($0) }) {
+                    // M25-03: the Saved list, at the strip's right end.
+                    SavedPicker(model: model, openSheet: { openSaveSheet() })
+                }
+                if model.tab.hasViews {
+                    LensViewsRow(place: model.place) { model.place = $0 }
+                }
             }
             if let activity = activities.first {
                 ScanProgressRow(activity: activity, others: activities.count - 1,
@@ -290,7 +297,10 @@ struct ScanProgressRow: View {
 /// width fits what the strip has beside SAVED is the only one drawn. The strip's own width and
 /// SAVED's are read as they change; a range tick changes neither.
 struct StatisticStrip<Trailing: View>: View {
-    @Binding var place: StripPlace
+    /// M32-02: the place showing; its tab is the one lit.
+    let place: StripPlace
+    /// A tab pressed: 04 Lenses opens on the view used last.
+    var select: (StripTab) -> Void
     @ViewBuilder var trailing: Trailing
     @Environment(\.accentColors) private var accent
     /// The strip's width and SAVED's, as laid out; `nil` until first laid out.
@@ -336,9 +346,9 @@ struct StatisticStrip<Trailing: View>: View {
         let _ = TickProbe.count("strip step built")
         #endif
         return HStack(spacing: step.spacing) {
-            ForEach(StripPlace.all) { item in
-                let on = item == place
-                Button { place = item } label: {
+            ForEach(StripTab.all) { item in
+                let on = item.contains(place)
+                Button { select(item) } label: {
                     StripLabel(number: item.number, title: step.short ? item.shortTitle : item.title)
                         .foregroundStyle(on ? accent.accent : Theme.ink)
                         .frame(minHeight: Theme.minHitTarget)
@@ -389,6 +399,66 @@ struct StripLabel: View {
     }
 }
 
+/// M32-02: the views of 04 Lenses, a second row under the strip, in the strip's style and a
+/// smaller size: Lenses · Focal ranges · Focal lengths · Apertures (Stops down joins in M33).
+/// Each name on one line at its own width, the one showing in the accent and underlined. Built
+/// for five names; the width checks measure it with all five at the minimum window.
+struct LensViewsRow: View {
+    let place: StripPlace
+    var select: (StripPlace) -> Void
+    @Environment(\.accentColors) private var accent
+
+    /// The row's height: what the chart gives up on tab 04.
+    static let height: CGFloat = 36
+    static let spacing: CGFloat = 22
+
+    var body: some View {
+        HStack(spacing: Self.spacing) {
+            ForEach(StripTab.lenses.places) { item in
+                let on = item == place
+                Button { select(item) } label: {
+                    LensViewLabel(title: item.title)
+                        .foregroundStyle(on ? accent.accent : Theme.ink)
+                        .frame(height: Self.height)
+                        .overlay(alignment: .bottom) { if on { Rectangle().fill(accent.accent).frame(height: 2) } }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("lensView.\(item.id)")
+            }
+        }
+        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: Self.height)
+        #if DEBUG
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { ScreenFit.lensViewsRowHeight = $0 }
+        #endif
+    }
+
+    /// The row's width with `titles` and its spacing, as drawn: for the width checks.
+    static func width(_ titles: [String]) -> CGFloat {
+        titles.map { StripMetrics.measure(LensViewLabel(title: $0)) }.reduce(0, +) + spacing * CGFloat(max(titles.count - 1, 0))
+    }
+}
+
+/// One view's name on the row under the strip: the strip's display type, smaller.
+struct LensViewLabel: View {
+    let title: String
+
+    var body: some View {
+        Text(title).displayText(15).tracking(0.45).lineLimit(1).fixedSize()
+    }
+}
+
+#if DEBUG
+/// M32-02: what the width and fit checks read of the screen as it was last laid out.
+enum ScreenFit {
+    nonisolated(unsafe) static var lensViewsRowHeight: CGFloat = 0
+    nonisolated(unsafe) static var chartPanelHeight: CGFloat = 0
+}
+#endif
+
 /// M30-00c: the widths of the strip's names, measured once, and the step that fits a width.
 /// The names and the type are constants, so nothing here is measured again; this is the one
 /// cache M30 allows, and the only one.
@@ -397,13 +467,13 @@ enum StripMetrics {
     /// The spacer between the names and SAVED never goes below this.
     static let spacerMinimum: CGFloat = 14
 
-    /// Each name's width, full and short, by place, measured by SwiftUI's own layout once.
-    private static let widths: [(full: CGFloat, short: CGFloat)] = StripPlace.all.map { place in
-        (measure(StripLabel(number: place.number, title: place.title)),
-         measure(StripLabel(number: place.number, title: place.shortTitle)))
+    /// Each name's width, full and short, by tab, measured by SwiftUI's own layout once.
+    private static let widths: [(full: CGFloat, short: CGFloat)] = StripTab.all.map { tab in
+        (measure(StripLabel(number: tab.number, title: tab.title)),
+         measure(StripLabel(number: tab.number, title: tab.shortTitle)))
     }
 
-    private static func measure(_ label: StripLabel) -> CGFloat {
+    static func measure(_ label: some View) -> CGFloat {
         NSHostingController(rootView: label)
             .sizeThatFits(in: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)).width
     }
@@ -491,7 +561,7 @@ private struct StatisticList: View {
             // The rule above the totals: the last whole row's own rule, kept while the list scrolls.
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
             VStack(spacing: 6) {
-                totalLine(model.lens == nil ? "Photos in this chart" : "Photos with this lens", summary.total)
+                totalLine(model.pickedLens(for: model.selected) == nil ? "Photos in this chart" : "Photos with this lens", summary.total)
                     .accessibilityIdentifier("statistics.total")
                 if summary.unknown > 0 { totalLine(statistic.unknownLabel, summary.unknown) }
                 // M23-05: Over time has no column for undated photos; they stay in the rows' counts.
@@ -566,7 +636,8 @@ private struct StatisticList: View {
                     }
                 }
             }
-            if statistic.id == "focalLengths" {
+            // M32-03: on every view with the lens picker; one picked lens shared by them.
+            if statistic.hasLensPicker {
                 LensPicker(model: model, inline: compact)
             }
             // M20-05: no photo has a value for the split; the chart is all Unknown grey.
@@ -1147,13 +1218,24 @@ private struct ChartPanel: View {
             HStack(alignment: .bottom) {
                 Text(String(format: "%02d", statistic.number)).font(Typography.display(44))
                 Spacer()
-                Text(caption).labelText(12, weight: .regular, tracking: 0.12).foregroundStyle(Theme.panelInkSecondary)
+                VStack(alignment: .trailing, spacing: 4) {
+                    // M32-05: with all lenses Apertures leaves phones and tablets out, and says how many.
+                    if summary.leftOut > 0 {
+                        Text(summary.leftOut == 1 ? "1 phone photo left out" : "\(summary.leftOut.formatted()) phone photos left out")
+                            .labelText(12, weight: .semibold, tracking: 0.12).foregroundStyle(Theme.panelInk)
+                            .accessibilityIdentifier("statistics.leftOut")
+                    }
+                    Text(caption).labelText(12, weight: .regular, tracking: 0.12).foregroundStyle(Theme.panelInkSecondary)
+                }
             }
         }
         .foregroundStyle(Theme.panelInk)
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.panel)
+        #if DEBUG
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { ScreenFit.chartPanelHeight = $0 }
+        #endif
         // Rendered screenshots: the Split by list open, over the legend and the chart.
         .overlayPreferenceValue(SplitButtonBounds.self) { anchor in
             if drawnOpen, let anchor {
@@ -1261,6 +1343,7 @@ enum ChartCaption {
         case ("years", _): return statistic.dimension.id == Dimension.month.id ? "One bar per month" : "One bar per year"
         case ("focalLengths", _): return lensPicked ? "One bar per focal length as shot" : "One bar per 35mm-equivalent length"
         case ("focalRanges", .bar): return "In focal order"
+        case ("apertures", .bar): return "One bar per third of a stop"
         default:
             let shown = chartRows.filter { !$0.isOther }.count
             let folded = chartRows.contains { $0.isOther }

@@ -212,3 +212,34 @@ import Testing
         }
     }
 }
+
+/// M32-05: Over time's whole stops added up from the thirds the bars are counted in equal
+/// counting by whole stop.
+@Suite struct ApertureWholeStopTests {
+    @Test func addingUpThirdsEqualsCountingByWholeStop() throws {
+        let store = try MediaStore.inMemory()
+        var items: [MediaItem] = []
+        let apertures: [Double?] = [0.95, 1, 1.1, 1.2, 1.4, 1.6, 1.7, 1.8, 2, 2.8, 3.5, 4, 5.6, 6.7, 9.5, 11, 22, 32, 45, nil]
+        for (index, aperture) in apertures.enumerated() {
+            for copy in 0...(index % 3) {
+                var item = MediaItem(sourceItemId: "\(index)-\(copy)", kind: .photo)
+                item.makeRaw = index % 5 == 0 ? "Apple" : "NIKON CORPORATION"
+                item.modelRaw = index % 5 == 0 ? "iPhone 13" : "NIKON D610"
+                item.aperture = aperture
+                item.captureDate = "\(2015 + index % 7)-0\(1 + copy)-10T10:00:00"
+                items.append(item)
+            }
+        }
+        try store.importSource(ListSource(location: "stops", items: items))
+        let statistics = Statistics(store: store)
+        for (thirds, stops) in [(Dimension.apertureThird, Dimension.apertureStop), (.apertureThirdAllCameras, .apertureStopAllCameras)] {
+            let added = ApertureScale.byWholeStop(try statistics.groupedCounts(thirds))
+            #expect(added == (try statistics.groupedCounts(stops)), "\(thirds.id)")
+            let addedCells = ApertureScale.byWholeStop(try statistics.splitCounts(thirds, by: .year))
+            let counted = try statistics.splitCounts(stops, by: .year)
+            struct Cell: Hashable { let key: String, year: String?, value: Int }
+            #expect(Set(addedCells.map { Cell(key: $0.key, year: $0.splitKey, value: $0.value) })
+                    == Set(counted.map { Cell(key: $0.key, year: $0.splitKey, value: $0.value) }), "\(thirds.id)")
+        }
+    }
+}

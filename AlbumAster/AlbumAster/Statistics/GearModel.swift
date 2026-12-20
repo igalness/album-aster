@@ -1,12 +1,14 @@
 import AsterCore
 import Foundation
 
-/// The ninth place on the strip (M28-04): the eight statistics, then My gear. `Statistic.standard`
-/// stays eight; only the strip, Previous and Next, the View menu and Command-9 walk these.
+/// Where the screen is (M28-04): a statistic, or My gear. M32-02: what the arrows walk, in
+/// order: every statistic, the four views of 04 Lenses among them, then My gear. The strip
+/// shows these by their tab (`StripTab`).
 enum StripPlace: Hashable, Identifiable {
     case statistic(Statistic)
     case gear
 
+    /// In the order Left and Right walk them: Brands to Countries, then My gear.
     static var all: [StripPlace] { Statistic.standard.map(StripPlace.statistic) + [.gear] }
 
     var id: String {
@@ -16,13 +18,8 @@ enum StripPlace: Hashable, Identifiable {
         }
     }
 
-    /// 1 to 9: the strip's number and the Command key.
-    var number: Int {
-        switch self {
-        case .statistic(let statistic): statistic.number
-        case .gear: Statistic.standard.count + 1
-        }
-    }
+    /// The tab's number on the strip: 1 to 7.
+    var number: Int { StripTab.tab(of: self).number }
 
     var title: String {
         switch self {
@@ -31,18 +28,54 @@ enum StripPlace: Hashable, Identifiable {
         }
     }
 
-    /// The strip's nine names and SAVED stay on one line, at the minimum window too: the space
+    /// The strip's seven names and SAVED stay on one line, at the minimum window too: the space
     /// between names shrinks from 22 to no less than 14; then "My gear" reads "Gear". The type
     /// never shrinks.
     static let steps: [(spacing: CGFloat, short: Bool)] = [(22, false), (20, false), (18, false), (16, false), (14, false), (14, true)]
+}
 
+/// M32-02: the seven places on the strip, 01 Brands to 07 My gear. Each tab is one place to go
+/// to, except 04 Lenses, whose views (Lenses, Focal ranges, Focal lengths, Apertures; Stops down
+/// from M33) are chosen on a second row under the strip. Command-1 to Command-7 open them.
+struct StripTab: Identifiable, Hashable {
+    /// The strip button's id, `statistic.<id>`: the statistic's id, "lenses" for tab 04, "gear".
+    let id: String
+    /// 1 to 7: the strip's number and the Command key.
+    let number: Int
+    let title: String
     /// The title at the minimum window when the names do not fit otherwise.
-    var shortTitle: String {
-        switch self {
-        case .statistic(let statistic): statistic.title
-        case .gear: "Gear"
+    let shortTitle: String
+    /// The places the tab shows; more than one only on 04 Lenses, in the row's order.
+    let places: [StripPlace]
+
+    var hasViews: Bool { places.count > 1 }
+
+    /// The views of 04 Lenses, in the row's order. M33 adds Stops down at the end.
+    static let lensViewIds = ["lenses", "focalRanges", "focalLengths", "apertures"]
+    /// The row's five names in M33, for checking now that the row has room for them.
+    static let lensViewTitlesWithStopsDown = ["Lenses", "Focal ranges", "Focal lengths", "Apertures", "Stops down"]
+
+    static let all: [StripTab] = {
+        let byId = Dictionary(uniqueKeysWithValues: Statistic.standard.map { ($0.id, $0) })
+        func one(_ id: String) -> StripTab {
+            let statistic = byId[id]!
+            return StripTab(id: id, number: statistic.number, title: statistic.title, shortTitle: statistic.title,
+                            places: [.statistic(statistic)])
         }
+        let lenses = StripTab(id: "lenses", number: 4, title: "Lenses", shortTitle: "Lenses",
+                              places: lensViewIds.map { .statistic(byId[$0]!) })
+        let gear = StripTab(id: "gear", number: 7, title: "My gear", shortTitle: "Gear", places: [.gear])
+        return [one("brands"), one("cameras"), one("phoneCameras"), lenses, one("years"), one("countries"), gear]
+    }()
+
+    static var lenses: StripTab { all[3] }
+
+    /// The tab a place is on.
+    static func tab(of place: StripPlace) -> StripTab {
+        all.first { $0.places.contains(place) } ?? all[0]
     }
+
+    func contains(_ place: StripPlace) -> Bool { places.contains(place) }
 }
 
 /// My gear's state on one screen (M28-04): the gear of the open source with the user's ticks,

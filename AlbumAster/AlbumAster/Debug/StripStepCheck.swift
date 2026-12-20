@@ -5,10 +5,11 @@ import SwiftUI
 
 /// M30-00c: the step the strip chooses by arithmetic (`StripMetrics`) against the step the
 /// `ViewThatFits` it replaces chooses (drawn unseen over the strip in this mode only), at every
-/// window width from the minimum to 2,000 points, with each of the nine places chosen, on the
-/// sample. Places are chosen by accessibility presses; nothing is clicked. At the minimum window
-/// the first step already fits, so the same comparison runs again on the strip alone, offscreen,
-/// at strip widths from 900 to 1,250 points, which pass every step.
+/// window width from the minimum to 2,000 points, with each of the strip's tabs chosen (M32-02:
+/// seven), on the sample. Tabs are chosen by accessibility presses; nothing is clicked. At the
+/// minimum window the first step already fits, so the same comparison runs again on the strip
+/// alone, offscreen, at strip widths that pass every step (M32-02: from the narrowest step less
+/// 40 points to the widest plus 40, with SAVED's stand-in and the spacer).
 /// Run as `check-clicks-and-keys.sh` runs the app, with `-isolated -checkClicksAndKeys -onlyStripSteps`
 /// (add `-narrowStripsOnly` for the offscreen half alone), then open the app to make it active.
 @MainActor
@@ -32,7 +33,7 @@ enum StripStepCheck {
         var unreached: [Int] = []
         var counts: [Int: Int] = [:]
         var compared = 0
-        for place in StripPlace.all {
+        for place in StripTab.all {
             PressChecks.press(C.element("statistic.\(place.id)"))
             guard await C.wait(timeout: 5, { C.isSelected("statistic.\(place.id)") }) else {
                 C.check(false, "the strip shows \(place.id)")
@@ -70,15 +71,16 @@ enum StripStepCheck {
     /// so that every step is chosen. A stand-in of fixed width takes SAVED's place: both ways of
     /// choosing see the same one.
     private static func narrowStrips() async {
-        let widths = Array(900...1250)
+        let beside = 96 + StripMetrics.spacerMinimum
+        let widths = Array(Int(StripMetrics.stepWidths.last! + beside - 40)...Int(StripMetrics.stepWidths.first! + beside + 40))
         var differences: [String] = []
         var counts: [Int: Int] = [:]
         var compared = 0
         let offscreen = NSWindow(contentRect: NSRect(x: -6000, y: -6000, width: 1250, height: 120), styleMask: [.borderless],
                                  backing: .buffered, defer: false)
         defer { offscreen.orderOut(nil) }
-        for place in StripPlace.all {
-            let host = NSHostingView(rootView: StatisticStrip(place: .constant(place)) {
+        for place in StripTab.all {
+            let host = NSHostingView(rootView: StatisticStrip(place: place.places[0], select: { _ in }) {
                 Color.clear.frame(width: 96, height: 20)
             }.environment(\.accentColors, AccentColors(rgb: AccentChoice.default.rgb)))
             offscreen.contentView = host

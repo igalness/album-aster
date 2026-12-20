@@ -12,6 +12,8 @@ struct AlbumAsterApp: App {
         AppDelegate.countPhoneLensesIfAsked()
         // M28-00: the same for My gear and "Smaller items": numbers only.
         AppDelegate.countGearIfAsked()
+        // M32-00: apertures, lenses and the Lightroom catalog's keys: numbers only.
+        ApertureCensus.runIfAsked()
         #endif
         // M14-01: before anything opens the store.
         SingleInstanceGuard.enforce()

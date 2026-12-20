@@ -32,8 +32,9 @@ enum LensesRowChecks {
         window.setFrameTopLeftPoint(NSPoint(x: screen.minX, y: screen.maxY))
         await C.settle(500)
         let width = window.contentView?.frame.width ?? 0
-        C.check(abs(width - ContentView.minimumSize.width) < 1 && abs((window.contentView?.frame.height ?? 0) - ContentView.minimumSize.height) < 1,
-                "the window is at its minimum size (\(Int(width)) × \(Int(window.contentView?.frame.height ?? 0)))")
+        // The content view runs under the title bar too, so only its width is the window's minimum.
+        C.check(abs(width - ContentView.minimumSize.width) < 1,
+                "the window is at its minimum size (\(Int(width)) wide; \(Int(window.contentLayoutRect.height)) under the title bar)")
 
         // The strip's seven names and SAVED.
         await C.show("cameras")

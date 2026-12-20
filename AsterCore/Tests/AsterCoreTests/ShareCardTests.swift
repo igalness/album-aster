@@ -234,8 +234,9 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
             for chart in statistic.charts {
                 let (shown, summary) = try screenSummary(statistic, chart: chart, store: store, filters: filters)
                 let card = ShareCard(statistic: shown, summary: summary, span: nil, isRange: range != nil, isSample: true)
-                let timeline = statistic.id == "years"
-                #expect(card.layout == (timeline ? .tallPanel : .standard), "\(shown.headline) \(chart)")
+                // M32-05: Apertures takes the tall panel too.
+                let tall = statistic.id == "years" || statistic.id == "apertures"
+                #expect(card.layout == (tall ? .tallPanel : .standard), "\(shown.headline) \(chart)")
                 seen.insert(shown.headline)
             }
         }
@@ -245,7 +246,8 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
 
     @Test func theLayoutIsTheStatistics() {
         for statistic in Statistic.standard + [Statistic.standard.first { $0.id == "years" }!.byMonth()] {
-            #expect(ShareCard.Layout(for: statistic) == (statistic.fillsYearGaps ? .tallPanel : .standard), "\(statistic.headline)")
+            #expect(ShareCard.Layout(for: statistic) == (statistic.fillsYearGaps || statistic.id == "apertures" ? .tallPanel : .standard),
+                    "\(statistic.headline)")
         }
     }
 }

@@ -248,7 +248,7 @@ private func directCells(_ dimension: AsterCore.Dimension, by second: String, st
                 if summary.smallerBeyond != nil { beyond += 1 }
             }
         }
-        #expect(cases == 3 * 3 * 8)
+        #expect(cases == 3 * 3 * Statistic.standard.count)
         #expect(folds > 30 && beyond > 0, "\(folds) folds, \(beyond) past 200")
     }
 

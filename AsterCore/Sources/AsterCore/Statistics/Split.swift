@@ -72,6 +72,7 @@ public struct Split: Sendable, Hashable, Identifiable {
         "lenses": ["camera", "country", "focalRange"],
         "focalRanges": ["brand", "camera", "lensName", "country"],
         "focalLengths": [],
+        "apertures": [],
         "years": ["brand", "camera", "lensName", "country", "focalRange"],
         "countries": ["brand", "camera", "lensName", "focalRange"],
     ]

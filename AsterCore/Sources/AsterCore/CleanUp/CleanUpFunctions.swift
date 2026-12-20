@@ -79,6 +79,18 @@ enum CleanUpFunctions {
         DatabaseFunction("aster_is_phone", argumentCount: 2, pure: true) { v in
             info(make: string(v[0]), model: string(v[1])).deviceClass.isPhone
         },
+        // M32-04: a phone or a tablet, whose photos Apertures leaves out with all lenses.
+        DatabaseFunction("aster_is_phone_or_tablet", argumentCount: 2, pure: true) { v in
+            let deviceClass = info(make: string(v[0]), model: string(v[1])).deviceClass
+            return deviceClass.isPhone || deviceClass == .tablet
+        },
+        // M32-04: the stored f-number's step in thirds of a stop, and its whole stop.
+        DatabaseFunction("aster_aperture_third", argumentCount: 1, pure: true) { v in
+            double(v[0]).flatMap(ApertureScale.thirdKey)
+        },
+        DatabaseFunction("aster_aperture_stop", argumentCount: 1, pure: true) { v in
+            double(v[0]).flatMap(ApertureScale.wholeStopKey)
+        },
         DatabaseFunction("aster_focal35", argumentCount: 4, pure: true) { v in
             if let file = double(v[3]), file > 0 { return file }
             guard let focal = double(v[2]), focal > 0,

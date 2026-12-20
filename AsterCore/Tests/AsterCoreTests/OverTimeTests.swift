@@ -22,6 +22,8 @@ private struct Drawn {
 private let yearsStatistic = Statistic.standard.first { $0.id == "years" }!
 
 private func drawn(_ statistic: Statistic, store: MediaStore, filters: FilterSet) throws -> Drawn {
+    // M32-04: counted by the statistic's dimension over time (Apertures: whole stops).
+    let statistic = statistic.withDimension(statistic.dimension(lens: filters.lens, overTime: true))
     let statistics = Statistics(store: store)
     let histogram = try statistics.monthHistogram(filters: filters)
     let byMonth = filters.dateRange?.showsMonths(in: histogram) ?? false
@@ -44,7 +46,10 @@ private func drawn(_ statistic: Statistic, store: MediaStore, filters: FilterSet
 /// Photos per (statistic value, year or month) with SQL written here: photos with a value
 /// for the statistic, inside its inclusion, under `filters`. `nil` time: undated.
 private func directCounts(_ statistic: Statistic, byMonth: Bool, store: MediaStore, filters: FilterSet) throws -> [Pair: Int] {
+    let statistic = statistic.withDimension(statistic.dimension(lens: filters.lens, overTime: true))
     var conditions = ["m.media_kind = 'photo'", "(\(statistic.dimension.keyExpression)) IS NOT NULL"]
+    // M32-04: what the chart leaves out (Apertures: phones and tablets) is in no cell.
+    if let leftOut = statistic.dimension.leftOutKey { conditions.append("(\(statistic.dimension.keyExpression)) != '\(leftOut)'") }
     var arguments: [any DatabaseValueConvertible] = []
     if let ids = filters.sourceIds {
         conditions.append("m.source_id IN (\(ids.map { _ in "?" }.joined(separator: ",")))")
@@ -79,16 +84,17 @@ private struct Pair: Hashable {
 
 @Suite struct OverTimeTableTests {
     /// The spec's table: six statistics have Over time; Years and Focal lengths do not.
+    /// M32-05: Apertures has it too, with Bars and no pie.
     @Test func theTableIsTheSpecs() {
         let with = Statistic.standard.filter { $0.charts.contains(.overTime) }.map(\.id)
-        #expect(with == ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "countries"])
+        #expect(with == ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "apertures", "countries"])
         #expect(Statistic.standard.filter(\.hasOverTime).map(\.id) == with)
         // Each keeps its 1.2.0 default and its Pie or Bars; Over time comes last.
         let charts = Dictionary(uniqueKeysWithValues: Statistic.standard.map { ($0.id, $0.charts) })
         #expect(charts == [
             "brands": [.pie, .bar, .overTime], "cameras": [.bar, .pie, .overTime], "phoneCameras": [.pie, .bar, .overTime],
             "lenses": [.bar, .pie, .overTime], "focalRanges": [.bar, .pie, .overTime], "focalLengths": [.bar],
-            "years": [.bar], "countries": [.bar, .pie, .overTime],
+            "apertures": [.bar, .overTime], "years": [.bar], "countries": [.bar, .pie, .overTime],
         ])
         #expect(!yearsStatistic.byMonth().hasOverTime)
     }
@@ -98,7 +104,8 @@ private struct Pair: Hashable {
     @Test func overTimeCardsTakeTheTallPanel() {
         for statistic in Statistic.standard {
             for style in statistic.charts {
-                let expected: ShareCard.Layout = statistic.fillsYearGaps || style == .overTime ? .tallPanel : .standard
+                // M32-05: and Apertures, whatever its kind.
+                let expected: ShareCard.Layout = statistic.fillsYearGaps || style == .overTime || statistic.id == "apertures" ? .tallPanel : .standard
                 #expect(ShareCard.Layout(for: statistic, style: style) == expected, "\(statistic.id) \(style)")
             }
             #expect(ShareCard.Layout(for: statistic) == ShareCard.Layout(for: statistic, style: .bar))
@@ -219,13 +226,14 @@ private struct Pair: Hashable {
                     #expect(line == named, "\(what): \(row.label) as on screen")
                 }
             }
-            // The same card with Bars: as in 1.2.0, the standard layout and no kind named.
+            // The same card with Bars: as in 1.2.0, the standard layout and no kind named
+            // (M32-05: Apertures keeps the tall panel with Bars too).
             let bars = ShareCard(statistic: statistic, summary: drawn.summary, span: ShareCard.span(of: filters.dateRange, in: histogram),
                                  isRange: filters.dateRange != nil, isSample: false)
-            #expect(bars.layout == .standard && !bars.context.contains("Over time"), "\(what)")
+            #expect(bars.layout == (statistic.id == "apertures" ? .tallPanel : .standard) && !bars.context.contains("Over time"), "\(what)")
             #expect(bars.rows == card.rows && bars.chartRows == card.chartRows && bars.total == card.total, "\(what)")
         }
-        #expect(cases == 36)
+        #expect(cases == 2 * 3 * Statistic.standard.filter(\.hasOverTime).count)
     }
 
     @Test func aRowsCellsAndUndatedPhotosAddUpToItsCount() throws {
@@ -238,8 +246,8 @@ private struct Pair: Hashable {
             }
             #expect(grid.undated == grid.rows.reduce(0) { $0 + $1.undated })
         }
-        // 2 sources × 3 ranges × 6 statistics.
-        #expect(cases == 36)
+        // 2 sources × 3 ranges × 7 statistics (M32-05: Apertures too).
+        #expect(cases == 2 * 3 * Statistic.standard.filter(\.hasOverTime).count)
     }
 
     /// Years' own groups, added up from the over-time counts (`Statistics.splitGroups`), are
@@ -314,8 +322,10 @@ private struct Pair: Hashable {
                 #expect((expected[bar.key] ?? 0) == 0, "\(what): \(bar.label) dropped with photos")
             }
             // Statistics without an inclusion count every photo: each column is the Years bar itself.
-            if statistic.dimension.inclusion == nil {
-                let unknown = try Statistics(store: store).splitCounts(statistic.dimension, by: drawn.byMonth ? .month : .year, filters: filters)
+            // M32-04: not where some photos are left out of the chart (Apertures: phones and tablets).
+            let dimension = statistic.dimension(lens: filters.lens, overTime: true)
+            if dimension.inclusion == nil, dimension.leftOutKey == nil {
+                let unknown = try Statistics(store: store).splitCounts(dimension, by: drawn.byMonth ? .month : .year, filters: filters)
                     .filter(\.isUnknown)
                 for bar in drawn.years.chartRows where drawnColumn(bar.key) != nil {
                     let unknownInColumn = unknown.filter { count in

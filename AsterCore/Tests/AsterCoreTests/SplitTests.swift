@@ -106,6 +106,7 @@ private struct Cell: Hashable {
             "lenses": ["Camera", "Country", "Focal range"],
             "focalRanges": ["Brand", "Camera", "Lens", "Country"],
             "focalLengths": [],
+            "apertures": [],
             "years": ["Brand", "Camera", "Lens", "Country", "Focal range"],
             "countries": ["Brand", "Camera", "Lens", "Focal range"],
         ])

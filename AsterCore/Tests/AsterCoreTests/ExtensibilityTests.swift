@@ -18,34 +18,21 @@ import Testing
         return (store, lightroom.sourceId, sample.sourceId)
     }
 
-    // MARK: aperture dimension
+    // MARK: aperture dimension (M32-04: the 1.0.0 one, one decimal by count, is gone)
 
-    @Test func apertureIsRegistered() {
-        #expect(DimensionRegistry.standard.dimension("aperture") == .aperture)
-    }
-
-    @Test func apertureGroupsTheFixture() throws {
+    @Test func apertureThirdsGroupTheFixture() throws {
         let temp = try TemporaryDirectory()
         defer { temp.cleanUp() }
         let store = try MediaStore.inMemory()
         try store.importSource(LightroomSource(library: Fixture.library, workingDirectory: temp.url))
-        let groups = try Statistics(store: store).groupedCounts(.aperture)
+        let groups = try Statistics(store: store).groupedCounts(.apertureThirdAllCameras)
         #expect(counts(groups) == [
-            "f/2.8": 3, "f/4": 1, "f/1.4": 1, "f/2": 1, "f/1.6": 1,
-            "f/2.2": 1, "f/3.1": 1, "f/1.8": 1, "unknown": 1,
+            "2.8": 3, "4": 1, "1.4": 1, "2": 1, "1.6": 1,
+            "2.2": 1, "3.2": 1, "1.8": 1, "unknown": 1,
         ])
-        #expect(groups.first?.key == "f/2.8")
+        // In f-stop order, unknown last.
+        #expect(groups.map(\.key) == ["1.4", "1.6", "1.8", "2", "2.2", "2.8", "3.2", "4", "unknown"])
         #expect(groups.last?.isUnknown == true)
-    }
-
-    @Test func apertureRoundsToOneDecimal() throws {
-        let store = try MediaStore.inMemory()
-        try store.importSource(ListSource(location: "f", items: [5.6, 5.66, 7.1, 22].enumerated().map { index, f in
-            var item = MediaItem(sourceItemId: "\(index)", kind: .photo)
-            item.aperture = f
-            return item
-        }))
-        #expect(counts(try Statistics(store: store).groupedCounts(.aperture)) == ["f/5.6": 1, "f/5.7": 1, "f/7.1": 1, "f/22": 1])
     }
 
     // MARK: stub second source

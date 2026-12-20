@@ -5,8 +5,9 @@ import Foundation
 
 extension Dimension {
     public static let builtIn: [Dimension] = [
-        .rawMake, .rawModel, .lens, .year, .month, .country, .aperture,
+        .rawMake, .rawModel, .lens, .year, .month, .country,
         .brand, .camera, .phoneCamera, .lensName, .focalRange, .focalLength, .focalLength35,
+        .apertureThird, .apertureThirdAllCameras, .apertureStop, .apertureStopAllCameras,
     ]
 
     /// Maker string exactly as found. `brand` is the clean version.

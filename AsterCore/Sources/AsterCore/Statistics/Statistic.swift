@@ -16,7 +16,7 @@ public struct Statistic: Sendable, Hashable, Identifiable {
     public enum BarDirection: Sendable, Hashable { case horizontal, vertical }
 
     public let id: String
-    /// Position on the strip, from 1.
+    /// Position on the strip, from 1: its tab's number (M32-02: the four views of tab 04 are 4).
     public let number: Int
     /// The strip label: "Brands".
     public let title: String
@@ -33,11 +33,14 @@ public struct Statistic: Sendable, Hashable, Identifiable {
     public let itemNoun: String
     /// Fill every year between the first and last with a bar, even empty ones.
     public let fillsYearGaps: Bool
+    /// M32-04: the list has a row for every value with photos, nothing folded (Apertures: one
+    /// row per third of a stop).
+    public let listsEveryValue: Bool
 
     public init(
         id: String, number: Int, title: String, headline: String, dimension: Dimension,
         measure: Measure = .itemCount, charts: [ChartStyle], barDirection: BarDirection,
-        unknownLabel: String, itemNoun: String, fillsYearGaps: Bool = false
+        unknownLabel: String, itemNoun: String, fillsYearGaps: Bool = false, listsEveryValue: Bool = false
     ) {
         self.id = id
         self.number = number
@@ -50,23 +53,38 @@ public struct Statistic: Sendable, Hashable, Identifiable {
         self.unknownLabel = unknownLabel
         self.itemNoun = itemNoun
         self.fillsYearGaps = fillsYearGaps
+        self.listsEveryValue = listsEveryValue
     }
 
     public var defaultChart: ChartStyle { charts[0] }
 
     /// The dimension to group by. Focal lengths with no lens picked groups by
     /// 35mm equivalent, so phone and full-frame millimetres share one scale;
-    /// with one lens picked, by focal length as shot.
-    public func dimension(lens: String?) -> Dimension {
+    /// with one lens picked, by focal length as shot. M32-04: Apertures with all lenses
+    /// leaves phones and tablets out; with one lens picked it counts every photo with it, a
+    /// phone's lens too; over time (`overTime`) its rows are whole stops.
+    public func dimension(lens: String?, overTime: Bool = false) -> Dimension {
         if dimension.id == Dimension.focalLength.id, lens == nil { return .focalLength35 }
+        if dimension.id == Dimension.apertureThird.id {
+            switch (lens == nil, overTime) {
+            case (true, false): return .apertureThird
+            case (false, false): return .apertureThirdAllCameras
+            case (true, true): return .apertureStop
+            case (false, true): return .apertureStopAllCameras
+            }
+        }
         return dimension
     }
+
+    /// M32-03: the statistics with the lens picker; one picked lens is shared by them.
+    public static let lensPickerIds: Set<String> = ["focalLengths", "apertures"]
+    public var hasLensPicker: Bool { Self.lensPickerIds.contains(id) }
     /// The same statistic grouped by another dimension, for summarising what
     /// `dimension(lens:)` returned.
     public func withDimension(_ dimension: Dimension) -> Statistic {
         Statistic(id: id, number: number, title: title, headline: headline, dimension: dimension, measure: measure,
                   charts: charts, barDirection: barDirection, unknownLabel: unknownLabel, itemNoun: itemNoun,
-                  fillsYearGaps: fillsYearGaps)
+                  fillsYearGaps: fillsYearGaps, listsEveryValue: listsEveryValue)
     }
 
     public var canSwitch: Bool { charts.count > 1 }
@@ -105,6 +123,7 @@ public struct Statistic: Sendable, Hashable, Identifiable {
         case Dimension.focalLength.id, Dimension.focalLength35.id: return "\(key) mm"
         case Dimension.lens.id, Dimension.lensName.id: return CleanUp.phoneLensLabel(key) ?? key
         case Dimension.month.id: return Month(key: key)?.shortLabel ?? key
+        case _ where dimension.isAperture: return ApertureScale.label(key)
         default: return key
         }
     }
@@ -117,8 +136,11 @@ public struct Statistic: Sendable, Hashable, Identifiable {
 }
 
 extension Statistic {
-    /// The eight statistics of 1.0.0, in strip order. M23-04: Over time on six of them;
-    /// not Years (its bars already run along time) nor Focal lengths (its own chart).
+    /// The statistics, in the order the arrows walk them. M23-04: Over time on six of the eight
+    /// of 1.0.0; not Years (its bars already run along time) nor Focal lengths (its own chart).
+    /// M32-02: Lenses, Focal ranges, Focal lengths and Apertures are the views of one place on
+    /// the strip, 04 Lenses, so they share its number; Years and Countries are 05 and 06.
+    /// M32-04: Apertures, bars in thirds of a stop and Over time by whole stop, with the lens picker.
     public static let standard: [Statistic] = [
         Statistic(id: "brands", number: 1, title: "Brands", headline: "Brand", dimension: .brand,
                   charts: [.pie, .bar, .overTime], barDirection: .horizontal, unknownLabel: "Unknown brand", itemNoun: "brands"),
@@ -128,13 +150,16 @@ extension Statistic {
                   charts: [.pie, .bar, .overTime], barDirection: .horizontal, unknownLabel: "Unknown phone camera", itemNoun: "phone cameras"),
         Statistic(id: "lenses", number: 4, title: "Lenses", headline: "Lens", dimension: .lensName,
                   charts: [.bar, .pie, .overTime], barDirection: .horizontal, unknownLabel: "Unknown lens", itemNoun: "lenses"),
-        Statistic(id: "focalRanges", number: 5, title: "Focal ranges", headline: "Focal range", dimension: .focalRange,
+        Statistic(id: "focalRanges", number: 4, title: "Focal ranges", headline: "Focal range", dimension: .focalRange,
                   charts: [.bar, .pie, .overTime], barDirection: .vertical, unknownLabel: "Unknown focal range", itemNoun: "ranges"),
-        Statistic(id: "focalLengths", number: 6, title: "Focal lengths", headline: "Focal length", dimension: .focalLength,
+        Statistic(id: "focalLengths", number: 4, title: "Focal lengths", headline: "Focal length", dimension: .focalLength,
                   charts: [.bar], barDirection: .vertical, unknownLabel: "Unknown focal length", itemNoun: "focal lengths"),
-        Statistic(id: "years", number: 7, title: "Years", headline: "Year", dimension: .year,
+        Statistic(id: "apertures", number: 4, title: "Apertures", headline: "Aperture", dimension: .apertureThird,
+                  charts: [.bar, .overTime], barDirection: .vertical, unknownLabel: "Unknown aperture", itemNoun: "apertures",
+                  listsEveryValue: true),
+        Statistic(id: "years", number: 5, title: "Years", headline: "Year", dimension: .year,
                   charts: [.bar], barDirection: .vertical, unknownLabel: "Undated", itemNoun: "years", fillsYearGaps: true),
-        Statistic(id: "countries", number: 8, title: "Countries", headline: "Country", dimension: .country,
+        Statistic(id: "countries", number: 6, title: "Countries", headline: "Country", dimension: .country,
                   charts: [.bar, .pie, .overTime], barDirection: .horizontal, unknownLabel: "Unknown country", itemNoun: "countries"),
     ]
 }
@@ -237,6 +262,17 @@ public enum AxisTails {
     static func fold(_ groups: [GroupCount], statistic: Statistic, timeAxis: TimeAxis? = nil) -> [GroupCount] {
         let known = groups.filter { !$0.isUnknown }
         let unknown = groups.filter(\.isUnknown)
+        // M32-04: what lies beyond f/1 counts in f/1's bar, which then says so; f/32 the same.
+        if statistic.dimension.isAperture, !statistic.dimension.isApertureByStop {
+            var merged = known
+            for (beyond, end) in [(ApertureScale.widerKey, ApertureScale.thirds.first!), (ApertureScale.narrowerKey, ApertureScale.thirds.last!)] {
+                guard let index = merged.firstIndex(where: { $0.key == beyond }) else { continue }
+                let both = merged.filter { $0.key == beyond || $0.key == end }.reduce(0) { $0 + $1.value }
+                merged[index] = GroupCount(key: beyond, value: both, isUnknown: false)
+                merged.removeAll { $0.key == end }
+            }
+            return merged + unknown
+        }
         if statistic.fillsYearGaps, let timeAxis {
             let before: (GroupCount) -> Bool = statistic.dimension.id == Dimension.month.id
                 ? { Month(key: $0.key).map { $0 < timeAxis.start } ?? false }
@@ -293,6 +329,9 @@ public struct StatisticSummary: Sendable, Hashable {
     public let smallerCount: Int
     /// What lies past the `smallerLimit` largest folded items: how many and their photos.
     public let smallerBeyond: Beyond?
+    /// M32-04: items the dimension counts under its `leftOutKey`, left out of the chart, the
+    /// list and the totals (Apertures with all lenses: phones and tablets), for the line under it.
+    public let leftOut: Int
 
     /// The folded items past the ones listed when "Smaller items" is opened (M28-01):
     /// "AND 112 MORE · 340 PHOTOS".
@@ -325,7 +364,9 @@ public struct StatisticSummary: Sendable, Hashable {
     /// `timeAxis` is given for Years while a date range is set (M14-02); with
     /// none, Years folds and fills exactly as with no range.
     public init(groups: [GroupCount], statistic: Statistic, chart: ChartStyle, timeAxis: TimeAxis? = nil) {
-        let groups = AxisTails.fold(groups, statistic: statistic, timeAxis: timeAxis)
+        let leftOutKey = statistic.dimension.leftOutKey
+        leftOut = groups.filter { $0.key == leftOutKey && !$0.isUnknown }.reduce(0) { $0 + Int($1.value) }
+        let groups = AxisTails.fold(groups.filter { $0.key != leftOutKey || $0.isUnknown }, statistic: statistic, timeAxis: timeAxis)
         let known = groups.filter { !$0.isUnknown }
         let total = known.reduce(0) { $0 + Int($1.value) }
         self.total = total
@@ -355,7 +396,8 @@ public struct StatisticSummary: Sendable, Hashable {
         let pinned = Set([SummaryRow.earlierKey, SummaryRow.shorterKey, SummaryRow.longerKey])
         let ranked = largestFirst.filter { !pinned.contains($0.key) }
         let tail = largestFirst.filter { pinned.contains($0.key) }
-        let keep = min(Self.listLimit, topN ?? Self.listLimit) - tail.count
+        // M32-04: a list of every value folds nothing.
+        let keep = statistic.listsEveryValue ? ranked.count : min(Self.listLimit, topN ?? Self.listLimit) - tail.count
         func ordered(_ top: [SummaryRow]) -> [SummaryRow] {
             top.filter { !$0.isOther } + tail.map { row($0.key, Int($0.value)) } + top.filter(\.isOther)
         }
@@ -371,7 +413,12 @@ public struct StatisticSummary: Sendable, Hashable {
             chartRows = folded(largestFirst, keep: topN ?? largestFirst.count)
         case .bar, .overTime:
             var rows = known.map { row($0.key, Int($0.value)) }
-            if statistic.fillsYearGaps, let months = timeAxis?.months {
+            if statistic.dimension.isAperture {
+                // M32-04: every third (or whole stop) from the widest with photos to the narrowest, empty or not.
+                let values = Dictionary(uniqueKeysWithValues: rows.map { ($0.key, $0) })
+                rows = ApertureScale.chartKeys(present: Set(values.keys), wholeStops: statistic.dimension.isApertureByStop)
+                    .map { values[$0] ?? row($0, 0) }
+            } else if statistic.fillsYearGaps, let months = timeAxis?.months {
                 // Months: every month of the range, empty ones included, after Earlier.
                 let values = Dictionary(uniqueKeysWithValues: rows.map { ($0.key, $0) })
                 rows = rows.filter { $0.key == SummaryRow.earlierKey } + months.map { values[$0.key] ?? row($0.key, 0) }

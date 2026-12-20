@@ -28,10 +28,13 @@ public struct Dimension: Sendable, Hashable, Identifiable {
     /// A SQL condition limiting which items the dimension covers at all.
     /// Items outside it are left out, not counted as unknown.
     public let inclusion: String?
+    /// M32-04: a key whose items are counted by the same query but left out of the chart and
+    /// its totals, for a line under it (Apertures with all lenses: phones and tablets).
+    public let leftOutKey: String?
 
     public init(
         id: String, name: String, keyExpression: String, unknownKey: String,
-        ordering: Ordering, topN: Int? = nil, inclusion: String? = nil
+        ordering: Ordering, topN: Int? = nil, inclusion: String? = nil, leftOutKey: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -40,6 +43,7 @@ public struct Dimension: Sendable, Hashable, Identifiable {
         self.ordering = ordering
         self.topN = topN
         self.inclusion = inclusion
+        self.leftOutKey = leftOutKey
     }
 }
 

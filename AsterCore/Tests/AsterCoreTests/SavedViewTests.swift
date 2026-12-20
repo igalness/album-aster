@@ -221,7 +221,7 @@ private func track(oldest: String = "2016-01", end: String = "2025-11") -> Month
     @Test func readingIsForgiving() throws {
         let json = """
             [
-              {"name": "Gone", "statistic": "apertures", "chartKind": "bar"},
+              {"name": "Gone", "statistic": "shutterSpeeds", "chartKind": "bar"},
               {"name": "Odd kind", "statistic": "cameras", "chartKind": "radar", "split": "lensName", "first": "2019-03"},
               {"name": "Odd split", "statistic": "cameras", "chartKind": "pie", "split": "aperture"},
               {"name": "Odd lens", "statistic": "focalLengths", "chartKind": "bar", "lens": 42},

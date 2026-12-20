@@ -260,7 +260,7 @@ private func month(_ key: String) -> Month { Month(key: key)! }
         let id = try store.importSource(SampleSource()).sourceId
         let histogram = try Statistics(store: store).monthHistogram(filters: FilterSet(sourceIds: [id]))
         let years = try Statistics(store: store).groupedCounts(.year, filters: FilterSet(sourceIds: [id]))
-        let summary = StatisticSummary(groups: years, statistic: Statistic.standard[6], chart: .bar)
+        let summary = StatisticSummary(groups: years, statistic: Statistic.standard.first { $0.id == "years" }!, chart: .bar)
         let firstBar = summary.chartRows.first { $0.key != SummaryRow.earlierKey }
         #expect(firstBar?.key == String(histogram.start!.year))
         #expect(summary.chartRows.first { $0.key == SummaryRow.earlierKey }?.value ?? 0 == histogram.earlier)

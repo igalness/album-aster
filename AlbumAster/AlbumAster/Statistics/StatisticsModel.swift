@@ -1578,7 +1578,7 @@ final class StatisticsModel {
     var savedState: SavedView {
         _ = revision
         return SavedView(statistic: selected.id, chartKind: chartStyle(for: selected), split: split(for: selected)?.id,
-                         range: filters.dateRange, lens: selected.id == SavedView.lensStatistic ? lens : nil)
+                         range: filters.dateRange, lens: selected.hasLensPicker ? lens : nil)
     }
 
     /// Opens a saved view: exactly what making its choices by hand would do, through the
@@ -1591,7 +1591,7 @@ final class StatisticsModel {
         // M28-04: opened from My gear, it goes to its statistic as usual.
         showsGear = false
         selected = statistic
-        if statistic.id == SavedView.lensStatistic {
+        if statistic.hasLensPicker {
             lens = view.lens.flatMap { lens in lenses.contains { $0.key == lens } ? lens : nil }
         }
         // A range already showing is not chosen again, as a hand on the band would not.

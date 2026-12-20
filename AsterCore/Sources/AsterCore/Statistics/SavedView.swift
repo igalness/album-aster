@@ -18,11 +18,9 @@ public struct SavedView: Sendable, Hashable {
     public let split: String?
     /// The date range as chosen, open ends open; `nil` is all time.
     public let range: DateRange?
-    /// The lens picked on Focal lengths; never held for another statistic.
+    /// The lens picked on a statistic with the lens picker (Focal lengths; M32-03: Apertures
+    /// too); never held for another statistic.
     public let lens: String?
-
-    /// The one statistic with a lens picker.
-    public static let lensStatistic = "focalLengths"
 
     public init(name: String = "", statistic: String, chartKind: ChartStyle?, split: String?, range: DateRange?, lens: String?) {
         self.name = name
@@ -30,11 +28,11 @@ public struct SavedView: Sendable, Hashable {
         self.chartKind = chartKind
         self.split = split
         self.range = range
-        self.lens = statistic == Self.lensStatistic ? lens : nil
+        self.lens = Statistic.lensPickerIds.contains(statistic) ? lens : nil
     }
 
     /// Whether the screen's state `state` is this view: every choice equal, the name aside.
-    /// The lens counts only on Focal lengths, the one statistic that holds one.
+    /// The lens counts only on a statistic with the lens picker, the only ones that hold one.
     public func matches(_ state: SavedView) -> Bool {
         statistic == state.statistic && chartKind == state.chartKind && split == state.split && range == state.range
             && lens == state.lens

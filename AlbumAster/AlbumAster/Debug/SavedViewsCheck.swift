@@ -39,7 +39,7 @@ enum SavedViewsCheck {
             await model.load()
             await model.countSplitIfNeeded()
             await model.countOverTimeIfNeeded()
-            if model.selected.id == SavedView.lensStatistic { await model.loadFocalLengths() }
+            if model.selected.hasLensPicker { await model.loadFocalLengths() }
             try? await Task.sleep(for: .milliseconds(100))
         }
 
@@ -90,7 +90,7 @@ enum SavedViewsCheck {
                 let hand = StatisticsModel(store: library.store, sourceId: sourceId, sourceName: name, defaults: handDefaults)
                 await hand.load()
                 hand.selected = own
-                if own.id == SavedView.lensStatistic { hand.lens = view.lens }
+                if own.hasLensPicker { hand.lens = view.lens }
                 if view.range != nil { hand.setRange(view.range, final: true) }
                 if let split = view.split.flatMap(Split.init(id:)) { hand.setSplit(split, for: own) }
                 if let kind = view.chartKind, hand.chartStyle(for: own) != kind { hand.setChartStyle(kind, for: own) }

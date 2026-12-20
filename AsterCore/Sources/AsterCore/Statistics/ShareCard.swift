@@ -19,10 +19,10 @@ public struct ShareCard: Sendable, Hashable {
         case tallPanel
 
         /// The one place a card's layout is chosen: the timelines (Years, and Years
-        /// by month) and every Over time chart (M24-04) take the tall panel, every other
-        /// chart the standard layout.
+        /// by month), every Over time chart (M24-04) and Apertures (M32-05) take the tall
+        /// panel, every other chart the standard layout.
         public init(for statistic: Statistic, style: ChartStyle = .bar) {
-            self = statistic.fillsYearGaps || style == .overTime ? .tallPanel : .standard
+            self = statistic.fillsYearGaps || style == .overTime || statistic.dimension.isAperture ? .tallPanel : .standard
         }
     }
 

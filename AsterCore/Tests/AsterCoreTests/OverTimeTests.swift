@@ -231,7 +231,8 @@ private struct Pair: Hashable {
             let bars = ShareCard(statistic: statistic, summary: drawn.summary, span: ShareCard.span(of: filters.dateRange, in: histogram),
                                  isRange: filters.dateRange != nil, isSample: false)
             #expect(bars.layout == (statistic.id == "apertures" ? .tallPanel : .standard) && !bars.context.contains("Over time"), "\(what)")
-            #expect(bars.rows == card.rows && bars.chartRows == card.chartRows && bars.total == card.total, "\(what)")
+            // M33-00d: Apertures' Bars card lists whole stops, so its rows are its own.
+            #expect((bars.rows == card.rows || statistic.id == "apertures") && bars.chartRows == card.chartRows && bars.total == card.total, "\(what)")
         }
         #expect(cases == 2 * 3 * Statistic.standard.filter(\.hasOverTime).count)
     }

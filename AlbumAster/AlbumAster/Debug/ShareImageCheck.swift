@@ -55,7 +55,8 @@ enum ShareImageCheck {
                         && card.rows.map(\.value) == card.rows.map(\.value).sorted(by: >)
                 } else {
                     same = same && card.rows.reduce(0) { $0 + $1.value } == summary.total
-                    for (index, row) in card.rows.enumerated() where !row.isOther { same = same && row == summary.listRows[index] }
+                    // M33-00d: Apertures' card lists whole stops; its rows still add up to the total.
+                    for (index, row) in card.rows.enumerated() where !row.isOther && statistic.id != "apertures" { same = same && row == summary.listRows[index] }
                 }
                 // M19-02: Years and Years by month take the tall panel, every other card the standard layout;
                 // M32-05: Apertures the tall panel too.

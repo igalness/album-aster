@@ -243,3 +243,20 @@ import Testing
         }
     }
 }
+
+/// M33-00d: the Apertures card lists whole stops; its chart stays in thirds.
+@Suite struct ApertureCardTests {
+    @Test func theCardListsWholeStops() {
+        let apertures = Statistic.standard.first { $0.id == "apertures" }!
+        let groups = ["1.4": 30, "1.6": 4, "1.8": 20, "2": 50, "2.2": 9, "2.8": 40, "3.2": 6, "4": 25, "5.6": 12, "8": 3, "11": 1]
+            .map { GroupCount(key: $0.key, value: Double($0.value), isUnknown: false) }
+        let summary = StatisticSummary(groups: Statistics.fixedOrder(groups, .apertureThird), statistic: apertures, chart: .bar)
+        let card = ShareCard(statistic: apertures, summary: summary, span: nil, isRange: false, isSample: false)
+        // f/1.4 34 (1.4 and 1.6), f/2 79 (1.8, 2, 2.2), f/2.8 46, f/4 25, f/5.6 12, f/8 3, f/11 1.
+        #expect(card.rows.map(\.label) == ["f/2", "f/2.8", "f/1.4", "f/4", "f/5.6", "f/8", "f/11"])
+        #expect(card.rows.map(\.value) == [79, 46, 34, 25, 12, 3, 1])
+        #expect(card.rows.reduce(0) { $0 + $1.value } == summary.total)
+        #expect(card.chartRows == summary.chartRows, "the chart stays in thirds")
+        #expect(summary.listRows.count == 11, "the screen's list stays in thirds")
+    }
+}

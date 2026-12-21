@@ -71,12 +71,31 @@ public struct ShareCard: Sendable, Hashable {
         context = parts.joined(separator: " · ")
         self.lens = lens
         // M28-01: from the list as 1.3.0 folds it: a card folds its own list by its own rule.
-        let list = summary.cardListRows
+        // M33-00d: Apertures in thirds lists whole stops on the card, so six rows cover nearly
+        // every photo; its chart stays in thirds, and so does the screen's list.
+        let list = statistic.dimension.isAperture && !statistic.dimension.isApertureByStop && style != .overTime
+            ? Self.wholeStopRows(summary) : summary.cardListRows
         rows = statistic.fillsYearGaps ? Self.largest(of: list) : Self.rows(from: list, total: summary.total)
         foldedKeys = !statistic.fillsYearGaps && list.count > Self.rowLimit + 1 ? list.dropFirst(Self.rowLimit).map(\.key) : []
         chartRows = summary.chartRows
         total = summary.total
         layout = Layout(for: statistic, style: style)
+    }
+
+    /// The key of a whole stop's row on an Apertures card: apart from the thirds' keys, which the
+    /// chart's bars use ("stop:2" is f/2 as a whole stop; "2" is the bar of f/2 exactly).
+    public static func wholeStopRowKey(_ stop: String) -> String { "stop:" + stop }
+
+    /// M33-00d: an Apertures summary in thirds as whole stops, largest first (f-stop order for
+    /// equals), each with its share of the total; whole stops with no photo left out.
+    static func wholeStopRows(_ summary: StatisticSummary) -> [SummaryRow] {
+        var values: [String: Int] = [:]
+        for row in summary.chartRows where !row.isOther { values[ApertureScale.wholeStopKey(ofThirdKey: row.key), default: 0] += row.value }
+        let order = Dictionary(uniqueKeysWithValues: ApertureScale.wholeStops.enumerated().map { ($1, $0) })
+        return values.filter { $0.value > 0 }
+            .sorted { $0.value != $1.value ? $0.value > $1.value : (order[$0.key] ?? 0) < (order[$1.key] ?? 0) }
+            .map { SummaryRow(key: wholeStopRowKey($0.key), label: ApertureScale.label($0.key), value: $0.value,
+                              share: summary.total > 0 ? Double($0.value) / Double(summary.total) : 0) }
     }
 
     /// The list's rows for the card: the first `rowLimit`, then one "Smaller

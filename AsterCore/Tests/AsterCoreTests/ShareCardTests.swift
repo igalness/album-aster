@@ -79,7 +79,8 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
                     #expect(card.rows.reduce(0) { $0 + $1.value } == summary.total, "\(what)")
                     #expect(card.rows.count <= ShareCard.rowLimit + 1, "\(what)")
                     // The rows the card names are the list's rows, in the list's order, with the same counts and shares.
-                    for (index, cardRow) in card.rows.enumerated() where !cardRow.isOther {
+                    // M33-00d: but Apertures' card lists whole stops (`ApertureCardTests`).
+                    for (index, cardRow) in card.rows.enumerated() where !cardRow.isOther && statistic.id != "apertures" {
                         #expect(cardRow == summary.listRows[index], "\(what) row \(index)")
                     }
                 }

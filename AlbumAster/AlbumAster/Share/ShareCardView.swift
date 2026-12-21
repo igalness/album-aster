@@ -195,8 +195,10 @@ extension ShareCardView {
         let split = model.splitSummary(for: model.selected)
         // The screen's colours: the same palette over the same rows.
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
+        // M33-00d: rows of the card's own (Apertures' whole stops) by the same rule.
         let colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
+            .merging(palette.colors(for: card.rows.filter { !$0.isOther }, style: style)) { known, _ in known }
         self.init(card: card, statistic: statistic, style: style, colors: colors,
                   lensBrands: model.lensBrands, lensCropFactor: model.lensCropFactor,
                   split: split, splitColors: palette.splitColors(split), splitTextColors: palette.splitTextColors(split),

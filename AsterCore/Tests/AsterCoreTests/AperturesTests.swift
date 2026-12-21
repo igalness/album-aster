@@ -259,4 +259,19 @@ import Testing
         #expect(card.chartRows == summary.chartRows, "the chart stays in thirds")
         #expect(summary.listRows.count == 11, "the screen's list stays in thirds")
     }
+
+    /// M33-06: each bar in thirds belongs to the whole-stop row it is counted in, so the card's
+    /// chart lights the bars of the list's first row.
+    @Test func eachBarBelongsToTheWholeStopItIsCountedIn() {
+        #expect(ShareCard.wholeStopRowKey(ofChartKey: "3.5", stopsDown: false) == ShareCard.wholeStopRowKey("4"))
+        #expect(ShareCard.wholeStopRowKey(ofChartKey: "4", stopsDown: false) == ShareCard.wholeStopRowKey("4"))
+        #expect(ShareCard.wholeStopRowKey(ofChartKey: "4.5", stopsDown: false) == ShareCard.wholeStopRowKey("4"))
+        #expect(ShareCard.wholeStopRowKey(ofChartKey: "0", stopsDown: true) == ShareCard.wholeStopRowKey("0"))
+        #expect(ShareCard.wholeStopRowKey(ofChartKey: "2", stopsDown: true) == ShareCard.wholeStopRowKey("1"))
+        #expect(ShareCard.wholeStopRowKey(ofChartKey: "18", stopsDown: true) == ShareCard.wholeStopRowKey("4"))
+        for key in ApertureScale.thirds {
+            let row = ShareCard.wholeStopRowKey(ofChartKey: key, stopsDown: false)
+            #expect(row == ShareCard.wholeStopRowKey(ApertureScale.wholeStopKey(ofThirdKey: key)))
+        }
+    }
 }

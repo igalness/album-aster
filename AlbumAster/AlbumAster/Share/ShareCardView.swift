@@ -73,7 +73,9 @@ struct ShareCardView: View {
                 .lineLimit(1).minimumScaleFactor(0.5)
             // M24-04: in the tall panel's 400-point column a long line ("… · OVER TIME") takes a
             // second line rather than losing its end.
-            Text(card.context).labelText(14, tracking: 0.14).foregroundStyle(Theme.inkSecondary)
+            // M33-06: and a range ("2016 – 2025") stays whole on its line.
+            Text(card.context.replacingOccurrences(of: " – ", with: "\u{00A0}\u{2060}–\u{2060}\u{00A0}"))
+                .labelText(14, tracking: 0.14).foregroundStyle(Theme.inkSecondary)
                 .lineLimit(layout == .tallPanel ? 2 : 1).minimumScaleFactor(0.7)
                 .fixedSize(horizontal: false, vertical: layout == .tallPanel)
                 .padding(.top, 16)
@@ -196,9 +198,19 @@ extension ShareCardView {
         // The screen's colours: the same palette over the same rows.
         let palette = ChartPalette(accent: accent, statistic: statistic, brandOrder: model.brandOrder, lensBrands: model.lensBrands)
         // M33-00d: rows of the card's own (Apertures' whole stops) by the same rule.
-        let colors = palette.colors(for: summary.chartRows, style: style)
+        var colors = palette.colors(for: summary.chartRows, style: style)
             .merging(palette.colors(for: summary.listRows, style: style)) { chart, _ in chart }
             .merging(palette.colors(for: card.rows.filter { !$0.isOther }, style: style)) { known, _ in known }
+        // M33-06: a list of whole stops over a chart in thirds: the chart lights every third of
+        // the list's largest whole stop, in that row's colour, and draws the rest as it would.
+        if let top = card.rows.first(where: { !$0.isOther }), top.key.hasPrefix(ShareCard.wholeStopRowKey("")) {
+            let lit = palette.colors(for: summary.chartRows, style: style)
+            let plain = summary.chartRows.compactMap { row in lit[row.key].flatMap { $0 == colors[top.key] ? nil : $0 } }.first
+            for row in summary.chartRows where !row.isOther {
+                let inTop = ShareCard.wholeStopRowKey(ofChartKey: row.key, stopsDown: statistic.dimension.isStopsDown) == top.key
+                colors[row.key] = inTop ? colors[top.key] : (plain ?? colors[row.key])
+            }
+        }
         self.init(card: card, statistic: statistic, style: style, colors: colors,
                   lensBrands: model.lensBrands, lensCropFactor: model.lensCropFactor,
                   split: split, splitColors: palette.splitColors(split), splitTextColors: palette.splitTextColors(split),

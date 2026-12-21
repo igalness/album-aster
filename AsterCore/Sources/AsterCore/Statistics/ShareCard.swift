@@ -89,6 +89,12 @@ public struct ShareCard: Sendable, Hashable {
     /// chart's bars use ("stop:2" is f/2 as a whole stop; "2" is the bar of f/2 exactly).
     public static func wholeStopRowKey(_ stop: String) -> String { "stop:" + stop }
 
+    /// M33-06: the whole-stop row a chart bar in thirds belongs to, on a card that lists whole
+    /// stops (`wholeStopRowKey`), so the chart lights the bars of the list's first row.
+    public static func wholeStopRowKey(ofChartKey key: String, stopsDown: Bool) -> String {
+        wholeStopRowKey(stopsDown ? StopsDown.wholeStopKey(ofThirdKey: key) : ApertureScale.wholeStopKey(ofThirdKey: key))
+    }
+
     /// M33-00d: an Apertures summary in thirds as whole stops, largest first (f-stop order for
     /// equals), each with its share of the total; whole stops with no photo left out.
     static func wholeStopRows(_ summary: StatisticSummary, stopsDown: Bool = false) -> [SummaryRow] {

@@ -56,6 +56,28 @@ import Testing
         #expect(named("AF-S 300mm f/4 with TC-14E converter") == nil)
     }
 
+    /// M33-00e: a focal length, a slash and an f-number with no "F", as adapted lenses are often
+    /// named. Read only where the first number is a plausible focal length and the second a
+    /// maximum aperture lenses are made with.
+    @Test func aFocalLengthSlashAnFNumber() {
+        #expect(named("AF 75/1.2 XF") == NamedAperture(wide: 1.2))
+        #expect(named("Helios 58/2") == NamedAperture(wide: 2))
+        #expect(named("Planar 50/1.4 ZM") == NamedAperture(wide: 1.4))
+        #expect(named("Nokton 35/1.2 III") == NamedAperture(wide: 1.2))
+        #expect(named("Summilux 50/0.95") == NamedAperture(wide: 0.95))
+        #expect(named("Takumar 135/3.5") == NamedAperture(wide: 3.5))
+        // An "F" form earlier in the name still wins.
+        #expect(named("LEICA DG SUMMILUX 25/F1.4 II") == NamedAperture(wide: 1.4))
+        // Not a focal length and an aperture.
+        #expect(named("Firmware 24/7") == nil)          // 7 is no lens's widest
+        #expect(named("Adapter 1/2 inch") == nil)        // 1 mm is no focal length
+        #expect(named("Lens 3/4 view") == nil)
+        #expect(named("Kit 2024/25") == nil)             // a year, and 25 is no aperture
+        #expect(named("Zoom 70/300") == nil)
+        #expect(named("Lens 50/1.4.2") == nil)           // a version number
+        #expect(named("Model 12/1") == nil)              // f/1 written so: too doubtful
+    }
+
     @Test func noApertureInTheName() {
         #expect(named("AF 75 XF") == nil)
         #expect(named("Unknown lens") == nil)

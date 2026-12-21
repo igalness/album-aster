@@ -34,8 +34,23 @@ extension CleanUp {
             guard (0.7...32).contains(wide) else { return nil }
             return NamedAperture(wide: wide, long: long.flatMap { $0 > wide && $0 <= 32 ? $0 : nil })
         }
-        return nil
+        // M33-00e: "75/1.2", a focal length and the maximum with no "F".
+        return focalSlashAperture(name, in: range).map { NamedAperture(wide: $0) }
     }
+
+    /// M33-00e: "75/1.2" with no "F": a whole focal length of 8 to 1,200 mm, a slash, and an f-number
+    /// lenses are made with at their widest (`slashedMaximums`), standing as words of their own.
+    private static func focalSlashAperture(_ name: String, in range: NSRange) -> Double? {
+        guard let match = focalSlash.firstMatch(in: name, range: range),
+              let focalRange = Range(match.range(at: 1), in: name), let focal = Int(name[focalRange]),
+              let apertureRange = Range(match.range(at: 2), in: name), let aperture = Double(name[apertureRange]),
+              (8...1200).contains(focal), slashedMaximums.contains(aperture) else { return nil }
+        return aperture
+    }
+
+    /// The widest apertures lenses are made with: what "75/1.2" may end in.
+    static let slashedMaximums: Set<Double> = [0.95, 1.1, 1.2, 1.4, 1.5, 1.7, 1.8, 1.9, 2, 2.2, 2.5, 2.8, 3.5, 4, 4.5, 5.6]
+    private static let focalSlash = try! NSRegularExpression(pattern: #"(?<![\d.,/])(\d{1,4})\s?/\s?(\d(?:\.\d{1,2})?)(?![\d./])"#)
 
     /// An f-number: below 1 written "0.95", else not starting with 0; never followed by a digit.
     private static let number = #"(0\.\d+|[1-9]\d?(?:\.\d+)?)(?!\d)"#

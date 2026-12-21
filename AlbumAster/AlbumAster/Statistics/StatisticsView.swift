@@ -736,6 +736,10 @@ private struct StatisticList: View {
         ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
                 lensBrand: model.lensBrands[row.key], hovered: isHovered(row), split: splitLine(row, hover: true),
                 overTime: overTimeLine(row, hover: true))
+            // M33-00a: the whole row takes the pointer. Inside the list's scroll view a row took it
+            // only where something is drawn, so its empty middle, between the name and the count,
+            // did nothing; outside a scroll view the row's whole frame always did.
+            .contentShape(Rectangle())
             .onHover { inside in hover(row, inside) }
     }
 

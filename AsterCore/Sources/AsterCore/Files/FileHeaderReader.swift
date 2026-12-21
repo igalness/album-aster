@@ -95,6 +95,10 @@ public enum FileHeaderReader {
         if let program = exif[kCGImagePropertyExifExposureProgram] as? NSNumber { attributes["exposureProgram"] = .text(program.stringValue) }
         if let metering = exif[kCGImagePropertyExifMeteringMode] as? NSNumber { attributes["meteringMode"] = .text(metering.stringValue) }
         if let lensMake = nonBlank(string(exif[kCGImagePropertyExifLensMake])) { attributes["lensMake"] = .text(lensMake) }
+        // M33-01: the photo's maximum aperture (APEX in the file) and the lens specification.
+        let specification = (exif[kCGImagePropertyExifLensSpecification] as? [NSNumber]).flatMap { MaximumAperture.Specification($0.map(\.doubleValue)) }
+        attributes.merge(MaximumAperture.attributes(maximum: MaximumAperture.fNumber(apex: double(exif[kCGImagePropertyExifMaxApertureValue])),
+                                                    specification: specification)) { _, new in new }
         item.attributes = attributes
         return item
     }

@@ -92,11 +92,23 @@ public enum ApplePhotosHeader {
         case library
     }
 
-    /// Photos (not videos or screenshots) whose header is not read yet.
-    public static func needsHeader(_ item: MediaItem) -> Bool {
+    /// Photos (not videos or screenshots) whose header is not read yet. M33-01: with
+    /// `rereadsOlder`, also those read before 1.5.0, which have no maximum aperture row: a scan
+    /// the user starts reads them once more; a pass resumed on its own does not.
+    public static func needsHeader(_ item: MediaItem, rereadsOlder: Bool = false) -> Bool {
         guard item.kind == .photo else { return false }
         let state = item.attributes[stateKey]
-        return state == nil || state == .text(State.notLocal.rawValue)
+        if state == nil || state == .text(State.notLocal.rawValue) { return true }
+        return rereadsOlder && state == .text(State.read.rawValue) && !MaximumAperture.wasRead(item)
+    }
+
+    /// M33-01: a photo read before 1.5.0 whose original cannot be read now (in iCloud only, or
+    /// unreadable) keeps everything its first read gave, and its maximum is marked as none, so
+    /// it is not tried on every scan.
+    public static func keepOlderRead(_ item: MediaItem) -> MediaItem {
+        var kept = item
+        for (key, value) in MaximumAperture.attributes(maximum: nil, specification: nil) { kept.attributes[key] = value }
+        return kept
     }
 
     public static func state(of item: MediaItem) -> State? {

@@ -608,7 +608,7 @@ final class Library {
                 // M11-02: how many originals are in iCloud only, from a sample, in a few seconds at most.
                 if estimates {
                     let estimateStart = ContinuousClock.now
-                    let ids = try store.items(inSource: result.sourceId).filter(ApplePhotosHeader.needsHeader).map(\.sourceItemId)
+                    let ids = try store.items(inSource: result.sourceId).filter { ApplePhotosHeader.needsHeader($0) }.map(\.sourceItemId)
                     let found = ICloudEstimate.run(ids: ids, shouldStop: { Task.isCancelled })
                     try Task.checkCancellation()
                     estimate = found
@@ -645,7 +645,8 @@ final class Library {
 
     private func continueAfterPassOne() {
         fillFromPhotosDatabase { [weak self] in
-            self?.startHeaderPass(userAsked: false)
+            // M33-01: a scan the user started reads once more the headers read before 1.5.0.
+            self?.startHeaderPass(userAsked: false, rereadsOlder: true)
             self?.applePhotosMaybeSettled()
         }
     }
@@ -682,7 +683,7 @@ final class Library {
         switch answer {
         case .choose:
             choosePhotosLibraryFile { [weak self] in
-                self?.startHeaderPass(userAsked: false)
+                self?.startHeaderPass(userAsked: false, rereadsOlder: true)
                 self?.applePhotosMaybeSettled()
             }
         case .notNow:
@@ -887,7 +888,9 @@ final class Library {
 
     /// Runs pass two over every photo that still needs a header, unless the
     /// user paused it (then `userAsked` resumes it).
-    func startHeaderPass(userAsked: Bool) {
+    /// M33-01: `rereadsOlder` reads once more the headers read before 1.5.0; only a scan the user
+    /// started, or the user's own Resume, does. A pass resumed at launch never does.
+    func startHeaderPass(userAsked: Bool, rereadsOlder: Bool = false) {
         guard headerTask == nil, let sourceId = applePhotos.record?.id else { return }
         if userAsked { defaults.set(false, forKey: Self.headerPausedKey) }
         guard !defaults.bool(forKey: Self.headerPausedKey) else {
@@ -900,7 +903,7 @@ final class Library {
         let start = ContinuousClock.now
         headerTask = Task.detached(priority: .utility) { [weak self] in
             let result = try? ApplePhotosHeaderPass.run(
-                store: store, sourceId: sourceId,
+                store: store, sourceId: sourceId, rereadsOlder: rereadsOlder || userAsked,
                 shouldStop: { Task.isCancelled },
                 progress: { _ in
                     let coverage = try? ApplePhotosHeaderPass.coverage(store: store, sourceId: sourceId)

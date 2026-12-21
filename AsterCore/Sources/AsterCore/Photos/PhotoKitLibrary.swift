@@ -148,14 +148,16 @@ public enum ApplePhotosHeaderPass {
 
     /// Reads headers for every photo of `sourceId` that needs one.
     /// `shouldStop` is checked between batches; `progress` hears each batch.
+    /// M33-01: `rereadsOlder` (a scan the user started) reads once more the photos read before
+    /// 1.5.0, for their maximum aperture and lens specification.
     @discardableResult
     public static func run(
-        store: MediaStore, sourceId: Int64,
+        store: MediaStore, sourceId: Int64, rereadsOlder: Bool = false,
         readHeaders: ([String]) -> [String: PhotoKitLibrary.HeaderResult] = PhotoKitLibrary.readHeaders,
         shouldStop: () -> Bool = { false },
         progress: (Progress) -> Void = { _ in }
     ) throws -> Progress {
-        let pending = try store.items(inSource: sourceId).filter(ApplePhotosHeader.needsHeader)
+        let pending = try store.items(inSource: sourceId).filter { ApplePhotosHeader.needsHeader($0, rereadsOlder: rereadsOlder) }
         var state = Progress(total: pending.count)
         progress(state)
         var index = 0
@@ -163,8 +165,11 @@ public enum ApplePhotosHeaderPass {
             let batch = Array(pending[index..<min(index + batchSize, pending.count)])
             let results = readHeaders(batch.map(\.sourceItemId))
             let updated = batch.map { item -> MediaItem in
+                let readBefore = ApplePhotosHeader.state(of: item) == .read
                 switch results[item.sourceItemId] ?? .failed {
                 case .header(let header): return ApplePhotosHeader.merge(header: header, into: item)
+                case .notLocal where readBefore, .failed where readBefore:
+                    return ApplePhotosHeader.keepOlderRead(item)
                 case .notLocal:
                     state.notLocal += 1
                     return ApplePhotosHeader.markNotLocal(item)

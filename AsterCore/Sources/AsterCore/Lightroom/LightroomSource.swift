@@ -89,6 +89,12 @@ public struct LightroomSource: LibrarySource {
         set("exposureProgram", exif["ExposureProgram"].stringValue.map(AttributeValue.text))
         set("meteringMode", exif["MeteringMode"].stringValue.map(AttributeValue.text))
         set("exposureBias", exif["ExposureBiasValue"].rationalValue.map(AttributeValue.double))
+        // M33-01: the maximum aperture, in stops in the catalog (0 when it has none). The catalog
+        // holds no lens specification.
+        if document.subtype == .image {
+            for (key, value) in MaximumAperture.attributes(maximum: MaximumAperture.fNumber(apex: exif["MaxApertureValue"].rationalValue),
+                                                           specification: nil) { attributes[key] = value }
+        }
         set("altitude", location["altitude"].doubleValue.map(AttributeValue.double))
         set("direction", location["direction"].doubleValue.map(AttributeValue.double))
         set("lightroom.importedOnDevice", importSource["importedOnDevice"].stringValue.map(AttributeValue.text))

@@ -52,7 +52,9 @@ public struct FolderSource: LibrarySource {
         summary.mediaFiles = groups.reduce(0) { $0 + $1.files.count }
         try expectedTotal(groups.count)
         for group in groups {
-            if let cached = previous[group.id], cached.attributes[Self.stampKey] == .text(group.stamp) {
+            // M33-01: a photo read before 1.5.0 has no maximum aperture row: read once more.
+            if let cached = previous[group.id], cached.attributes[Self.stampKey] == .text(group.stamp),
+               cached.kind != .photo || MaximumAperture.wasRead(cached) {
                 summary.filesReused += group.files.count
                 if cached.kind == .video { summary.videos += 1 }
                 if group.twin != nil { summary.rawJPEGPairs += 1 }

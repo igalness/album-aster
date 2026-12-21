@@ -31,10 +31,30 @@ public struct Dimension: Sendable, Hashable, Identifiable {
     /// M32-04: a key whose items are counted by the same query but left out of the chart and
     /// its totals, for a line under it (Apertures with all lenses: phones and tablets).
     public let leftOutKey: String?
+    /// M33-05: the same key worked out once per group of photos that share its inputs, for a
+    /// key that costs a call into Swift per photo (Stops down): the inputs as a select list with
+    /// aliases, and the key over those aliases. Counts of photos group by the inputs in SQL
+    /// first. `keyExpression` stays the key per photo for every other use.
+    public let grouped: Grouped?
+
+    public struct Grouped: Sendable, Hashable {
+        /// "m.source_id AS i_source, …".
+        public let inputs: String
+        /// The aliases, for GROUP BY: "i_source, …".
+        public let columns: String
+        /// The key over the aliases.
+        public let key: String
+
+        public init(inputs: String, columns: String, key: String) {
+            self.inputs = inputs
+            self.columns = columns
+            self.key = key
+        }
+    }
 
     public init(
         id: String, name: String, keyExpression: String, unknownKey: String,
-        ordering: Ordering, topN: Int? = nil, inclusion: String? = nil, leftOutKey: String? = nil
+        ordering: Ordering, topN: Int? = nil, inclusion: String? = nil, leftOutKey: String? = nil, grouped: Grouped? = nil
     ) {
         self.id = id
         self.name = name
@@ -44,6 +64,7 @@ public struct Dimension: Sendable, Hashable, Identifiable {
         self.topN = topN
         self.inclusion = inclusion
         self.leftOutKey = leftOutKey
+        self.grouped = grouped
     }
 }
 

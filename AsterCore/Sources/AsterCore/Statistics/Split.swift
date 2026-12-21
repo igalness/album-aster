@@ -214,12 +214,29 @@ extension Statistics {
     private func splitQuery(_ dimension: Dimension, by split: Dimension, measure: Measure, filters: FilterSet) -> SplitQuery {
         var (conditions, arguments) = sqlConditions(filters, [.sources, .mediaKinds, .lens, .dateRange])
         if let inclusion = dimension.inclusion { conditions.append("(\(inclusion))") }
-        let sql = """
+        var sql = """
             SELECT COALESCE(\(dimension.keyExpression), ?) AS key, \(split.keyExpression) AS split, \(measure.aggregate) AS value
             FROM media_item m
             WHERE \(conditions.joined(separator: " AND "))
             GROUP BY key, split
             """
+        // M33-05: a key worked out per group of photos sharing its inputs, not per photo.
+        let whereClause = conditions.joined(separator: " AND ")
+        if measure == .itemCount, let grouped = dimension.grouped {
+            sql = """
+                SELECT COALESCE(\(grouped.key), ?) AS key, s AS split, SUM(n) AS value
+                FROM (SELECT \(grouped.inputs), \(split.keyExpression) AS s, COUNT(*) AS n FROM media_item m
+                      WHERE \(whereClause) GROUP BY \(grouped.columns), s)
+                GROUP BY key, split
+                """
+        } else if measure == .itemCount, let grouped = split.grouped {
+            sql = """
+                SELECT COALESCE(k, ?) AS key, \(grouped.key) AS split, SUM(n) AS value
+                FROM (SELECT \(dimension.keyExpression) AS k, \(grouped.inputs), COUNT(*) AS n FROM media_item m
+                      WHERE \(whereClause) GROUP BY k, \(grouped.columns))
+                GROUP BY key, split
+                """
+        }
         let all: [any DatabaseValueConvertible] = [dimension.unknownKey] + arguments
         return SplitQuery(sql: sql, arguments: StatementArguments(all))
     }

@@ -103,65 +103,84 @@ enum StopsDownFunctions {
     private static func string(_ value: DatabaseValue) -> String? { String.fromDatabaseValue(value) }
     private static func double(_ value: DatabaseValue) -> Double? { Double.fromDatabaseValue(value) }
 
-    /// Thirds down for a photo, `nil` with no aperture or no maximum.
-    static func thirdsDown(_ v: [DatabaseValue], maximums: MaximumsHolder) -> Int? {
-        guard let source = Int64.fromDatabaseValue(v[0]), let aperture = double(v[5]), let photo = ApertureScale.third(aperture),
-              let maximum = maximums.maximum(source: source, lens: string(v[1]), make: string(v[2]), model: string(v[3]), focalLength: double(v[4]))
-        else { return nil }
-        return max(photo.index - maximum.third, 0)
+    /// The photo's row, and its thirds down: `nil` with no aperture or no maximum.
+    static func thirdsDown(_ v: [DatabaseValue], maximums: MaximumsHolder) -> (row: MaximumsHolder.RowInfo, thirds: Int?)? {
+        guard let source = Int64.fromDatabaseValue(v[0]) else { return nil }
+        let row = maximums.row(source: source, lens: string(v[1]), make: string(v[2]), model: string(v[3]), focalLength: double(v[4]))
+        guard let maximum = row.maximumThird, let aperture = double(v[5]), let photo = ApertureScale.third(aperture) else { return (row, nil) }
+        return (row, max(photo.index - maximum, 0))
     }
 
     static func register(in db: Database, maximums: MaximumsHolder) {
-        // (source, lens, make, model, focal length, aperture, ISO): the bar's key, with the
-        // high-ISO suffix at ISO 3,200 or above.
-        db.add(function: DatabaseFunction("aster_stops_down", argumentCount: 7, pure: true) { v in
-            guard let thirds = thirdsDown(v, maximums: maximums) else { return nil as String? }
+        // (source, lens, make, model, focal length, aperture, ISO, phones left out): the bar's
+        // key, with the high-ISO suffix at ISO 3,200 or above; with the last argument 1, a
+        // phone's or tablet's photo is `ApertureScale.phoneKey`, which the chart leaves out.
+        db.add(function: DatabaseFunction("aster_stops_down", argumentCount: 8, pure: true) { v in
+            guard let found = thirdsDown(v, maximums: maximums) else { return nil as String? }
+            if found.row.isPhoneOrTablet, (Int.fromDatabaseValue(v[7]) ?? 0) == 1 { return ApertureScale.phoneKey }
+            guard let thirds = found.thirds else { return nil }
             let high = (Int.fromDatabaseValue(v[6]) ?? 0) >= StopsDown.tableISO
             return StopsDown.thirdKey(thirds) + (high ? StopsDown.highISOSuffix : "")
         })
-        // (source, lens, make, model, focal length, aperture): the whole stop, for the split.
-        db.add(function: DatabaseFunction("aster_stops_down_stop", argumentCount: 6, pure: true) { v in
-            thirdsDown(v, maximums: maximums).map { String(StopsDown.wholeStop(ofThirds: $0)) }
+        // (source, lens, make, model, focal length, aperture, phones apart): the whole stop, for
+        // the split; with the last argument 1, a phone's or tablet's photo is "phone".
+        db.add(function: DatabaseFunction("aster_stops_down_stop", argumentCount: 7, pure: true) { v in
+            guard let found = thirdsDown(v, maximums: maximums) else { return nil as String? }
+            if found.row.isPhoneOrTablet, (Int.fromDatabaseValue(v[6]) ?? 0) == 1 { return ApertureScale.phoneKey }
+            return found.thirds.map { String(StopsDown.wholeStop(ofThirds: $0)) }
         })
     }
 }
 
 extension Dimension {
     private static let stopsArguments = "m.source_id, m.lens, m.make_raw, m.model_raw, m.focal_length, m.aperture"
+    /// M33-05: what a photo's stops down depends on, grouped in SQL before the key is worked out.
+    private static let stopsInputs = """
+        m.source_id AS i_source, m.lens AS i_lens, m.make_raw AS i_make, m.model_raw AS i_model, m.focal_length AS i_focal, \
+        m.aperture AS i_aperture, CASE WHEN m.iso >= \(StopsDown.tableISO) THEN \(StopsDown.tableISO) ELSE 0 END AS i_iso
+        """
+    private static let stopsColumns = "i_source, i_lens, i_make, i_model, i_focal, i_aperture, i_iso"
+    private static let stopsGrouped = "i_source, i_lens, i_make, i_model, i_focal, i_aperture"
+    private static func groupedStops(_ phonesApart: Int) -> Grouped {
+        Grouped(inputs: stopsInputs, columns: stopsColumns, key: "aster_stops_down(\(stopsGrouped), i_iso, \(phonesApart))")
+    }
+    private static func groupedStop(_ phonesApart: Int) -> Grouped {
+        Grouped(inputs: stopsInputs, columns: stopsColumns, key: "aster_stops_down_stop(\(stopsGrouped), \(phonesApart))")
+    }
 
     /// Stops down with all lenses: phones and tablets under the key the chart leaves out.
     public static let stopsDown = Dimension(
         id: "stopsDown", name: "Stops down",
-        keyExpression: "CASE WHEN aster_is_phone_or_tablet(m.make_raw, m.model_raw) THEN '\(ApertureScale.phoneKey)' ELSE aster_stops_down(\(stopsArguments), m.iso) END",
-        unknownKey: "unknown", ordering: .fixed(StopsDown.thirds), leftOutKey: ApertureScale.phoneKey
+        keyExpression: "aster_stops_down(\(stopsArguments), m.iso, 1)",
+        unknownKey: "unknown", ordering: .fixed(StopsDown.thirds), leftOutKey: ApertureScale.phoneKey, grouped: groupedStops(1)
     )
 
     /// With one lens picked: every photo with it, a phone's too.
     public static let stopsDownAllCameras = Dimension(
         id: "stopsDownAllCameras", name: "Stops down",
-        keyExpression: "aster_stops_down(\(stopsArguments), m.iso)",
-        unknownKey: "unknown", ordering: .fixed(StopsDown.thirds)
+        keyExpression: "aster_stops_down(\(stopsArguments), m.iso, 0)",
+        unknownKey: "unknown", ordering: .fixed(StopsDown.thirds), grouped: groupedStops(0)
     )
 
     /// Over time's rows with all lenses, by whole stop (the summary's dimension; counted in thirds).
     public static let stopsDownStop = Dimension(
         id: "stopsDownStop", name: "Stops down",
-        keyExpression: "CASE WHEN aster_is_phone_or_tablet(m.make_raw, m.model_raw) THEN '\(ApertureScale.phoneKey)' ELSE aster_stops_down_stop(\(stopsArguments)) END",
-        unknownKey: "unknown", ordering: .fixed(StopsDown.wholeStops), leftOutKey: ApertureScale.phoneKey
+        keyExpression: "aster_stops_down_stop(\(stopsArguments), 1)",
+        unknownKey: "unknown", ordering: .fixed(StopsDown.wholeStops), leftOutKey: ApertureScale.phoneKey, grouped: groupedStop(1)
     )
 
     public static let stopsDownStopAllCameras = Dimension(
         id: "stopsDownStopAllCameras", name: "Stops down",
-        keyExpression: "aster_stops_down_stop(\(stopsArguments))",
-        unknownKey: "unknown", ordering: .fixed(StopsDown.wholeStops)
+        keyExpression: "aster_stops_down_stop(\(stopsArguments), 0)",
+        unknownKey: "unknown", ordering: .fixed(StopsDown.wholeStops), grouped: groupedStop(0)
     )
 
     /// M33-04: the split by Stops down, on Lenses and Years: whole stops in order, then
     /// "Phone" (phones and tablets, in the grey of Other), then Unknown.
     public static let stopsDownSplit = Dimension(
         id: "stopsDownSplit", name: "Stops down",
-        keyExpression: "CASE WHEN aster_is_phone_or_tablet(m.make_raw, m.model_raw) THEN '\(ApertureScale.phoneKey)' ELSE aster_stops_down_stop(\(stopsArguments)) END",
-        unknownKey: "unknown", ordering: .fixed(StopsDown.wholeStops)
+        keyExpression: "aster_stops_down_stop(\(stopsArguments), 1)",
+        unknownKey: "unknown", ordering: .fixed(StopsDown.wholeStops), grouped: groupedStop(1)
     )
 
     static let stopsDownIds: Set<String> = [stopsDown.id, stopsDownAllCameras.id, stopsDownStop.id, stopsDownStopAllCameras.id]

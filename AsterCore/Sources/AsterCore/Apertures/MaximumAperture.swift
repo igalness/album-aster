@@ -69,3 +69,22 @@ extension MaximumAperture {
     /// A photo read under 1.5.0 has the maximum aperture row, whatever its value.
     public static func wasRead(_ item: MediaItem) -> Bool { item.attributes[fileKey] != nil }
 }
+
+extension MediaStore {
+    /// M33-03: whether a source was last scanned before 1.5.0, so its photos' maximum apertures
+    /// are not read yet: a photo whose header was read has no maximum aperture row. Apple Photos'
+    /// photos whose header was never read (still to read, in iCloud only, unreadable, or from the
+    /// Photos library's database) do not count. The sample is made from code and never needs it.
+    public func needsRescanForMaximums(_ sourceId: Int64) throws -> Bool {
+        // An Apple Photos photo with no header state is still to be read: not a photo of before 1.5.0.
+        let isPhotos = try sources().first { $0.id == sourceId }?.kind == ApplePhotosSource.kind
+        return try writer.read { db in
+            try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM media_item m
+                  WHERE m.source_id = ? AND m.media_kind = 'photo'
+                    AND NOT EXISTS (SELECT 1 FROM item_attribute a WHERE a.item_id = m.id AND a.key = ?)
+                    AND COALESCE((SELECT h.value FROM item_attribute h WHERE h.item_id = m.id AND h.key = ?), ?) = 'read')
+                """, arguments: [sourceId, MaximumAperture.fileKey, ApplePhotosHeader.stateKey, isPhotos ? "pending" : "read"]) ?? false
+        }
+    }
+}

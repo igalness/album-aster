@@ -226,6 +226,23 @@ public final class MaximumsHolder: Sendable {
         var sampleIds: Set<Int64> = []
         var computed = -1
         var generation = 0
+        /// M33-05: what each distinct source, lens, camera and focal length gives, so a count
+        /// works each out once rather than once per photo; emptied with the maxima.
+        var rows: [RowKey: RowInfo] = [:]
+    }
+
+    struct RowKey: Hashable {
+        let source: Int64
+        let lens: String?
+        let make: String?
+        let model: String?
+        let focal: Double?
+    }
+
+    /// A photo's camera is a phone or a tablet; its lens's maximum's step, if it has one.
+    struct RowInfo {
+        let isPhoneOrTablet: Bool
+        let maximumThird: Int?
     }
     private let state = Mutex(State())
 
@@ -243,6 +260,7 @@ public final class MaximumsHolder: Sendable {
             $0.maximums = maximums
             $0.sampleIds = sampleIds
             $0.computed = generation
+            $0.rows = [:]
         }
         return maximums
     }
@@ -250,11 +268,26 @@ public final class MaximumsHolder: Sendable {
     /// What was worked out last, without working anything out.
     public var current: LensMaximums { state.withLock { $0.maximums } }
 
-    /// A photo's maximum, as `aster_stops_down` asks for it.
+    /// A photo's maximum, by its lens, camera and focal length.
     func maximum(source: Int64, lens: String?, make: String?, model: String?, focalLength: Double?) -> LensMaximums.Maximum? {
         state.withLock { state in
             state.maximums.maximum(scope: state.sampleIds.contains(source) ? .sample : .library, lens: lens, make: make, model: model,
                                    focalLength: focalLength)
+        }
+    }
+
+    /// What `aster_stops_down` needs of a photo, worked out once per distinct source, lens,
+    /// camera and focal length, in one lock.
+    func row(source: Int64, lens: String?, make: String?, model: String?, focalLength: Double?) -> RowInfo {
+        let key = RowKey(source: source, lens: lens, make: make, model: model, focal: focalLength)
+        return state.withLock { state in
+            if let known = state.rows[key] { return known }
+            let deviceClass = CleanUpFunctions.info(make: make, model: model).deviceClass
+            let maximum = state.maximums.maximum(scope: state.sampleIds.contains(source) ? .sample : .library, lens: lens, make: make,
+                                                 model: model, focalLength: focalLength)
+            let info = RowInfo(isPhoneOrTablet: deviceClass.isPhone || deviceClass == .tablet, maximumThird: maximum?.third)
+            state.rows[key] = info
+            return info
         }
     }
 }

@@ -139,3 +139,28 @@ import UniformTypeIdentifiers
         #expect(photos.allSatisfy { $0.attributes[MaximumAperture.specificationKey] == nil }, "the catalog holds no lens specification")
     }
 }
+
+@Suite struct RescanNoteTests {
+    @Test func aSourceScannedBefore15NeedsARescan() throws {
+        let temp = try TemporaryDirectory()
+        defer { temp.cleanUp() }
+        let folder = temp.url.appending(path: "f", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try writeSampleImage(to: folder.appending(path: "A.JPG"), type: .jpeg, properties: nikonProperties)
+        let store = try MediaStore.inMemory()
+        let id = try store.importSource(FolderSource(folder: folder)).sourceId
+        #expect(try !store.needsRescanForMaximums(id))
+        var older = try store.items(inSource: id)
+        older[0].attributes[MaximumAperture.fileKey] = nil
+        try store.replaceItems(older, inSource: id)
+        #expect(try store.needsRescanForMaximums(id))
+        // Apple Photos: a photo still to read does not count; one read before 1.5.0 does.
+        let photos = try store.importSource(ApplePhotosSource(assets: [PhotoAsset(id: "P", kind: .photo, creationDate: nil, modificationDate: nil,
+            latitude: nil, longitude: nil, width: 1, height: 1, duration: nil, isFavorite: false, flags: [])])).sourceId
+        #expect(try !store.needsRescanForMaximums(photos))
+        var read = try store.items(inSource: photos)
+        read[0] = ApplePhotosHeader.merge(header: MediaItem(sourceItemId: "P", kind: .photo), into: read[0])
+        try store.replaceItems(read, inSource: photos)
+        #expect(try store.needsRescanForMaximums(photos))
+    }
+}

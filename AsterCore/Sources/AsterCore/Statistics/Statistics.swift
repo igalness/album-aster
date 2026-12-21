@@ -66,13 +66,23 @@ public struct Statistics: Sendable {
         case .keyAscending, .fixed: "key"
         case .numericAscending: "CAST(key AS REAL), key"
         }
-        let sql = """
+        var sql = """
             SELECT COALESCE(\(dimension.keyExpression), ?) AS key, \(measure.aggregate) AS value
             FROM media_item m
             WHERE \(conditions.joined(separator: " AND "))
             GROUP BY key
             ORDER BY key = ?, \(order)
             """
+        // M33-05: a key worked out per group of photos sharing its inputs, not per photo.
+        if let grouped = dimension.grouped, measure == .itemCount {
+            sql = """
+                SELECT COALESCE(\(grouped.key), ?) AS key, SUM(n) AS value
+                FROM (SELECT \(grouped.inputs), COUNT(*) AS n FROM media_item m
+                      WHERE \(conditions.joined(separator: " AND ")) GROUP BY \(grouped.columns))
+                GROUP BY key
+                ORDER BY key = ?, \(order)
+                """
+        }
         let all: [any DatabaseValueConvertible] = [dimension.unknownKey] + arguments + [dimension.unknownKey]
         return GroupedQuery(sql: sql, arguments: StatementArguments(all))
     }

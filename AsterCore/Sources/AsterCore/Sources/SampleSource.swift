@@ -177,7 +177,15 @@ public struct SampleSource: LibrarySource {
         item.lens = lens.name
         item.focalLength = focal.0
         item.focalLength35 = focal.1
-        item.aperture = lens.aperture
+        // M33-00c: a believable spread, from the lens's widest at that focal length to f/11 or so:
+        // primes mostly at and near wide open, the zooms over a wider spread, phones at their fixed
+        // values. Worked out from the photo's number, the lens and the focal length, not drawn, so
+        // every other number of the sample is as before and the sample is the same on every run.
+        item.aperture = Self.aperture(lens: lens.name, widest: lens.aperture, focal: focal, kit: kit, number: number)
+        if kit.model == compact.model {
+            // The compact writes its lens's maximum aperture in each file (M33).
+            item.attributes[MaximumAperture.fileKey] = .double(Self.compactMaximum(focal.0))
+        }
         item.exposureTime = [1.0 / 60, 1.0 / 125, 1.0 / 250, 1.0 / 500][random.next(below: 4)]
         item.iso = [100, 200, 400, 800, 1600][random.next(below: 5)]
         item.width = kit.width
@@ -185,6 +193,42 @@ public struct SampleSource: LibrarySource {
         item.fileFormat = kit.fileFormat
         item.fileName = String(format: "DSC_%04d.%@", number, kit.fileFormat)
         return item
+    }
+
+    /// M33-00c: the f-number a photo was taken at. Phones shoot at their one aperture. Other lenses
+    /// open from their widest at that focal length (`widest` for a prime; a zoom's widest moves
+    /// along its range) and are stopped down by thirds, chosen by the photo's number, not drawn.
+    static func aperture(lens: String?, widest: Double, focal: (Double, Double, Int), kit: Kit, number: Int) -> Double {
+        if kit.model == phone.model { return widest }
+        let start: Double
+        switch kit.model {
+        case compact.model: start = compactMaximum(focal.0)
+        case travelZoom.model: start = [4.3: 3.3, 8.0: 4.0, 15.0: 5.0, 40.0: 6.3, 100.0: 6.9, 172.0: 6.9][focal.0] ?? 6.9
+        default:
+            // The kit zoom is f/2.8 at 18 mm and f/4 at 55 mm; the primes f/2.
+            start = lens?.hasPrefix("XF18-55") == true ? [18: 2.8, 23: 3.2, 27: 3.2, 35: 3.6, 41: 3.6, 55: 4][focal.0] ?? 4 : widest
+        }
+        // Thirds stopped down, and how often: primes mostly wide open, zooms wider spread.
+        let isPrime = lens?.hasPrefix("XF23") == true || lens?.hasPrefix("XF50") == true
+        let steps: [(thirds: Int, weight: Int)] = isPrime
+            ? [(0, 38), (1, 14), (2, 10), (3, 12), (5, 8), (6, 8), (9, 6), (12, 4)]
+            : [(0, 26), (1, 10), (2, 10), (3, 14), (5, 10), (6, 12), (8, 8), (9, 6), (11, 4)]
+        let roll = (number &* 2_654_435_761) % steps.reduce(0) { $0 + $1.weight }
+        var left = roll, thirds = 0
+        for step in steps {
+            if left < step.weight { thirds = step.thirds; break }
+            left -= step.weight
+        }
+        guard thirds > 0 else { return start }
+        // Stopped down: the marked f-number nearest, at most f/11.
+        let fNumber = start * pow(2, Double(thirds) / 6)
+        let marked = ApertureScale.thirds.compactMap(Double.init).min { abs(log2($0 / fNumber)) < abs(log2($1 / fNumber)) } ?? fNumber
+        return min(marked, 11)
+    }
+
+    /// The compact's lens, f/1.8 to f/2.8 over 24 to 70 mm.
+    static func compactMaximum(_ focal: Double) -> Double {
+        [8.8: 1.8, 10.4: 2.0, 13.6: 2.5, 18.5: 2.8, 25.7: 2.8][focal] ?? 2.8
     }
 
     private static func place(_ item: inout MediaItem, _ code: String, _ name: String) {

@@ -15,16 +15,27 @@ import SwiftUI
 /// compared byte for byte. Each file goes to standard output as "ASTER-DUMP <name> <base64>".
 @MainActor
 enum LensViewsDump {
-    static let statistics = ["lenses", "focalRanges", "focalLengths"]
+    /// The statistics dumped: `-dumpStatistics a,b,c` (M33-00c), else the three of M32.
+    static var statistics: [String] {
+        let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "-dumpStatistics"), index + 1 < arguments.count {
+            return arguments[index + 1].split(separator: ",").map(String.init)
+        }
+        return ["lenses", "focalRanges", "focalLengths"]
+    }
+    /// `-dumpSampleOnly`: the sample library alone.
+    static let sampleOnly = CommandLine.arguments.contains("-dumpSampleOnly")
+    /// `-dumpFixtureOnly`: the test fixture alone (M33-01: a rescan changes no number).
+    static let fixtureOnly = CommandLine.arguments.contains("-dumpFixtureOnly")
 
     static func run() async {
         let accent = AccentColors(rgb: AccentChoice.default.rgb)
         var sources: [(name: String, store: MediaStore, id: Int64)] = []
-        if let store = try? MediaStore.inMemory(), let id = try? store.importSource(SampleSource()).sourceId {
+        if !fixtureOnly, let store = try? MediaStore.inMemory(), let id = try? store.importSource(SampleSource()).sourceId {
             sources.append(("sample", store, id))
         }
         let temp = FileManager.default.temporaryDirectory.appending(path: "lens-views-dump-\(UUID().uuidString)", directoryHint: .isDirectory)
-        if let library = try? FixtureLightroom.write(into: temp), let store = try? MediaStore.inMemory(),
+        if !sampleOnly, let library = try? FixtureLightroom.write(into: temp), let store = try? MediaStore.inMemory(),
            let id = try? store.importSource(LightroomSource(library: library, workingDirectory: temp)).sourceId {
             sources.append(("fixture", store, id))
         }

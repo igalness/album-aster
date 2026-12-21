@@ -18,6 +18,16 @@ struct ShareCardView: View {
     let statistic: Statistic
     let style: ChartStyle
     let colors: [String: Color]
+
+    /// The context line with each part that holds a range unbreakable: no-break spaces, and word
+    /// joiners round the dash, after which a line may otherwise break.
+    static func keepingRangesWhole(_ context: String) -> String {
+        context.components(separatedBy: " · ").map { part in
+            guard part.contains(" – ") else { return part }
+            return part.replacingOccurrences(of: " – ", with: "\u{2060}–\u{2060}").replacingOccurrences(of: " ", with: "\u{00A0}")
+                .replacingOccurrences(of: "\u{2060}–\u{2060}", with: "\u{00A0}\u{2060}–\u{2060}\u{00A0}")
+        }.joined(separator: " · ")
+    }
     var lensBrands: [String: String] = [:]
     var lensCropFactor: Double?
     /// M20-06: a split card's numbers and segment colours, as on screen.
@@ -73,8 +83,9 @@ struct ShareCardView: View {
                 .lineLimit(1).minimumScaleFactor(0.5)
             // M24-04: in the tall panel's 400-point column a long line ("… · OVER TIME") takes a
             // second line rather than losing its end.
-            // M33-06: and a range ("2016 – 2025") stays whole on its line.
-            Text(card.context.replacingOccurrences(of: " – ", with: "\u{00A0}\u{2060}–\u{2060}\u{00A0}"))
+            // M33-06: and a range ("2016 – 2025", "JUL 2022 – DEC 2024") stays whole on its line:
+            // the line breaks only between its parts.
+            Text(Self.keepingRangesWhole(card.context))
                 .labelText(14, tracking: 0.14).foregroundStyle(Theme.inkSecondary)
                 .lineLimit(layout == .tallPanel ? 2 : 1).minimumScaleFactor(0.7)
                 .fixedSize(horizontal: false, vertical: layout == .tallPanel)

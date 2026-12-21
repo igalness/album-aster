@@ -51,7 +51,7 @@ struct StripTab: Identifiable, Hashable {
     var hasViews: Bool { places.count > 1 }
 
     /// The views of 04 Lenses, in the row's order. M33 adds Stops down at the end.
-    static let lensViewIds = ["lenses", "focalRanges", "focalLengths", "apertures"]
+    static let lensViewIds = ["lenses", "focalRanges", "focalLengths", "apertures", "stopsDown"]
     /// The row's five names in M33, for checking now that the row has room for them.
     static let lensViewTitlesWithStopsDown = ["Lenses", "Focal ranges", "Focal lengths", "Apertures", "Stops down"]
 

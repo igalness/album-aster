@@ -407,14 +407,20 @@ private struct BarChartView: View {
         }
     }
 
-    /// Apertures in thirds of a stop (M32-05).
-    private var isApertures: Bool { input.statistic.dimension.isAperture && !input.statistic.dimension.isApertureByStop }
+    /// Apertures in thirds of a stop (M32-05), and Stops down in thirds (M33-03): whole stops
+    /// labelled, every third a tick.
+    private var isApertures: Bool {
+        (input.statistic.dimension.isAperture && !input.statistic.dimension.isApertureByStop)
+            || (input.statistic.dimension.isStopsDown && !input.statistic.dimension.isStopsDownByStop)
+    }
 
     /// With many bars, label only every n-th one so labels never collide. M32-05: Apertures labels
     /// its whole stops and its ends, every other whole stop where there is no room for all.
     private var thinnedKeys: [String] {
         if isApertures {
-            let named = keys.filter { ApertureScale.wholeStops.contains($0) || $0 == ApertureScale.widerKey || $0 == ApertureScale.narrowerKey }
+            let named = input.statistic.dimension.isStopsDown
+                ? keys.filter { (Int($0) ?? 1).isMultiple(of: 3) }
+                : keys.filter { ApertureScale.wholeStops.contains($0) || $0 == ApertureScale.widerKey || $0 == ApertureScale.narrowerKey }
             let step = max(1, Int((Double(named.count) / Double(input.axisLabels)).rounded(.up)))
             return named.enumerated().filter { $0.offset.isMultiple(of: step) }.map(\.element)
         }

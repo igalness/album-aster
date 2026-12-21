@@ -45,7 +45,8 @@ struct ContentView: View {
                                    addICloudDetails: library.canAddICloudDetails ? { library.choosePhotosLibraryFile() } : nil,
                                    activities: library.activities(for: statistics.sourceId),
                                    stop: { library.stop($0) },
-                                   rescan: rescan(statistics.sourceId))
+                                   rescan: rescan(statistics.sourceId),
+                                   rescanSource: { rescan($0) })
                         .animation(.easeInOut(duration: 0.25), value: library.activities(for: statistics.sourceId).first?.id)
                         .transition(.opacity)
                 }

@@ -416,7 +416,8 @@ final class StatisticsModel {
         let years = StatisticSummary(groups: counted.years, statistic: byMonth ? Self.years.byMonth() : Self.years, chart: .bar,
                                      timeAxis: timeAxis(for: Self.years, byMonth: byMonth))
         // M32-05: Apertures is counted in thirds; its grid has one row per whole stop.
-        let counts = statistic.id == "apertures" ? ApertureScale.byWholeStop(counted.counts) : counted.counts
+        let counts = statistic.id == "apertures" ? ApertureScale.byWholeStop(counted.counts)
+            : statistic.id == "stopsDown" ? StopsDown.byWholeStop(counted.counts) : counted.counts
         return OverTimeSummary(summary: summary, years: years, counts: counts)
     }
 
@@ -637,10 +638,14 @@ final class StatisticsModel {
         if scanInProgress { return "Still scanning. This chart fills in when the scan has read the photos." }
         if lens != nil, statistic.id == "focalLengths" { return "No photos with this lens have a focal length." }
         if lens != nil, statistic.id == "apertures" { return "No photos with this lens record an aperture." }
+        if lens != nil, statistic.id == "stopsDown" { return "No photos with this lens have an aperture and a known maximum." }
         if statistic.id == "phoneCameras" { return "No photos here were taken with a phone." }
         // M32-05: with all lenses Apertures leaves phones and tablets out.
         if statistic.id == "apertures", let summary, summary.leftOut > 0, summary.unknown == 0 {
             return "Every photo here was taken with a phone or a tablet. Pick one of its lenses to see its apertures."
+        }
+        if statistic.id == "stopsDown", let summary, summary.leftOut > 0, summary.unknown == 0 {
+            return "Every photo here was taken with a phone or a tablet, always wide open. Pick one of its lenses to see it."
         }
         let field = switch statistic.id {
         case "brands": "a camera brand"
@@ -648,6 +653,7 @@ final class StatisticsModel {
         case "lenses": "a lens name"
         case "focalRanges", "focalLengths": "a focal length"
         case "apertures": "an aperture"
+        case "stopsDown": "an aperture and a known maximum for its lens"
         case "years": "a capture date"
         default: "a location"
         }
@@ -660,7 +666,7 @@ final class StatisticsModel {
     /// A note for statistics that need file headers while some Apple Photos have none.
     func headerNote(for statistic: Statistic) -> String? {
         guard let coverage = headerCoverage, coverage.withDetails < coverage.photos,
-              ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "apertures"].contains(statistic.id) else { return nil }
+              ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "apertures", "stopsDown"].contains(statistic.id) else { return nil }
         var note = "Apple Photos camera details for \(coverage.withDetails.formatted()) of \(coverage.photos.formatted()) photos"
         if coverage.notLocal > 0 { note += " · \(coverage.notLocal.formatted()) are in iCloud and not read yet" }
         if coverage.pending > 0 { note += " · still reading" }
@@ -857,6 +863,9 @@ final class StatisticsModel {
             // The lens picker lists every lens of the source, whatever the range (M14-04).
             let allLenses = filters.dateRange == nil ? groups["lenses"] ?? []
                 : (try? statistics.groupedCounts(.lensName, filters: unranged)) ?? []
+            // M33-03: the sources (not the sample) whose photos' maxima are not read yet.
+            let toRescan = ((try? store.sources()) ?? []).filter { filters.sourceIds?.contains($0.id) ?? true }
+                .filter { $0.kind != SampleSource.kind && ((try? store.needsRescanForMaximums($0.id)) ?? false) }
             return Loaded(groups: groups, countedBy: countedBy, splits: splitCounts, overTimes: overTimeCounts, allLenses: allLenses,
                           // Colours hold still whatever the range: a lens keeps its brand's colour.
                           lensBrands: (try? statistics.lensBrands(filters: unranged)) ?? [:],
@@ -865,7 +874,7 @@ final class StatisticsModel {
                           brandOrder: (try? statistics.brandOrder()) ?? [],
                           sourceCount: ((try? store.sources()) ?? []).count,
                           coverage: Self.coverage(store: store, sourceId: sourceId), lensCropFactor: crop,
-                          histogram: histogram, range: filters.dateRange)
+                          histogram: histogram, range: filters.dateRange, toRescan: toRescan)
         }.value
         guard mine == serial, generation == rangeGeneration else { return }
         var loaded = result.groups
@@ -909,6 +918,7 @@ final class StatisticsModel {
             self.filters.dateRange = result.range
             lenses = result.allLenses.filter { !$0.isUnknown }
             if self.lens != nil { lensCropFactor = result.lensCropFactor }
+            if !rangeOnly { sourcesToRescan = result.toRescan }
         }
         fullLoadRunning = false
         countAhead()
@@ -942,6 +952,8 @@ final class StatisticsModel {
         var lensCropFactor: Double?
         var histogram: MonthHistogram
         var range: DateRange?
+        /// M33-03: the sources scanned before 1.5.0, for the rescan note on Stops down.
+        var toRescan: [SourceRecord] = []
     }
 
     /// How a re-counted chart moves to its new numbers.
@@ -1560,6 +1572,32 @@ final class StatisticsModel {
     /// The crop factor the picked lens was used at, for its prime markers.
     private(set) var lensCropFactor: Double?
 
+    // MARK: Stops down (M33-03)
+
+    /// The sources of this screen last scanned before 1.5.0: Stops down says so for each, with
+    /// its Rescan button. Counted when the screen loads.
+    private(set) var sourcesToRescan: [SourceRecord] = []
+
+    /// "Stops left on the table": photos at ISO 3,200 or above, two or more stops down, for the
+    /// filters showing (the source, the range, the picked lens), from Stops down's own counts.
+    var stopsOnTheTable: Int? {
+        guard let groups = groups["stopsDown"], countedBy["stopsDown"].flatMap(DimensionRegistry.standard.dimension)?.isStopsDown == true
+        else { return nil }
+        return StopsDown.foldHighISO(groups).onTheTable
+    }
+
+    /// A lens's maximum and where it came from, in the list's small type: "MAX f/1.4 · FROM THE
+    /// FILE", "MAX f/2.8–4 · FROM ITS NAME". `nil` for a lens with none (or not worked out yet).
+    func maximumLine(for lens: String) -> String? {
+        guard let summary = store.maximums.current.summary(scope: isSample ? .sample : .library, lens: lens) else { return nil }
+        func f(_ value: Double) -> String {
+            let tenth = (value * 10).rounded() / 10
+            return tenth == tenth.rounded() ? "\(Int(tenth))" : String(format: "%.1f", tenth)
+        }
+        let range = abs(summary.narrowest - summary.widest) < 0.05 ? "f/\(f(summary.widest))" : "f/\(f(summary.widest))–\(f(summary.narrowest))"
+        return "Max \(range) · \(summary.origin.words)"
+    }
+
     // MARK: chart style, remembered per statistic
 
     func chartStyle(for statistic: Statistic) -> ChartStyle {
@@ -1726,6 +1764,11 @@ final class StatisticsModel {
         if style == .overTime, counted.dimension.isAperture {
             let byStop = statistic.withDimension(statistic.dimension(lens: pickedLens(for: statistic), overTime: true))
             return (byStop, StatisticSummary(groups: ApertureScale.byWholeStop(groups), statistic: byStop, chart: style))
+        }
+        // M33-03: Stops down over time, one row per whole stop, the same way.
+        if style == .overTime, counted.dimension.isStopsDown {
+            let byStop = statistic.withDimension(statistic.dimension(lens: pickedLens(for: statistic), overTime: true))
+            return (byStop, StatisticSummary(groups: StopsDown.byWholeStop(groups), statistic: byStop, chart: style))
         }
         return (counted, StatisticSummary(groups: groups, statistic: counted, chart: style, timeAxis: timeAxis))
     }

@@ -12,6 +12,8 @@ struct StatisticsView: View {
     var stop: (ScanActivity) -> Void = { _ in }
     /// Rescans the open source (Command-R, M17-03); `nil` for the sample, All sources, or while a scan runs.
     var rescan: (() -> Void)? = nil
+    /// M33-03: rescans one source by its id, for Stops down's rescan note; `nil` while it cannot.
+    var rescanSource: (Int64) -> (() -> Void)? = { _ in nil }
     /// Scroll the list when its rows do not fit; off for rendered
     /// screenshots, which cannot scroll and show the rows clipped instead.
     var scrolls = true
@@ -216,7 +218,7 @@ struct StatisticsView: View {
         let split = model.splitSummary(for: model.selected)
         let splitColors = palette.splitColors(split)
         return HStack(alignment: .top, spacing: 32) {
-            StatisticList(model: model, statistic: statistic, summary: summary, colors: colors,
+            StatisticList(model: model, statistic: statistic, summary: summary, colors: colors, rescanSource: rescanSource,
                           split: style == .bar ? split : nil, splitColors: splitColors,
                           overTime: style == .overTime ? model.overTimeSummary(for: model.selected) : nil,
                           addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd)
@@ -399,6 +401,38 @@ struct StripLabel: View {
     }
 }
 
+/// M33-03: on Stops down, a source last scanned before 1.5.0: its photos' maximum apertures are
+/// not read yet; the name and widest-shot rules still answer meanwhile. The Rescan button is the
+/// source's own (nothing rescans without it); greyed while it cannot (another scan running).
+struct RescanNote: View {
+    /// The source's name on All sources; `nil` on a source's own screen.
+    let name: String?
+    let rescan: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Text([name, "Rescan to read each lens's maximum aperture"].compactMap { $0 }.joined(separator: " · "))
+                .font(Typography.body(12)).foregroundStyle(Theme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { rescan?() } label: {
+                Text("Rescan").labelText(12, tracking: 0.1)
+                    .foregroundStyle(rescan == nil ? Theme.switchInactive : Theme.ink)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 30)
+                    .overlay(Rectangle().stroke(rescan == nil ? Theme.switchInactive : Theme.ink, lineWidth: Theme.ruleWidth))
+                    .frame(minHeight: Theme.minHitTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(rescan == nil)
+            .fixedSize()
+            .accessibilityIdentifier("statistics.rescanForMaximums")
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// M32-02: the views of 04 Lenses, a second row under the strip, in the strip's style and a
 /// smaller size: Lenses · Focal ranges · Focal lengths · Apertures (Stops down joins in M33).
 /// Each name on one line at its own width, the one showing in the accent and underlined. Built
@@ -508,6 +542,7 @@ private struct StatisticList: View {
     let statistic: Statistic
     let summary: StatisticSummary
     let colors: [String: Color]
+    var rescanSource: (Int64) -> (() -> Void)? = { _ in nil }
     /// M20-01: with a split, each row's strip and "mostly" line.
     var split: SplitSummary?
     var splitColors: [String: Color] = [:]
@@ -636,9 +671,20 @@ private struct StatisticList: View {
                     }
                 }
             }
+            // M33-03: on Stops down, each source scanned before 1.5.0 says so, with its Rescan button.
+            if statistic.id == "stopsDown" {
+                ForEach(model.sourcesToRescan, id: \.id) { source in
+                    RescanNote(name: model.sourceId == nil ? source.name : nil, rescan: rescanSource(source.id))
+                }
+            }
             // M32-03: on every view with the lens picker; one picked lens shared by them.
             if statistic.hasLensPicker {
                 LensPicker(model: model, inline: compact)
+            }
+            // M33-03: the picked lens's maximum and where it came from.
+            if statistic.id == "stopsDown", let lens = model.lens, let line = model.maximumLine(for: lens) {
+                Text(line).labelText(11, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary)
+                    .accessibilityIdentifier("statistics.lensMaximum")
             }
             // M20-05: no photo has a value for the split; the chart is all Unknown grey.
             if let split, split.nothingToSplit {
@@ -1223,6 +1269,13 @@ private struct ChartPanel: View {
                 Text(String(format: "%02d", statistic.number)).font(Typography.display(44))
                 Spacer()
                 VStack(alignment: .trailing, spacing: 4) {
+                    // M33-03: stops left on the table, a count with its definition, not a score.
+                    if statistic.id == "stopsDown", let table = model.stopsOnTheTable {
+                        Text("Stops left on the table · \(table.formatted()) \(table == 1 ? "photo" : "photos") at ISO 3,200 or above, two or more stops down")
+                            .labelText(12, weight: .semibold, tracking: 0.12).foregroundStyle(Theme.panelInk)
+                            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("statistics.onTheTable")
+                    }
                     // M32-05: with all lenses Apertures leaves phones and tablets out, and says how many.
                     if summary.leftOut > 0 {
                         Text(summary.leftOut == 1 ? "1 phone photo left out" : "\(summary.leftOut.formatted()) phone photos left out")
@@ -1348,6 +1401,7 @@ enum ChartCaption {
         case ("focalLengths", _): return lensPicked ? "One bar per focal length as shot" : "One bar per 35mm-equivalent length"
         case ("focalRanges", .bar): return "In focal order"
         case ("apertures", .bar): return "One bar per third of a stop"
+        case ("stopsDown", .bar): return "One bar per third of a stop down"
         default:
             let shown = chartRows.filter { !$0.isOther }.count
             let folded = chartRows.contains { $0.isOther }
@@ -1487,7 +1541,13 @@ struct LensPicker: View {
             model.lensListOpen = false
         } label: {
             HStack {
-                Text(title).font(Typography.body(13, weight: lens == model.lens ? .semibold : .regular)).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(Typography.body(13, weight: lens == model.lens ? .semibold : .regular)).lineLimit(1)
+                    // M33-03: on Stops down, each lens's maximum and where it came from.
+                    if model.selected.id == "stopsDown", let lens, let line = model.maximumLine(for: lens) {
+                        Text(line).labelText(10, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary).lineLimit(1)
+                    }
+                }
                 Spacer()
                 if let count { Text(count.formatted()).font(Typography.body(12)).monospacedDigit().foregroundStyle(Theme.inkSecondary) }
             }

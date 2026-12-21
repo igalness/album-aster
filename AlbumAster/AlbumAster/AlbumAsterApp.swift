@@ -77,21 +77,18 @@ struct DebugCommands: Commands {
 }
 #endif
 
-/// Where the app keeps its settings. Debug builds launched with `-isolated`
-/// (the data-changing UI tests) use a throwaway defaults suite, emptied at
-/// launch, together with an in-memory store.
+/// Where the app keeps its settings. Runs launched with `-isolated` (the UI tests and
+/// every check and script) use a throwaway defaults suite, emptied at launch, together
+/// with a throwaway store, never what the user has scanned. M33-00b: in every build, so
+/// the Release and Direct builds' own checks never open the real store either; the
+/// Debug-only launch options stay Debug only.
 enum LaunchEnvironment {
     static let isolatedSuite = "com.igalness.albumaster.isolated"
 
-    #if DEBUG
     static let isolated = CommandLine.arguments.contains("-isolated")
     /// With `-isolated`: keep the throwaway store and settings of the run before,
     /// to check what survives a relaunch (M14-06).
     static let keepsIsolated = isolated && CommandLine.arguments.contains("-keepIsolated")
-    #else
-    static let isolated = false
-    static let keepsIsolated = false
-    #endif
 
     static let domain = isolated ? isolatedSuite : (Bundle.main.bundleIdentifier ?? "com.igalness.albumaster")
 

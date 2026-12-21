@@ -96,15 +96,17 @@
 #
 # Builds the Debug app and launches it with -renderScreens. The sandboxed app
 # may only write inside its container, so it prints each PNG as one line
-# "ASTER-PNG <name> <base64>" and this script writes the files. Statistics
-# come from whatever library the app has scanned; scan one in the app first.
+# "ASTER-PNG <name> <base64>" and this script writes the files. M33-00b: the app
+# runs isolated, on a throwaway store and settings, never the real store; the
+# render sets draw from in-memory stores of their own (sets before M28 that drew
+# the app's own library now draw the isolated store, which is empty).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:-../pm/m2-screens}
 mkdir -p "$out"
 xcodebuild -project AlbumAster/AlbumAster.xcodeproj -scheme AlbumAster -configuration Debug -derivedDataPath build build \
   | grep -E " error:|BUILD (SUCCEEDED|FAILED)"
-"build/Build/Products/Debug/Album Aster.app/Contents/MacOS/Album Aster" -renderScreens ${2:-} 2>"${RENDER_LOG:-/dev/null}" | python3 -c '
+"build/Build/Products/Debug/Album Aster.app/Contents/MacOS/Album Aster" -isolated -renderScreens ${2:-} 2>"${RENDER_LOG:-/dev/null}" | python3 -c '
 import base64, os, sys
 out, count = sys.argv[1], 0
 for line in sys.stdin:

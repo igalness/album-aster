@@ -7,7 +7,7 @@ import AsterCore
 /// an alert. Behind the check, the copy that stays holds a lock beside the
 /// store for its whole life, so the store is never open in two processes
 /// even if two copies start too close together for the check to see.
-/// Debug runs with `-isolated` use their own store and are exempt.
+/// Runs with `-isolated` use their own store and are exempt, except the single-instance check.
 enum SingleInstanceGuard {
     /// Held until the process ends.
     nonisolated(unsafe) private static var lock: StoreLock?
@@ -19,10 +19,18 @@ enum SingleInstanceGuard {
     static var bundleIdentifier: String { Bundle.main.bundleIdentifier ?? "com.igalness.albumaster" }
 
     /// The folder the store lives in; the lock file sits beside it.
-    static var storeFolder: URL { URL.applicationSupportDirectory.appending(path: "Album Aster", directoryHint: .isDirectory) }
+    static var storeFolder: URL {
+        // M33-00b: the single-instance check runs isolated, with its lock in a folder of its own.
+        checksIsolated ? FileManager.default.temporaryDirectory.appending(path: "single-instance-check", directoryHint: .isDirectory)
+            : URL.applicationSupportDirectory.appending(path: "Album Aster", directoryHint: .isDirectory)
+    }
+
+    /// M33-00b: `scripts/test-single-instance.sh` starts isolated copies with `-singleInstanceCheck`:
+    /// they keep to one copy as the app does, without the real store.
+    static let checksIsolated = LaunchEnvironment.isolated && CommandLine.arguments.contains("-singleInstanceCheck")
 
     static func enforce() {
-        guard !LaunchEnvironment.isolated else { return }
+        guard !LaunchEnvironment.isolated || checksIsolated else { return }
         if case .yield(let pid) = decision() { giveWay(to: pid) }
         try? FileManager.default.createDirectory(at: storeFolder, withIntermediateDirectories: true)
         let path = storeFolder.appending(path: "library.sqlite.lock").path

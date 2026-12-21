@@ -141,9 +141,8 @@ final class Library {
 
     /// Opens the store in the app container and remembers the picked sources.
     convenience init() {
-        #if DEBUG
-        // UI tests that change data (add the sample, reset) run on a throwaway
-        // store and defaults, never on what the user has scanned.
+        // UI tests and checks run on a throwaway store and defaults, never on what the
+        // user has scanned (M33-00b: in every build).
         if LaunchEnvironment.isolated {
             // A fresh file in the app's temporary folder rather than memory, so
             // statistics can read while a first scan writes (M10-01).
@@ -159,7 +158,6 @@ final class Library {
             tilePhotos.pickAll(realSources, store: store)
             return
         }
-        #endif
         let folder = URL.applicationSupportDirectory.appending(path: "Album Aster", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // A store that cannot open is a broken install; there is nothing to show without it.

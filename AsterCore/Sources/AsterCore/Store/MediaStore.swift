@@ -29,39 +29,51 @@ public final class MediaStore: Sendable {
     static let batchSize = 1_000
 
     public let writer: any DatabaseWriter
+    /// M33-02: each lens's maximum aperture by focal length, worked out in memory when first
+    /// needed and again after a write; `aster_stops_down` reads it on this store's connections.
+    public let maximums: MaximumsHolder
 
     /// Opens or creates the store at `path`, migrating it to the latest schema.
     public convenience init(path: String) throws {
-        try self.init(writer: DatabasePool(path: path, configuration: Self.configuration()))
+        let maximums = MaximumsHolder()
+        try self.init(writer: DatabasePool(path: path, configuration: Self.configuration(maximums)), maximums: maximums)
     }
 
     /// A throwaway store for tests and one-off scans.
     public static func inMemory() throws -> MediaStore {
-        try MediaStore(writer: DatabaseQueue(configuration: configuration()))
+        let maximums = MaximumsHolder()
+        return try MediaStore(writer: DatabaseQueue(configuration: configuration(maximums)), maximums: maximums)
     }
 
-    /// Every connection enforces foreign keys and knows the clean-up functions.
-    static func configuration() -> Configuration {
+    /// Every connection enforces foreign keys and knows the clean-up functions, and (M33-02) the
+    /// stops-down functions over this store's maxima.
+    static func configuration(_ maximums: MaximumsHolder) -> Configuration {
         var config = Configuration()
         config.foreignKeysEnabled = true
-        config.prepareDatabase { db in CleanUpFunctions.register(in: db) }
+        config.prepareDatabase { db in
+            CleanUpFunctions.register(in: db)
+            StopsDownFunctions.register(in: db, maximums: maximums)
+        }
         return config
     }
 
     /// Opens an existing store at `path` read-only (M23-01): no migration and no
     /// write of any kind, for a one-off read of the app's own store. Every write throws.
     public static func readOnly(path: String) throws -> MediaStore {
-        var config = configuration()
+        let maximums = MaximumsHolder()
+        var config = configuration(maximums)
         config.readonly = true
-        return MediaStore(readOnly: try DatabaseQueue(path: path, configuration: config))
+        return MediaStore(readOnly: try DatabaseQueue(path: path, configuration: config), maximums: maximums)
     }
 
-    private init(readOnly writer: any DatabaseWriter) {
+    private init(readOnly writer: any DatabaseWriter, maximums: MaximumsHolder) {
         self.writer = writer
+        self.maximums = maximums
     }
 
-    init(writer: any DatabaseWriter) throws {
+    init(writer: any DatabaseWriter, maximums: MaximumsHolder) throws {
         self.writer = writer
+        self.maximums = maximums
         try Self.migrator.migrate(writer)
         // 1.0.0 shares the store (App Store and direct copies on one Mac) and
         // writes no capture month: fill in any it left empty.
@@ -231,7 +243,10 @@ public final class MediaStore: Sendable {
         liveCommitInterval: Duration? = nil,
         progress: ((ImportProgress) throws -> Void)? = nil
     ) throws -> ImportResult<S.ScanSummary> {
-        try ScanPhases.measure("import transaction, total") { try writer.writeWithoutTransaction { db in
+        // M33-02: the maxima are worked out again after any write.
+        maximums.changed()
+        defer { maximums.changed() }
+        return try ScanPhases.measure("import transaction, total") { try writer.writeWithoutTransaction { db in
             try db.beginTransaction()
             var live = false
             var existed = true
@@ -309,7 +324,8 @@ public final class MediaStore: Sendable {
     /// through a live import). Returns how many were removed.
     @discardableResult
     public func removeIncompleteImports() throws -> Int {
-        try writer.write { db in
+        defer { maximums.changed() }
+        return try writer.write { db in
             try db.execute(sql: "DELETE FROM source WHERE imported_at IS NULL")
             return db.changesCount
         }
@@ -355,6 +371,7 @@ public final class MediaStore: Sendable {
     /// so charts fill in while it runs.
     public func replaceItems(_ items: [MediaItem], inSource sourceId: Int64) throws {
         guard !items.isEmpty else { return }
+        defer { maximums.changed() }
         try writer.write { db in
             let delete = try db.cachedStatement(sql: "DELETE FROM media_item WHERE source_id = ? AND source_item_id = ?")
             for item in items { try delete.execute(arguments: [sourceId, item.sourceItemId]) }
@@ -364,6 +381,7 @@ public final class MediaStore: Sendable {
 
     /// Deletes a source and everything imported from it, and nothing else.
     public func removeSource(_ sourceId: Int64) throws {
+        defer { maximums.changed() }
         try writer.write { db in
             try db.execute(sql: "DELETE FROM source WHERE id = ?", arguments: [sourceId])
         }

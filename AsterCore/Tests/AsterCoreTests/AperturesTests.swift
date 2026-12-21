@@ -200,8 +200,8 @@ import Testing
         #expect(apertures.unknownLabel == "Unknown aperture")
         #expect(ShareCard.Layout(for: apertures) == .tallPanel)
         #expect(Statistic.standard.map(\.id) == ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths",
-                                                  "apertures", "years", "countries"])
-        #expect(Statistic.standard.filter(\.hasLensPicker).map(\.id) == ["focalLengths", "apertures"])
+                                                  "apertures", "stopsDown", "years", "countries"])
+        #expect(Statistic.standard.filter(\.hasLensPicker).map(\.id) == ["focalLengths", "apertures", "stopsDown"])
     }
 
     /// The unused `Dimension.aperture` of 1.0.0 is gone; the new ones are registered.

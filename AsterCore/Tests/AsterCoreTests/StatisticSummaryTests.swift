@@ -13,9 +13,9 @@ import Testing
     /// M32-02: nine statistics in the order the arrows walk them; the four views of 04 Lenses share its number.
     @Test func statisticsInStripOrder() {
         #expect(Statistic.standard.map(\.title) == [
-            "Brands", "Cameras", "Phone cameras", "Lenses", "Focal ranges", "Focal lengths", "Apertures", "Years", "Countries",
+            "Brands", "Cameras", "Phone cameras", "Lenses", "Focal ranges", "Focal lengths", "Apertures", "Stops down", "Years", "Countries",
         ])
-        #expect(Statistic.standard.map(\.number) == [1, 2, 3, 4, 4, 4, 4, 5, 6])
+        #expect(Statistic.standard.map(\.number) == [1, 2, 3, 4, 4, 4, 4, 4, 5, 6])
         let barOnly = Statistic.standard.filter { !$0.canSwitch }.map(\.id)
         #expect(barOnly == ["focalLengths", "years"])
         #expect(Statistic.standard.first { $0.id == "brands" }?.defaultChart == .pie)

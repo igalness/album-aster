@@ -22,7 +22,8 @@ public struct ShareCard: Sendable, Hashable {
         /// by month), every Over time chart (M24-04) and Apertures (M32-05) take the tall
         /// panel, every other chart the standard layout.
         public init(for statistic: Statistic, style: ChartStyle = .bar) {
-            self = statistic.fillsYearGaps || style == .overTime || statistic.dimension.isAperture ? .tallPanel : .standard
+            self = statistic.fillsYearGaps || style == .overTime || statistic.dimension.isAperture || statistic.dimension.isStopsDown
+                ? .tallPanel : .standard
         }
     }
 
@@ -73,8 +74,10 @@ public struct ShareCard: Sendable, Hashable {
         // M28-01: from the list as 1.3.0 folds it: a card folds its own list by its own rule.
         // M33-00d: Apertures in thirds lists whole stops on the card, so six rows cover nearly
         // every photo; its chart stays in thirds, and so does the screen's list.
-        let list = statistic.dimension.isAperture && !statistic.dimension.isApertureByStop && style != .overTime
-            ? Self.wholeStopRows(summary) : summary.cardListRows
+        // M33-03: Stops down in thirds the same.
+        let inThirds = (statistic.dimension.isAperture && !statistic.dimension.isApertureByStop)
+            || (statistic.dimension.isStopsDown && !statistic.dimension.isStopsDownByStop)
+        let list = inThirds && style != .overTime ? Self.wholeStopRows(summary, stopsDown: statistic.dimension.isStopsDown) : summary.cardListRows
         rows = statistic.fillsYearGaps ? Self.largest(of: list) : Self.rows(from: list, total: summary.total)
         foldedKeys = !statistic.fillsYearGaps && list.count > Self.rowLimit + 1 ? list.dropFirst(Self.rowLimit).map(\.key) : []
         chartRows = summary.chartRows
@@ -88,14 +91,18 @@ public struct ShareCard: Sendable, Hashable {
 
     /// M33-00d: an Apertures summary in thirds as whole stops, largest first (f-stop order for
     /// equals), each with its share of the total; whole stops with no photo left out.
-    static func wholeStopRows(_ summary: StatisticSummary) -> [SummaryRow] {
+    static func wholeStopRows(_ summary: StatisticSummary, stopsDown: Bool = false) -> [SummaryRow] {
         var values: [String: Int] = [:]
-        for row in summary.chartRows where !row.isOther { values[ApertureScale.wholeStopKey(ofThirdKey: row.key), default: 0] += row.value }
-        let order = Dictionary(uniqueKeysWithValues: ApertureScale.wholeStops.enumerated().map { ($1, $0) })
+        for row in summary.chartRows where !row.isOther {
+            let key = stopsDown ? StopsDown.wholeStopKey(ofThirdKey: row.key) : ApertureScale.wholeStopKey(ofThirdKey: row.key)
+            values[key, default: 0] += row.value
+        }
+        let scale = stopsDown ? StopsDown.wholeStops : ApertureScale.wholeStops
+        let order = Dictionary(uniqueKeysWithValues: scale.enumerated().map { ($1, $0) })
         return values.filter { $0.value > 0 }
             .sorted { $0.value != $1.value ? $0.value > $1.value : (order[$0.key] ?? 0) < (order[$1.key] ?? 0) }
-            .map { SummaryRow(key: wholeStopRowKey($0.key), label: ApertureScale.label($0.key), value: $0.value,
-                              share: summary.total > 0 ? Double($0.value) / Double(summary.total) : 0) }
+            .map { SummaryRow(key: wholeStopRowKey($0.key), label: stopsDown ? StopsDown.label($0.key, wholeStops: true) : ApertureScale.label($0.key),
+                              value: $0.value, share: summary.total > 0 ? Double($0.value) / Double(summary.total) : 0) }
     }
 
     /// The list's rows for the card: the first `rowLimit`, then one "Smaller

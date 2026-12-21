@@ -80,7 +80,7 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
                     #expect(card.rows.count <= ShareCard.rowLimit + 1, "\(what)")
                     // The rows the card names are the list's rows, in the list's order, with the same counts and shares.
                     // M33-00d: but Apertures' card lists whole stops (`ApertureCardTests`).
-                    for (index, cardRow) in card.rows.enumerated() where !cardRow.isOther && statistic.id != "apertures" {
+                    for (index, cardRow) in card.rows.enumerated() where !cardRow.isOther && !["apertures", "stopsDown"].contains(statistic.id) {
                         #expect(cardRow == summary.listRows[index], "\(what) row \(index)")
                     }
                 }
@@ -236,7 +236,7 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
                 let (shown, summary) = try screenSummary(statistic, chart: chart, store: store, filters: filters)
                 let card = ShareCard(statistic: shown, summary: summary, span: nil, isRange: range != nil, isSample: true)
                 // M32-05: Apertures takes the tall panel too.
-                let tall = statistic.id == "years" || statistic.id == "apertures"
+                let tall = ["years", "apertures", "stopsDown"].contains(statistic.id)
                 #expect(card.layout == (tall ? .tallPanel : .standard), "\(shown.headline) \(chart)")
                 seen.insert(shown.headline)
             }
@@ -247,7 +247,7 @@ private func directCount(store: MediaStore, sourceId: Int64, range: DateRange?) 
 
     @Test func theLayoutIsTheStatistics() {
         for statistic in Statistic.standard + [Statistic.standard.first { $0.id == "years" }!.byMonth()] {
-            #expect(ShareCard.Layout(for: statistic) == (statistic.fillsYearGaps || statistic.id == "apertures" ? .tallPanel : .standard),
+            #expect(ShareCard.Layout(for: statistic) == (statistic.fillsYearGaps || ["apertures", "stopsDown"].contains(statistic.id) ? .tallPanel : .standard),
                     "\(statistic.headline)")
         }
     }

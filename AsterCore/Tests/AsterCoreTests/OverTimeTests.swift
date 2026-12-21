@@ -87,14 +87,14 @@ private struct Pair: Hashable {
     /// M32-05: Apertures has it too, with Bars and no pie.
     @Test func theTableIsTheSpecs() {
         let with = Statistic.standard.filter { $0.charts.contains(.overTime) }.map(\.id)
-        #expect(with == ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "apertures", "countries"])
+        #expect(with == ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "apertures", "stopsDown", "countries"])
         #expect(Statistic.standard.filter(\.hasOverTime).map(\.id) == with)
         // Each keeps its 1.2.0 default and its Pie or Bars; Over time comes last.
         let charts = Dictionary(uniqueKeysWithValues: Statistic.standard.map { ($0.id, $0.charts) })
         #expect(charts == [
             "brands": [.pie, .bar, .overTime], "cameras": [.bar, .pie, .overTime], "phoneCameras": [.pie, .bar, .overTime],
             "lenses": [.bar, .pie, .overTime], "focalRanges": [.bar, .pie, .overTime], "focalLengths": [.bar],
-            "apertures": [.bar, .overTime], "years": [.bar], "countries": [.bar, .pie, .overTime],
+            "apertures": [.bar, .overTime], "stopsDown": [.bar, .overTime], "years": [.bar], "countries": [.bar, .pie, .overTime],
         ])
         #expect(!yearsStatistic.byMonth().hasOverTime)
     }
@@ -105,7 +105,8 @@ private struct Pair: Hashable {
         for statistic in Statistic.standard {
             for style in statistic.charts {
                 // M32-05: and Apertures, whatever its kind.
-                let expected: ShareCard.Layout = statistic.fillsYearGaps || style == .overTime || statistic.id == "apertures" ? .tallPanel : .standard
+                let expected: ShareCard.Layout = statistic.fillsYearGaps || style == .overTime || ["apertures", "stopsDown"].contains(statistic.id)
+                    ? .tallPanel : .standard
                 #expect(ShareCard.Layout(for: statistic, style: style) == expected, "\(statistic.id) \(style)")
             }
             #expect(ShareCard.Layout(for: statistic) == ShareCard.Layout(for: statistic, style: .bar))
@@ -230,9 +231,10 @@ private struct Pair: Hashable {
             // (M32-05: Apertures keeps the tall panel with Bars too).
             let bars = ShareCard(statistic: statistic, summary: drawn.summary, span: ShareCard.span(of: filters.dateRange, in: histogram),
                                  isRange: filters.dateRange != nil, isSample: false)
-            #expect(bars.layout == (statistic.id == "apertures" ? .tallPanel : .standard) && !bars.context.contains("Over time"), "\(what)")
+            let tall = ["apertures", "stopsDown"].contains(statistic.id)
+            #expect(bars.layout == (tall ? .tallPanel : .standard) && !bars.context.contains("Over time"), "\(what)")
             // M33-00d: Apertures' Bars card lists whole stops, so its rows are its own.
-            #expect((bars.rows == card.rows || statistic.id == "apertures") && bars.chartRows == card.chartRows && bars.total == card.total, "\(what)")
+            #expect((bars.rows == card.rows || tall) && bars.chartRows == card.chartRows && bars.total == card.total, "\(what)")
         }
         #expect(cases == 2 * 3 * Statistic.standard.filter(\.hasOverTime).count)
     }

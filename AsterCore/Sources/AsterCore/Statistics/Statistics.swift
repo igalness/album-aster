@@ -24,9 +24,16 @@ public struct Statistics: Sendable {
         measure: Measure = .itemCount,
         filters: FilterSet = FilterSet()
     ) throws -> [GroupCount] {
+        try ensureMaximums(dimension)
         let query = groupedQuery(dimension, measure: measure, filters: filters)
         let groups = try store.writer.read { db in try Self.fetchGroups(db, query, dimension: dimension) }
         return Self.fixedOrder(groups, dimension)
+    }
+
+    /// M33-02: a count on Stops down reads the store's maxima: worked out first if a write
+    /// happened since they last were (once after a scan, and when the store opens).
+    func ensureMaximums(_ dimensions: Dimension...) throws {
+        if dimensions.contains(where: \.needsMaximums) { try store.maximums.ensure(store) }
     }
 
     /// The same query as `groupedCounts`, the same SQL and the same rows, as an access that
@@ -37,6 +44,7 @@ public struct Statistics: Sendable {
         measure: Measure = .itemCount,
         filters: FilterSet = FilterSet()
     ) async throws -> [GroupCount] {
+        try ensureMaximums(dimension)
         let query = groupedQuery(dimension, measure: measure, filters: filters)
         let groups = try await store.writer.read { db in try Self.fetchGroups(db, query, dimension: dimension) }
         return Self.fixedOrder(groups, dimension)

@@ -166,7 +166,9 @@ private func month(_ key: String) -> Month { Month(key: key)! }
         let copyId = try copy.importSource(ListSource(location: "copy", items: inside)).sourceId
 
         let range = FilterSet(sourceIds: [id], dateRange: DateRange(first: month(first), last: month(last)))
-        for statistic in Statistic.standard {
+        // M33-03: not Stops down, whose maxima come from every photo of the store, so a copy
+        // holding only some of them may judge a lens otherwise.
+        for statistic in Statistic.standard where statistic.id != "stopsDown" {
             let ranged = try Statistics(store: store).groupedCounts(statistic.dimension(lens: nil), filters: range)
             let direct = try Statistics(store: copy).groupedCounts(statistic.dimension(lens: nil), filters: FilterSet(sourceIds: [copyId]))
             #expect(counts(ranged) == counts(direct), "\(statistic.id) \(first)–\(last)")

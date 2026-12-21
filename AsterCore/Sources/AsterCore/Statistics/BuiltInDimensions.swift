@@ -8,6 +8,7 @@ extension Dimension {
         .rawMake, .rawModel, .lens, .year, .month, .country,
         .brand, .camera, .phoneCamera, .lensName, .focalRange, .focalLength, .focalLength35,
         .apertureThird, .apertureThirdAllCameras, .apertureStop, .apertureStopAllCameras,
+        .stopsDown, .stopsDownAllCameras, .stopsDownStop, .stopsDownStopAllCameras, .stopsDownSplit,
     ]
 
     /// Maker string exactly as found. `brand` is the clean version.

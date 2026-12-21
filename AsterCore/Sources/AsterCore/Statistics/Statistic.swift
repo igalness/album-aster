@@ -73,11 +73,20 @@ public struct Statistic: Sendable, Hashable, Identifiable {
             case (false, true): return .apertureStopAllCameras
             }
         }
+        // M33-03: Stops down as Apertures: phones left out with all lenses; whole stops over time.
+        if dimension.id == Dimension.stopsDown.id {
+            switch (lens == nil, overTime) {
+            case (true, false): return .stopsDown
+            case (false, false): return .stopsDownAllCameras
+            case (true, true): return .stopsDownStop
+            case (false, true): return .stopsDownStopAllCameras
+            }
+        }
         return dimension
     }
 
     /// M32-03: the statistics with the lens picker; one picked lens is shared by them.
-    public static let lensPickerIds: Set<String> = ["focalLengths", "apertures"]
+    public static let lensPickerIds: Set<String> = ["focalLengths", "apertures", "stopsDown"]
     public var hasLensPicker: Bool { Self.lensPickerIds.contains(id) }
     /// The same statistic grouped by another dimension, for summarising what
     /// `dimension(lens:)` returned.
@@ -124,6 +133,8 @@ public struct Statistic: Sendable, Hashable, Identifiable {
         case Dimension.lens.id, Dimension.lensName.id: return CleanUp.phoneLensLabel(key) ?? key
         case Dimension.month.id: return Month(key: key)?.shortLabel ?? key
         case _ where dimension.isAperture: return ApertureScale.label(key)
+        case _ where dimension.isStopsDown: return StopsDown.label(key, wholeStops: dimension.isStopsDownByStop)
+        case Dimension.stopsDownSplit.id: return key == ApertureScale.phoneKey ? "Phone" : StopsDown.label(key, wholeStops: true)
         default: return key
         }
     }
@@ -156,6 +167,10 @@ extension Statistic {
                   charts: [.bar], barDirection: .vertical, unknownLabel: "Unknown focal length", itemNoun: "focal lengths"),
         Statistic(id: "apertures", number: 4, title: "Apertures", headline: "Aperture", dimension: .apertureThird,
                   charts: [.bar, .overTime], barDirection: .vertical, unknownLabel: "Unknown aperture", itemNoun: "apertures",
+                  listsEveryValue: true),
+        // M33-03: Stops down, the fifth view of 04 Lenses.
+        Statistic(id: "stopsDown", number: 4, title: "Stops down", headline: "Stops down", dimension: .stopsDown,
+                  charts: [.bar, .overTime], barDirection: .vertical, unknownLabel: "Unknown stops down", itemNoun: "stops",
                   listsEveryValue: true),
         Statistic(id: "years", number: 5, title: "Years", headline: "Year", dimension: .year,
                   charts: [.bar], barDirection: .vertical, unknownLabel: "Undated", itemNoun: "years", fillsYearGaps: true),
@@ -366,7 +381,9 @@ public struct StatisticSummary: Sendable, Hashable {
     public init(groups: [GroupCount], statistic: Statistic, chart: ChartStyle, timeAxis: TimeAxis? = nil) {
         let leftOutKey = statistic.dimension.leftOutKey
         leftOut = groups.filter { $0.key == leftOutKey && !$0.isUnknown }.reduce(0) { $0 + Int($1.value) }
-        let groups = AxisTails.fold(groups.filter { $0.key != leftOutKey || $0.isUnknown }, statistic: statistic, timeAxis: timeAxis)
+        // M33-03: Stops down's photos at ISO 3,200 or above count in their bar like any other.
+        let unflagged = statistic.dimension.isStopsDown && !statistic.dimension.isStopsDownByStop ? StopsDown.foldHighISO(groups).groups : groups
+        let groups = AxisTails.fold(unflagged.filter { $0.key != leftOutKey || $0.isUnknown }, statistic: statistic, timeAxis: timeAxis)
         let known = groups.filter { !$0.isUnknown }
         let total = known.reduce(0) { $0 + Int($1.value) }
         self.total = total
@@ -417,6 +434,11 @@ public struct StatisticSummary: Sendable, Hashable {
                 // M32-04: every third (or whole stop) from the widest with photos to the narrowest, empty or not.
                 let values = Dictionary(uniqueKeysWithValues: rows.map { ($0.key, $0) })
                 rows = ApertureScale.chartKeys(present: Set(values.keys), wholeStops: statistic.dimension.isApertureByStop)
+                    .map { values[$0] ?? row($0, 0) }
+            } else if statistic.dimension.isStopsDown {
+                // M33-03: every third (or whole stop) from wide open to the farthest with photos.
+                let values = Dictionary(uniqueKeysWithValues: rows.map { ($0.key, $0) })
+                rows = StopsDown.chartKeys(present: Set(values.keys), wholeStops: statistic.dimension.isStopsDownByStop)
                     .map { values[$0] ?? row($0, 0) }
             } else if statistic.fillsYearGaps, let months = timeAxis?.months {
                 // Months: every month of the range, empty ones included, after Earlier.

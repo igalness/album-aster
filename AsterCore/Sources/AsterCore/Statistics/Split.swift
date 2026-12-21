@@ -33,7 +33,7 @@ public struct Split: Sendable, Hashable, Identifiable {
 
     /// The field a photo may lack, as the statistics' own empty notes name it.
     private static let field = ["brand": "a camera brand", "camera": "a camera model", "lensName": "a lens name", "country": "a country",
-                                "focalRange": "a focal length"]
+                                "focalRange": "a focal length", "stopsDownSplit": "an aperture and a known maximum for its lens"]
 
     /// The split with this dimension id, if it is one of the five.
     public init?(id: String) {
@@ -58,7 +58,12 @@ public struct Split: Sendable, Hashable, Identifiable {
     /// range, whose values are in focal order.
     public static let all: [Split] = ["brands", "cameras", "lenses", "countries", "focalRanges"].compactMap { id in
         Statistic.standard.first { $0.id == id }.map(Split.init)
-    }
+    } + [Split(stopsDownSplit)]
+
+    /// M33-04: Stops down as a split, by whole stop, with "Phone" for phones and tablets.
+    static let stopsDownSplit = Statistic(id: "stopsDownSplit", number: 0, title: "Stops down", headline: "Stops down",
+                                          dimension: .stopsDownSplit, charts: [.bar], barDirection: .vertical,
+                                          unknownLabel: "Unknown stops down", itemNoun: "stops")
 
     /// Which statistic can be split by what, by statistic id and dimension id. Never by
     /// its own dimension; Cameras not by Brand (a camera has one brand, so every bar
@@ -69,11 +74,12 @@ public struct Split: Sendable, Hashable, Identifiable {
         "brands": ["camera", "lensName", "country", "focalRange"],
         "cameras": ["lensName", "country", "focalRange"],
         "phoneCameras": ["brand", "camera", "lensName", "country", "focalRange"],
-        "lenses": ["camera", "country", "focalRange"],
+        "lenses": ["camera", "country", "focalRange", "stopsDownSplit"],
         "focalRanges": ["brand", "camera", "lensName", "country"],
         "focalLengths": [],
         "apertures": [],
-        "years": ["brand", "camera", "lensName", "country", "focalRange"],
+        "stopsDown": [],
+        "years": ["brand", "camera", "lensName", "country", "focalRange", "stopsDownSplit"],
         "countries": ["brand", "camera", "lensName", "focalRange"],
     ]
 
@@ -92,7 +98,7 @@ public struct Split: Sendable, Hashable, Identifiable {
     }
 
     /// The splits that take the ordered rule on every statistic, beside `table`.
-    public static let ordered: Set<String> = ["focalRange"]
+    public static let ordered: Set<String> = ["focalRange", "stopsDownSplit"]
 
     /// The values of an ordered split in their order: the dimension's fixed order.
     public var orderedKeys: [String] {
@@ -184,6 +190,7 @@ extension Statistics {
     /// `groupedCounts`, so the bars can be had from these counts alone (`groups(from:)`).
     public func splitCounts(_ dimension: Dimension, by split: Dimension, measure: Measure = .itemCount,
                             filters: FilterSet = FilterSet()) throws -> [SplitCount] {
+        try ensureMaximums(dimension, split)
         let query = splitQuery(dimension, by: split, measure: measure, filters: filters)
         return try store.writer.read { db in try Self.fetchSplitCounts(db, query, dimension: dimension) }
     }
@@ -194,6 +201,7 @@ extension Statistics {
     /// Throws `CancellationError` when cancelled.
     public func cancellableSplitCounts(_ dimension: Dimension, by split: Dimension, measure: Measure = .itemCount,
                                        filters: FilterSet = FilterSet()) async throws -> [SplitCount] {
+        try ensureMaximums(dimension, split)
         let query = splitQuery(dimension, by: split, measure: measure, filters: filters)
         return try await store.writer.read { db in try Self.fetchSplitCounts(db, query, dimension: dimension) }
     }
@@ -260,6 +268,7 @@ extension Statistics {
     /// over the photos of the chart: the same sources, media kinds, lens and date range
     /// (since M20-00c), the statistic's inclusion, photos with a value for it.
     public func seriesOrder(_ dimension: Dimension, by split: Dimension, filters: FilterSet = FilterSet()) throws -> SeriesOrder {
+        try ensureMaximums(dimension, split)
         var (conditions, arguments) = sqlConditions(filters, [.sources, .mediaKinds, .lens, .dateRange])
         if let inclusion = dimension.inclusion { conditions.append("(\(inclusion))") }
         conditions.append("(\(dimension.keyExpression)) IS NOT NULL")
@@ -508,8 +517,11 @@ public struct SplitSummary: Sendable, Hashable {
         let ranked = present.filter(order.contains).sorted { order.firstIndex(of: $0)! < order.firstIndex(of: $1)! }
             + present.filter { !order.contains($0) }.sorted { Array($0.utf8).lexicographicallyPrecedes($1.utf8) }
         var series = ranked.map { key in
-            Series(id: key, kind: .ordered(step: order.firstIndex(of: key) ?? order.count - 1, steps: order.count),
-                   label: split.label(for: key), total: totals[key] ?? 0)
+            // M33-04: phones and tablets in a Stops down split are one more value, in the grey of Other.
+            key == ApertureScale.phoneKey && split.id == Dimension.stopsDownSplit.id
+                ? Series(id: key, kind: .other, label: split.label(for: key), total: totals[key] ?? 0)
+                : Series(id: key, kind: .ordered(step: order.firstIndex(of: key) ?? order.count - 1, steps: order.count),
+                         label: split.label(for: key), total: totals[key] ?? 0)
         }
         if (totals[nil] ?? 0) > 0 { series.append(Series(id: unknownId, kind: .unknown, label: split.unknownLabel, total: totals[nil] ?? 0)) }
         let segments = Dictionary(uniqueKeysWithValues: rows.map { row in

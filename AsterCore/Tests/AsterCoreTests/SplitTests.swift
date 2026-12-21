@@ -103,11 +103,12 @@ private struct Cell: Hashable {
             "brands": ["Camera", "Lens", "Country", "Focal range"],
             "cameras": ["Lens", "Country", "Focal range"],
             "phoneCameras": ["Brand", "Camera", "Lens", "Country", "Focal range"],
-            "lenses": ["Camera", "Country", "Focal range"],
+            "lenses": ["Camera", "Country", "Focal range", "Stops down"],
             "focalRanges": ["Brand", "Camera", "Lens", "Country"],
             "focalLengths": [],
             "apertures": [],
-            "years": ["Brand", "Camera", "Lens", "Country", "Focal range"],
+            "stopsDown": [],
+            "years": ["Brand", "Camera", "Lens", "Country", "Focal range", "Stops down"],
             "countries": ["Brand", "Camera", "Lens", "Focal range"],
         ])
     }
@@ -126,18 +127,21 @@ private struct Cell: Hashable {
         var ordered: [String] = []
         for statistic in Statistic.standard + Statistic.standard.filter(\.fillsYearGaps).map({ $0.byMonth() }) {
             for split in statistic.splits where statistic.splitRule(split) == .ordered { ordered.append("\(statistic.id) by \(split.name)") }
-            #expect(statistic.splits.allSatisfy { ($0.id == "focalRange") == (statistic.splitRule($0) == .ordered) }, "\(statistic.id)")
+            // M33-04: and Stops down's, on Lenses and Years.
+            #expect(statistic.splits.allSatisfy { Split.ordered.contains($0.id) == (statistic.splitRule($0) == .ordered) }, "\(statistic.id)")
         }
-        #expect(ordered.count == 7 && ordered.allSatisfy { $0.hasSuffix(" by Focal range") }, "\(ordered)")
+        #expect(ordered.filter { $0.hasSuffix(" by Focal range") }.count == 7, "\(ordered)")
+        #expect(ordered.filter { $0.hasSuffix(" by Stops down") } == ["lenses by Stops down", "years by Stops down", "years by Stops down"], "\(ordered)")
         let years = Statistic.standard.first { $0.id == "years" }!
-        #expect(years.splits.filter { $0.id != "focalRange" }.allSatisfy { years.byMonth().splitRule($0) == .sharedSeries })
+        #expect(years.splits.filter { !Split.ordered.contains($0.id) }.allSatisfy { years.byMonth().splitRule($0) == .sharedSeries })
     }
 
     /// M20-05: the note when no photo in the chart has a value for the split, in its words.
     @Test func eachSplitSaysWhenNothingHasIt() {
         #expect(Split.all.map(\.noneHave) == ["None of these photos has a camera brand", "None of these photos has a camera model",
                                                "None of these photos has a lens name", "None of these photos has a country",
-                                               "None of these photos has a focal length"])
+                                               "None of these photos has a focal length",
+                                               "None of these photos has an aperture and a known maximum for its lens"])
     }
 
     @Test func noStatisticIsSplitByItsOwnDimension() {
@@ -150,7 +154,7 @@ private struct Cell: Hashable {
     }
 
     @Test func theFourSplitDimensionsAreData() {
-        #expect(Split.all.map(\.dimension.id) == ["brand", "camera", "lensName", "country", "focalRange"])
+        #expect(Split.all.map(\.dimension.id) == ["brand", "camera", "lensName", "country", "focalRange", "stopsDownSplit"])
         let focal = Split.all[4]
         #expect(focal.name == "Focal range" && focal.unknownLabel == "Unknown focal range")
         #expect(focal.label(for: "24-34") == "24–34 mm" && focal.label(for: "<18") == "Under 18 mm" && focal.label(for: "400+") == "400 mm and over")
@@ -242,7 +246,8 @@ private struct Cell: Hashable {
         }
         // 2 sources × 3 ranges × the table's 28 allowed pairs (M21-00c: Lenses by Brand is gone;
         // M25-04: six by Focal range).
-        #expect(pairs == 168)
+        // M33-04: two more, Lenses and Years by Stops down.
+        #expect(pairs == 180)
     }
 
     @Test func namedSeriesEqualADirectCount() throws {
@@ -578,7 +583,8 @@ private struct Cell: Hashable {
                 }
             }
         }
-        #expect(pairs == 168)
+        // M33-04: two more, Lenses and Years by Stops down.
+        #expect(pairs == 180)
     }
 
     /// M21-00b: a count ahead that is cancelled stops and gives nothing.

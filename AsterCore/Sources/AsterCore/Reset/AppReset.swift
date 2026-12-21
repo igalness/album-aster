@@ -23,6 +23,7 @@ extension MediaStore {
     /// Deletes every source and everything imported from them, then compacts
     /// the file so the deleted data does not linger on disk.
     public func removeAllSources() throws {
+        defer { maximums.changed() }
         try writer.write { db in try db.execute(sql: "DELETE FROM source") }
         try writer.writeWithoutTransaction { db in try db.execute(sql: "VACUUM") }
     }

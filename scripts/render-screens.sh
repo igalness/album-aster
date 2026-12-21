@@ -3,6 +3,13 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m33" it renders Stops down (1.5.0), from in-memory stores only (the
+# sample and invented lenses), at 2880 x 1800 and at the minimum window:
+# tab 04 with its five views (lenses-tab/); Stops down as Bars and Over time
+# with all lenses, a prime, a zoom and a phone's lens, one lens per origin of
+# its maximum, the line and the rescan note (stops-down/); Lenses and Years
+# split by Stops down (split/); the cards (cards/); Apertures on the sample.
+#
 # With "m32" it renders the Lenses tab and Apertures (1.5.0), from in-memory
 # stores only (the sample, the test fixture and invented apertures), at
 # 2880 x 1800 and at the minimum window (minimum-window/): tab 04 on each of

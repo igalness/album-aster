@@ -13,8 +13,8 @@ extension XCUIElement {
 /// Mac; a source that is not scanned is skipped. None of these starts a scan
 /// (M19-01: the Lightroom rescan moved to the isolated tests, on the fixture).
 /// M32-02: the statistics on the arrows' path, the strip's seven tabs, and the views of 04 Lenses.
-private let lensViews = ["lenses", "focalRanges", "focalLengths", "apertures"]
-private let allStatistics = ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "apertures", "years", "countries"]
+private let lensViews = ["lenses", "focalRanges", "focalLengths", "apertures", "stopsDown"]
+private let allStatistics = ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "apertures", "stopsDown", "years", "countries"]
 private let stripTabs = ["brands", "cameras", "phoneCameras", "lenses", "years", "countries", "gear"]
 
 /// M32-02: shows a statistic as a hand does: its tab on the strip, then on 04 Lenses its view on
@@ -1374,7 +1374,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(waitFor { self.app.buttons["lensView.lenses"].isSelected }, "04 Lenses did not open on Lenses the first time")
         let line = app.buttons["lensView.lenses"].frame.midY
         var right = app.windows.firstMatch.frame.minX
-        for id in ["lenses", "focalRanges", "focalLengths", "apertures"] {
+        for id in lensViews {
             let view = app.buttons["lensView.\(id)"]
             XCTAssertTrue(view.exists, "no \(id) on the row")
             XCTAssertEqual(view.frame.midY, line, accuracy: 1, "\(id) is not on the row's line")
@@ -1390,12 +1390,17 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertFalse(app.buttons["chart.pie"].exists, "Apertures has a pie")
         XCTAssertFalse(element("statistics.split").exists, "Apertures has Split by")
         XCTAssertTrue(app.buttons["lensPicker"].exists, "Apertures has no lens picker")
-        // The arrows: Apertures, then Years; back to Apertures, then Focal lengths.
+        // The arrows (M33-03: eleven stops): Apertures, Stops down, then Years; back to Stops down,
+        // Apertures, then Focal lengths.
         app.typeKey(.rightArrow, modifierFlags: [])
-        XCTAssertTrue(waitFor { self.app.buttons["statistic.years"].isSelected }, "Right from Apertures did not show Years")
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.stopsDown"].isSelected }, "Right from Apertures did not show Stops down")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor { self.app.buttons["statistic.years"].isSelected }, "Right from Stops down did not show Years")
         XCTAssertFalse(app.buttons["lensView.apertures"].exists, "the row stays on Years")
         app.typeKey(.leftArrow, modifierFlags: [])
-        XCTAssertTrue(waitFor { self.app.buttons["lensView.apertures"].isSelected }, "Left from Years did not show Apertures")
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.stopsDown"].isSelected }, "Left from Years did not show Stops down")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(waitFor { self.app.buttons["lensView.apertures"].isSelected }, "Left from Stops down did not show Apertures")
         app.typeKey(.leftArrow, modifierFlags: [])
         XCTAssertTrue(waitFor { self.app.buttons["lensView.focalLengths"].isSelected }, "Left from Apertures did not show Focal lengths")
         // The view used last: Brands, then 04 Lenses by its tab and by Command-4.
@@ -1423,11 +1428,11 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         let share = app.buttons["statistics.shareImage"]
         XCTAssertTrue(share.waitForExistence(timeout: 5))
         let onCameras = share.frame.minY
-        for id in ["lenses", "focalRanges", "focalLengths", "apertures"] {
+        for id in lensViews {
             showStatistic(id, in: app)
             RunLoop.current.run(until: Date().addingTimeInterval(0.6))
             let row = app.buttons["lensView.lenses"].frame
-            for view in ["lenses", "focalRanges", "focalLengths", "apertures"] {
+            for view in lensViews {
                 let frame = app.buttons["lensView.\(view)"].frame
                 XCTAssertEqual(frame.midY, row.midY, accuracy: 1, "on \(id), \(view) is not on the row's line")
                 XCTAssertLessThanOrEqual(frame.height, 36.5, "on \(id), \(view) has grown taller")
@@ -1437,6 +1442,39 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
             let total = element("statistics.total")
             XCTAssertTrue(total.waitForExistence(timeout: 5) && window.frame.contains(total.frame), "on \(id) the totals are outside the window")
         }
+    }
+
+    /// M33-03, M33-04: Stops down, the fifth view: its line, the picked lens's maximum and where
+    /// it came from, the lens kept from Apertures; and Lenses split by Stops down.
+    @MainActor func testStopsDownLineMaximumAndSplit() {
+        app.terminate()
+        app.launchArguments = ["-isolated"]
+        app.launch()
+        element("tile.trySample").click()
+        XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
+        showStatistic("stopsDown", in: app)
+        XCTAssertTrue(waitFor { (self.app.staticTexts["statistics.headline"].label + (self.app.staticTexts["statistics.headline"].value as? String ?? ""))
+            .localizedCaseInsensitiveContains("Stops down") }, "the headline does not follow the view")
+        XCTAssertTrue(element("statistics.onTheTable").waitForExistence(timeout: 10), "no stops left on the table line")
+        XCTAssertTrue(app.buttons["chart.overTime"].exists && !app.buttons["chart.pie"].exists)
+        // A lens picked on Apertures is still picked on Stops down, with its maximum.
+        showStatistic("apertures", in: app)
+        let lens = "XF23mmF2 R WR"
+        app.buttons["lensPicker"].click()
+        let option = app.popovers.buttons.matching(NSPredicate(format: "label CONTAINS %@", lens)).firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5), "the lens list has no \(lens)")
+        option.click()
+        showStatistic("stopsDown", in: app)
+        XCTAssertTrue(waitFor { self.app.buttons["lensPicker"].label.contains(lens) }, "Stops down lost the lens")
+        let maximum = element("statistics.lensMaximum")
+        XCTAssertTrue(maximum.waitForExistence(timeout: 10), "no maximum line for the picked lens")
+        XCTAssertTrue((maximum.label + (maximum.value as? String ?? "")).localizedCaseInsensitiveContains("f/2 · from its name"),
+                      "the maximum line reads \(maximum.label)")
+        // Lenses split by Stops down.
+        showStatistic("lenses", in: app)
+        pickSplit("stopsDownSplit")
+        XCTAssertTrue(textShown("Wide open"), "the legend does not name Wide open")
+        pickSplit("none")
     }
 
     /// M32-03: one picked lens, shared by Focal lengths and Apertures; any other view clears it.

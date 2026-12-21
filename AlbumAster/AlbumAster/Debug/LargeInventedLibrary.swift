@@ -11,12 +11,15 @@ struct LargeInventedSource: LibrarySource {
     static let kind = "inventedLarge"
     /// 0: a phone library, 1: a camera library, 2: a small mixed folder.
     let part: Int
+    /// M33-05: each photo as a 1.5.0 scan reads it, with its maximum aperture (and for zooms
+    /// with a range in their name, the lens specification); off, as 1.4.0 read it.
+    var withMaximums = true
 
     var displayName: String { ["Invented phone library", "Invented camera library", "Invented folder"][part] }
     var location: String { "invented-large-\(part)" }
 
     func scan(_ emit: (MediaItem) throws -> Void) throws -> Int {
-        let items = Self.items(part: part)
+        let items = Self.items(part: part, withMaximums: withMaximums)
         for item in items { try emit(item) }
         return items.count
     }
@@ -131,10 +134,22 @@ struct LargeInventedSource: LibrarySource {
         }
     }
 
+    /// M33-05: as a 1.5.0 scan reads them: the maximum the name gives at that focal length in
+    /// two photos of three (else none, as some files have none), and a zoom's specification.
+    static func maximumAttributes(lens: String?, focal: Double, index: Int) -> [String: AttributeValue] {
+        let named = lens.flatMap(CleanUp.maximumAperture(fromLensName:))
+        let range = lens.flatMap(CleanUp.focalRange(fromLensName:))
+        let maximum = index % 3 == 2 ? nil : named.map { named in
+            named.long.flatMap { long in range.map { pow(2, (2 * log2(named.wide) + (2 * log2(long) - 2 * log2(named.wide)) * min(max((focal - $0.min) / ($0.max - $0.min), 0), 1)) / 2) } } ?? named.wide
+        }
+        let specification = named.flatMap { named in range.flatMap { MaximumAperture.Specification([$0.min, $0.max, named.wide, named.long ?? named.wide]) } }
+        return MaximumAperture.attributes(maximum: maximum, specification: specification)
+    }
+
     /// M32-05: the f-numbers the cameras shoot at, a third of a stop apart and beyond.
     static let apertures: [Double] = [1.4, 1.8, 2, 2.2, 2.8, 3.2, 4, 4.5, 5.6, 6.3, 7.1, 8, 9, 11, 13, 16, 22]
 
-    static func items(part: Int) -> [MediaItem] {
+    static func items(part: Int, withMaximums: Bool = true) -> [MediaItem] {
         var random = Generator(state: 0x88_000 + UInt64(part))
         var items: [MediaItem] = []
         let kits = part == 0 ? phones : part == 1 ? cameras : phones + cameras
@@ -158,6 +173,7 @@ struct LargeInventedSource: LibrarySource {
                 // M32-05: an aperture for every photo, from its place in the list, so Apertures has
                 // something to count; the random numbers drawn, and so every other statistic, are as before.
                 item.aperture = kit.make == "Apple" ? 1.6 : Self.apertures[(items.count * 7) % Self.apertures.count]
+                if withMaximums { item.attributes = Self.maximumAttributes(lens: lens.name, focal: lens.focal, index: items.count) }
                 let month = 1 + random.below(12), day = 1 + random.below(28)
                 item.captureDate = String(format: "%04d-%02d-%02dT%02d:%02d:00", year, month, day, 8 + random.below(13), random.below(60))
                 if random.chance(kit.gps) {

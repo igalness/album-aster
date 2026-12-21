@@ -48,7 +48,7 @@ enum LensesRowChecks {
         C.check(!C.exists("lensView.lenses"), "on Cameras there is no row of views")
         let cameraPanel = ScreenFit.chartPanelHeight
 
-        // The row, with four names and, measured, with five.
+        // The row, measured with the five names M33 shows.
         let room = width - 72
         let four = LensViewsRow.width(StripTab.lenses.places.map(\.title))
         let five = LensViewsRow.width(StripTab.lensViewTitlesWithStopsDown)
@@ -62,7 +62,7 @@ enum LensesRowChecks {
             let oneLine = views.count == StripTab.lenses.places.count
                 && views.allSatisfy { abs($0.midY - views[0].midY) < 1 && $0.height <= LensViewsRow.height + 0.5 && window.frame.insetBy(dx: -0.5, dy: -0.5).contains($0) }
                 && zip(views, views.dropFirst()).allSatisfy { $0.maxX < $1.minX }
-            C.check(oneLine, "on \(place.title) the row's four views are on one line, inside the window (\(views.map { "\(Int($0.width))×\(Int($0.height))" }))")
+            C.check(oneLine, "on \(place.title) the row's \(StripTab.lenses.places.count) views are on one line, inside the window (\(views.map { "\(Int($0.width))×\(Int($0.height))" }))")
             C.check(C.isSelected("statistic.lenses") && C.isSelected("lensView.\(place.id)"), "on \(place.title) the tab 04 and the view are the ones lit")
             let given = cameraPanel - ScreenFit.chartPanelHeight
             C.check(abs(given - ScreenFit.lensViewsRowHeight) < 0.5,

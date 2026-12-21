@@ -410,6 +410,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M33-05: speed and size of Stops down on the large invented store.
+        if arguments.contains("-timeStopsDown"), LaunchEnvironment.isolated {
+            Task { @MainActor in
+                FileHandle.standardError.write(Data("Album Aster: Stops down timing\n\(await StopsDownTiming.run())\n".utf8))
+                exit(0)
+            }
+            return
+        }
         // M32-02: every number and share card of Lenses, Focal ranges and Focal lengths, for
         // comparing with the same dump built at v1.4.0-build12 (isolated runs only).
         if arguments.contains("-dumpLensViews"), LaunchEnvironment.isolated {
@@ -533,6 +541,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m30b") { return await ScreenRenderer.m30bScreens() }
             // `-renderScreens m32`: the Lenses tab with each of its views, and Apertures.
             if arguments.contains("m32") { return await ScreenRenderer.m32Screens() }
+            // `-renderScreens m33`: Stops down, its split, the rescan note, Apertures on the new sample.
+            if arguments.contains("m33") { return await ScreenRenderer.m33Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

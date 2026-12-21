@@ -87,8 +87,10 @@ enum StripStepCheck {
             offscreen.orderBack(nil)
             offscreen.setFrameOrigin(NSPoint(x: -6000, y: -6000))
             // M32-07: a new host has not measured its width yet and draws the first step until it
-            // has: one layout at the first width, let settle, before anything is compared.
-            offscreen.setContentSize(NSSize(width: CGFloat(widths[0]), height: 120))
+            // has: one layout, let settle, before anything is compared. M33-07: one point wider
+            // than the first width, so the first width compared is a real change of size; at the
+            // same size a first measurement that came late was never taken again.
+            offscreen.setContentSize(NSSize(width: CGFloat(widths[0] + 1), height: 120))
             host.layoutSubtreeIfNeeded()
             await C.settle(200)
             for width in widths {

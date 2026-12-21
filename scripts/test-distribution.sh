@@ -3,8 +3,8 @@
 #   1. Release (App Store) and Direct both build.
 #   2. The two apps have the same Info.plist, entitlements and resources.
 #   3. Settings › About in each reads the right line (AlbumAsterDistributionUITests).
-# The UI test only opens Settings and goes back. Outside Debug it runs on
-# whatever the app has scanned on this Mac, without changing it.
+# The UI test only opens Settings and goes back, on the isolated copy with a
+# throwaway store, in every build (M33-00b).
 set -euo pipefail
 
 repo=${0:A:h:h}

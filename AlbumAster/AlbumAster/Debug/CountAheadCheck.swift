@@ -94,8 +94,9 @@ enum CountAheadCheck {
                 }
             }
         }
-        // 2 sources × 3 ranges × 28 pairs (M25-04: six by Focal range); × 7 statistics with Over time (M32-05: Apertures).
-        check(pairs == 168, "every pair checked (\(pairs))")
+        // 2 sources × 3 ranges × 30 pairs (M25-04: six by Focal range; M33-04: Lenses and Years
+        // by Stops down); × 8 statistics with Over time (M32-05: Apertures; M33-03: Stops down).
+        check(pairs == 180, "every pair checked (\(pairs))")
         check(grids == 2 * 3 * Statistic.standard.filter(\.hasOverTime).count, "every Over time checked (\(grids))")
 
         // What discards it, and what never starts it.

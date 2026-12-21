@@ -55,12 +55,14 @@ enum ShareImageCheck {
                         && card.rows.map(\.value) == card.rows.map(\.value).sorted(by: >)
                 } else {
                     same = same && card.rows.reduce(0) { $0 + $1.value } == summary.total
-                    // M33-00d: Apertures' card lists whole stops; its rows still add up to the total.
-                    for (index, row) in card.rows.enumerated() where !row.isOther && statistic.id != "apertures" { same = same && row == summary.listRows[index] }
+                    // M33-00d: Apertures' card lists whole stops, and Stops down's (M33-03); their rows
+                    // still add up to the total.
+                    let wholeStops = ["apertures", "stopsDown"].contains(statistic.id)
+                    for (index, row) in card.rows.enumerated() where !row.isOther && !wholeStops { same = same && row == summary.listRows[index] }
                 }
                 // M19-02: Years and Years by month take the tall panel, every other card the standard layout;
-                // M32-05: Apertures the tall panel too.
-                same = same && card.layout == (statistic.id == "years" || statistic.id == "apertures" ? .tallPanel : .standard)
+                // M32-05: Apertures the tall panel too; M33-03: and Stops down.
+                same = same && card.layout == (["years", "apertures", "stopsDown"].contains(statistic.id) ? .tallPanel : .standard)
                 // The count is the chart's total, what the shares are of (M17-00).
                 same = same && card.context.hasPrefix("Sample library · \(summary.total.formatted()) photos")
                 if !same { check(false, "\(what): the card's numbers are the screen's (\(card.context))") }

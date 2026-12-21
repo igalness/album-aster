@@ -68,6 +68,10 @@ enum SavedViewsCheck {
                 // M32-03: Apertures holds a lens too; M32-05: and has Over time.
                 SavedView(statistic: "apertures", chartKind: .bar, split: nil, range: long, lens: lens),
                 SavedView(statistic: "apertures", chartKind: .overTime, split: nil, range: nil, lens: nil),
+                // M33-03: Stops down holds a lens and has Over time; M33-04: Lenses by Stops down.
+                SavedView(statistic: "stopsDown", chartKind: .bar, split: nil, range: long, lens: lens),
+                SavedView(statistic: "stopsDown", chartKind: .overTime, split: nil, range: short, lens: nil),
+                SavedView(statistic: "lenses", chartKind: .bar, split: "stopsDownSplit", range: nil, lens: nil),
             ]
             for (index, view) in views.enumerated() {
                 let what = "\(name) view \(index) \(view.statistic) \(view.chartKind?.rawValue ?? "-") \(view.split ?? "-") \(view.range.map { "\($0.first?.key ?? "…")…\($0.last?.key ?? "…")" } ?? "all time") \(view.lens ?? "")"
@@ -158,6 +162,10 @@ enum SavedViewsCheck {
                 await settle(shared)
                 check(shared.lens == lens && shared.savedState.lens == lens, "\(name): the lens picked on Focal lengths is still picked on Apertures")
                 check(shared.summary(for: statistic("apertures"))?.leftOut == 0, "\(name): with a lens picked nothing is left out")
+                // M33-03: and on Stops down.
+                shared.place = .statistic(statistic("stopsDown"))
+                await settle(shared)
+                check(shared.lens == lens && shared.savedState.lens == lens, "\(name): the lens picked on Focal lengths is still picked on Stops down")
                 shared.place = .statistic(statistic("lenses"))
                 check(shared.lens == nil, "\(name): moving to Lenses clears the lens")
                 shared.place = .statistic(statistic("focalLengths"))
@@ -171,7 +179,7 @@ enum SavedViewsCheck {
                 check(shared.place.id == "apertures", "\(name): 04 Lenses opens on the view used last (\(shared.place.id))")
             }
         }
-        check(opened == 24, "every view opened (\(opened))")
+        check(opened == 30, "every view opened (\(opened))")
         check(images >= 12, "share images compared (\(images))")
         FileHandle.standardError.write(Data("  \(opened) views opened, \(images) share images compared byte for byte\n".utf8))
         for suite in ["check-saved-probe", "check-saved-opened", "check-saved-by-hand", "check-saved-misfit"] {

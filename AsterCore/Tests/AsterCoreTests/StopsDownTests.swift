@@ -191,6 +191,28 @@ import Testing
         #expect(hand.table == 3, "the compact at f/5.6 and ISO 6400 (two photos), and the prime at f/4.5 and ISO 3200; at f/2.8 it is only four thirds down")
     }
 
+    /// M34-00c: the sample has photos taken in low light, so its line has a count: more with the
+    /// kit zoom than with either prime. Every other number of the sample is as before (the dump
+    /// against 9a387a4); only ISO, which no statistic counts, changed.
+    @Test func theSampleLeavesStopsOnTheTable() throws {
+        let store = try MediaStore.inMemory()
+        let id = try store.importSource(SampleSource()).sourceId
+        let statistics = Statistics(store: store)
+        func table(_ lens: String?) throws -> Int {
+            var filters = FilterSet(sourceIds: [id])
+            filters.lens = lens
+            return StopsDown.foldHighISO(try statistics.groupedCounts(lens == nil ? .stopsDown : .stopsDownAllCameras, filters: filters)).onTheTable
+        }
+        let all = try table(nil), zoom = try table("XF18-55mmF2.8-4 R LM OIS")
+        let primes = [try table("XF23mmF2 R WR"), try table("XF50mmF2 R WR")]
+        #expect(all > 20, "\(all) photos on the table")
+        #expect(primes.allSatisfy { zoom > $0 }, "the zoom \(zoom), the primes \(primes)")
+        // Stable: the same on every import.
+        let again = try MediaStore.inMemory()
+        let againId = try again.importSource(SampleSource()).sourceId
+        #expect(try again.items(inSource: againId).map(\.iso) == store.items(inSource: id).map(\.iso))
+    }
+
     @Test func overTimeHasOneRowPerWholeStop() throws {
         let (store, id) = try LensMaximumsTests.store()
         let filters = FilterSet(sourceIds: [id])

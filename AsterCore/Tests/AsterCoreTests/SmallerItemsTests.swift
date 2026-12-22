@@ -311,6 +311,19 @@ private func directCells(_ dimension: AsterCore.Dimension, by second: String, st
         #expect(checked > 50, "\(checked)")
     }
 
+    /// Split counts with Stops down's high-ISO mark folded into its bar's key.
+    static func foldingHighISO(_ counts: [SplitCount]) -> [SplitCount] {
+        struct Pair: Hashable { let key: String, splitKey: String?, isUnknown: Bool }
+        var values: [Pair: Int] = [:], order: [Pair] = []
+        for count in counts {
+            let key = !count.isUnknown && count.key.hasSuffix(StopsDown.highISOSuffix) ? String(count.key.dropLast()) : count.key
+            let pair = Pair(key: key, splitKey: count.splitKey, isUnknown: count.isUnknown)
+            if values[pair] == nil { order.append(pair) }
+            values[pair, default: 0] += count.value
+        }
+        return order.map { SplitCount(key: $0.key, splitKey: $0.splitKey, value: values[$0]!, isUnknown: $0.isUnknown) }
+    }
+
     /// With Over time: an opened row's cells, undated photos and span line are its own, as a
     /// direct count gives them, and equal what a grid that has the item as a row gives it.
     @Test func openedRowsOverTime() throws {
@@ -328,7 +341,10 @@ private func directCells(_ dimension: AsterCore.Dimension, by second: String, st
             }
             let yearSummary = StatisticSummary(groups: try statistics.groupedCounts(time, filters: filters),
                                                statistic: byMonth ? years.byMonth() : years, chart: .bar, timeAxis: timeAxis)
-            let counts = try statistics.splitCounts(statistic.dimension, by: time, measure: statistic.measure, filters: filters)
+            var counts = try statistics.splitCounts(statistic.dimension, by: time, measure: statistic.measure, filters: filters)
+            // M34-00c: Stops down's thirds carry the high-ISO mark ("7h"); the grid counts each
+            // photo in its own bar, as the screen does (it folds the mark with `byWholeStop`).
+            if statistic.dimension.isStopsDown { counts = Self.foldingHighISO(counts) }
             let summary = counted.summary(.overTime)
             let grid = OverTimeSummary(summary: summary, years: yearSummary, counts: counts)
             for row in summary.smallerRows + summary.listRows {

@@ -187,7 +187,9 @@ public struct SampleSource: LibrarySource {
             item.attributes[MaximumAperture.fileKey] = .double(Self.compactMaximum(focal.0))
         }
         item.exposureTime = [1.0 / 60, 1.0 / 125, 1.0 / 250, 1.0 / 500][random.next(below: 4)]
-        item.iso = [100, 200, 400, 800, 1600][random.next(below: 5)]
+        // M34-00c: the draw stays (so every later draw, and every other number, is as before); some
+        // photos are then taken in low light, by the photo's number: more with the zooms than the primes.
+        item.iso = Self.iso(drawn: [100, 200, 400, 800, 1600][random.next(below: 5)], lens: lens.name, kit: kit, number: number)
         item.width = kit.width
         item.height = kit.height
         item.fileFormat = kit.fileFormat
@@ -224,6 +226,22 @@ public struct SampleSource: LibrarySource {
         let fNumber = start * pow(2, Double(thirds) / 6)
         let marked = ApertureScale.thirds.compactMap(Double.init).min { abs(log2($0 / fNumber)) < abs(log2($1 / fNumber)) } ?? fNumber
         return min(marked, 11)
+    }
+
+    /// M34-00c: the ISO a photo was taken at: the drawn daylight value, or for one photo in a few
+    /// a low-light one (3,200, 6,400 or 12,800), chosen by the photo's number, not drawn. The zooms
+    /// are more often in low light than the primes, which open up instead; phones keep the drawn value.
+    static func iso(drawn: Int, lens: String?, kit: Kit, number: Int) -> Int {
+        let percent: Int
+        switch kit.model {
+        case phone.model: return drawn
+        case compact.model: percent = 10
+        case travelZoom.model: percent = 12
+        default: percent = lens?.hasPrefix("XF18-55") == true ? 18 : 6
+        }
+        let roll = (number &* 40_503 &+ 17) % 100
+        guard roll < percent else { return drawn }
+        return [3200, 6400, 12_800][(number / 7) % 3]
     }
 
     /// The compact's lens, f/1.8 to f/2.8 over 24 to 70 mm.

@@ -309,8 +309,7 @@ private struct BarChartView: View {
 
     private func verticalChart(gap: Double, plotLength: Double, barWidth: CGFloat, plotWidth: CGFloat) -> some View {
             let insets = labelInsets(plotWidth: plotWidth)
-            return
-            Chart(input.rows) { row in
+            return Chart(input.rows) { row in
                 if input.split != nil {
                     ForEach(input.pieces(row, gap: gap)) { piece in
                         BarMark(x: .value(input.statistic.headline, row.key), yStart: .value("Photos", piece.start),

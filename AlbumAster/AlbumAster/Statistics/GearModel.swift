@@ -336,3 +336,10 @@ final class GearModel {
         step = pick.next(after: step)
     }
 }
+
+#if DEBUG
+extension GearModel {
+    /// M34-01: My gear's count is running (for the interaction timing).
+    var timingCounting: Bool { counting != nil }
+}
+#endif

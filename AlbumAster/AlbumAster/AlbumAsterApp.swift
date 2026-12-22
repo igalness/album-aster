@@ -410,6 +410,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M34-01: where the time goes from an input to its new frame, on the large invented store.
+        if arguments.contains("-timeInteractions"), LaunchEnvironment.isolated {
+            Task { @MainActor [store = library.store] in
+                FileHandle.standardError.write(Data("Album Aster: interaction timing\n\(await InteractionTiming.run(store: store))\n".utf8))
+                exit(0)
+            }
+            return
+        }
         // M33-05: speed and size of Stops down on the large invented store.
         if arguments.contains("-timeStopsDown"), LaunchEnvironment.isolated {
             Task { @MainActor in

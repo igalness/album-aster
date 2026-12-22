@@ -27,6 +27,12 @@ enum TickProbe {
         marks[name] = instant
     }
 
+    static func add(_ name: String, _ time: Duration) {
+        guard on else { return }
+        times[name, default: .zero] += time
+        counts[name, default: 0] += 1
+    }
+
     static func measure<T>(_ name: String, _ work: () -> T) -> T {
         guard on else { return work() }
         let start = ContinuousClock.now

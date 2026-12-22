@@ -1508,7 +1508,9 @@ final class StatisticsModel {
               generation == rangeGeneration else { return }
         self.filters.sourceIds = asked.sourceIds
         self.filters.dateRange = result.range
-        withAnimation(Self.change) {
+        // M34-01: while a handle moves, the numbers land at once. A 0.35 s move to them, started
+        // again by every tick a tenth of a second apart, kept the chart that far behind the handle.
+        withAnimation(dragging ? nil : Self.change) {
             groups[statistic.id] = result.counted.groups
             countedBy[statistic.id] = result.counted.dimension
             splitCounted[statistic.id] = splitChoice(statistic.id) == result.split?.split ? result.split : nil
@@ -1802,3 +1804,10 @@ final class StatisticsModel {
     /// The Share image button works: the statistic showing has something to draw.
     var canShare: Bool { (summary(for: selected)?.total ?? 0) > 0 }
 }
+
+#if DEBUG
+extension StatisticsModel {
+    /// M34-01: a full or range-only load is running (for the interaction timing).
+    var timingLoadRunning: Bool { fullLoadRunning }
+}
+#endif

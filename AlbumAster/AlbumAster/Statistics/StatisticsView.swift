@@ -31,7 +31,6 @@ struct StatisticsView: View {
     @Environment(\.savedListDrawnHover) private var savedDrawnHover
     /// The screen itself has the keyboard (M17-03): Escape and the arrows are its own.
     @FocusState private var screenFocused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// M14-03: a fixed layout that fills the window. The header, the strip,
     /// the scan progress, the range band, the headline, the note and the
@@ -69,9 +68,9 @@ struct StatisticsView: View {
             } else if let summary = model.summary(for: model.selected) {
                 content(summary)
                     .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-                    // M17-03: a short cross-fade from one statistic to the next.
+                    // M17-03 had a short cross-fade from one statistic to the next; M34-01: the next
+                    // statistic shows at once, since the fade's 0.2 s was part of the wait.
                     .id(model.selected)
-                    .transition(.opacity)
             } else {
                 Text("Counting…").labelText().foregroundStyle(Theme.inkSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -89,7 +88,6 @@ struct StatisticsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.ground)
         .foregroundStyle(Theme.ink)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.place)
         .task {
             await model.loadIfNeeded()
             await model.countSplitIfNeeded()
@@ -583,23 +581,23 @@ private struct StatisticList: View {
                 extras(compact: false)
                 extras(compact: true)
             }
-            // The rows as they are when they fit; otherwise the only part of the screen that scrolls.
+            // The only part of the screen that scrolls; when the rows fit, the layout gives it their
+            // height and it does not scroll. M34-01: not a choice between the rows and a scroll view
+            // any more, which laid every row out once more on each change only to find they did not fit.
             // M28-02: with "Smaller items" open, up to 200 more rows: a lazy list that always
             // scrolls, so only the rows in view are made.
             Group {
                 if isOpen && scrolls {
                     scrollingRows(lazy: true)
+                } else if scrolls {
+                    scrollingRows(lazy: false)
                 } else {
                     ViewThatFits(in: .vertical) {
                         rows(lazy: false)
-                        if scrolls {
-                            scrollingRows(lazy: false)
-                        } else {
-                            // A render cannot scroll: the rows stand where the scroll view
-                            // would put them (M29-00a: after a real open or close too).
-                            ScrolledRows(place: renderedPlace) { rowList }
-                                .frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
-                        }
+                        // A render cannot scroll: the rows stand where the scroll view
+                        // would put them (M29-00a: after a real open or close too).
+                        ScrolledRows(place: renderedPlace) { rowList }
+                            .frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
                     }
                 }
             }
@@ -970,11 +968,21 @@ struct ListColumnLayout: Layout {
 
     func frames(width: CGFloat, height: CGFloat?, subviews: Subviews) -> Frames {
         guard subviews.count >= 4 else { return Frames() }
+        #if DEBUG
+        MainActor.assumeIsolated { TickProbe.count("list frames") }
+        #endif
         let free = ProposedViewSize(width: width, height: nil)
         var frames = Frames()
         frames.extras = subviews[1].sizeThatFits(free).height
         frames.totals = subviews[3].sizeThatFits(free).height
+        #if DEBUG
+        let start = ContinuousClock.now
         let rows = subviews.dropFirst(4).map { $0.sizeThatFits(free).height }
+        let took = ContinuousClock.now - start
+        MainActor.assumeIsolated { TickProbe.add("list frames: measuring rows", took) }
+        #else
+        let rows = subviews.dropFirst(4).map { $0.sizeThatFits(free).height }
+        #endif
         let allRows = rows.reduce(0, +)
         let gaps = spacing * (frames.extras > 0 ? 3 : 2)
         guard let height else {

@@ -14,6 +14,8 @@ struct StatisticsView: View {
     var rescan: (() -> Void)? = nil
     /// M33-03: rescans one source by its id, for Stops down's rescan note; `nil` while it cannot.
     var rescanSource: (Int64) -> (() -> Void)? = { _ in nil }
+    /// M34-00a: rescans the sources one after another, for the note on All sources; `nil` while it cannot.
+    var rescanSources: ([Int64]) -> (() -> Void)? = { _ in nil }
     /// Scroll the list when its rows do not fit; off for rendered
     /// screenshots, which cannot scroll and show the rows clipped instead.
     var scrolls = true
@@ -219,6 +221,7 @@ struct StatisticsView: View {
         let splitColors = palette.splitColors(split)
         return HStack(alignment: .top, spacing: 32) {
             StatisticList(model: model, statistic: statistic, summary: summary, colors: colors, rescanSource: rescanSource,
+                          rescanSources: rescanSources,
                           split: style == .bar ? split : nil, splitColors: splitColors,
                           overTime: style == .overTime ? model.overTimeSummary(for: model.selected) : nil,
                           addICloudDetails: addICloudDetails, scrolls: scrolls, atEnd: listAtEnd)
@@ -405,9 +408,15 @@ struct StripLabel: View {
 /// not read yet; the name and widest-shot rules still answer meanwhile. The Rescan button is the
 /// source's own (nothing rescans without it); greyed while it cannot (another scan running).
 struct RescanNote: View {
-    /// The source's name on All sources; `nil` on a source's own screen.
+    /// The sources' names on All sources; `nil` on a source's own screen.
     let name: String?
     let rescan: (() -> Void)?
+
+    /// M34-00a: "Lightroom", "Lightroom and Apple Photos", "Lightroom, Apple Photos and Trips".
+    static func names(_ names: [String]) -> String {
+        guard let last = names.last else { return "" }
+        return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " and " + last
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
@@ -543,6 +552,7 @@ private struct StatisticList: View {
     let summary: StatisticSummary
     let colors: [String: Color]
     var rescanSource: (Int64) -> (() -> Void)? = { _ in nil }
+    var rescanSources: ([Int64]) -> (() -> Void)? = { _ in nil }
     /// M20-01: with a split, each row's strip and "mostly" line.
     var split: SplitSummary?
     var splitColors: [String: Color] = [:]
@@ -671,10 +681,14 @@ private struct StatisticList: View {
                     }
                 }
             }
-            // M33-03: on Stops down, each source scanned before 1.5.0 says so, with its Rescan button.
-            if statistic.id == "stopsDown" {
-                ForEach(model.sourcesToRescan, id: \.id) { source in
-                    RescanNote(name: model.sourceId == nil ? source.name : nil, rescan: rescanSource(source.id))
+            // M33-03: on Stops down, a source scanned before 1.5.0 says so, with its Rescan button.
+            // M34-00a: on All sources one note names them all, and its one button rescans them in turn.
+            if statistic.id == "stopsDown", !model.sourcesToRescan.isEmpty {
+                if model.sourceId == nil {
+                    RescanNote(name: RescanNote.names(model.sourcesToRescan.map(\.name)),
+                               rescan: rescanSources(model.sourcesToRescan.map(\.id)))
+                } else if let source = model.sourcesToRescan.first {
+                    RescanNote(name: nil, rescan: rescanSource(source.id))
                 }
             }
             // M32-03: on every view with the lens picker; one picked lens shared by them.
@@ -1082,8 +1096,13 @@ struct ListRow: View {
             if let hovered {
                 text = (nil, hovered.label, "· \(hovered.value.formatted()) · \(Self.percent(hovered.value, of: row.value))")
             } else if let mostly = mostly ?? split.mostlyLine(for: row) {
-                text = mostly.key == nil ? (nil, mostly.label, "· 100%")
-                    : ("Mostly", mostly.label, "· \(Self.percent(mostly.value, of: row.value))")
+                // M34-00d: a row that is all phone (Split by Stops down) reads "Phone" alone.
+                if mostly.key == ApertureScale.phoneKey, mostly.value == row.value {
+                    text = (nil, mostly.label, "")
+                } else {
+                    text = mostly.key == nil ? (nil, mostly.label, "· 100%")
+                        : ("Mostly", mostly.label, "· \(Self.percent(mostly.value, of: row.value))")
+                }
             } else {
                 text = nil
             }
@@ -1117,16 +1136,16 @@ struct ListRow: View {
                             if let lead = text.lead {
                                 HStack(spacing: 4) {
                                     Text("\(lead) \(text.name)").lineLimit(1).fixedSize()
-                                    Text(text.numbers).lineLimit(1).fixedSize()
+                                    if !text.numbers.isEmpty { Text(text.numbers).lineLimit(1).fixedSize() }
                                 }
                             }
                             HStack(spacing: 4) {
                                 Text(text.name).lineLimit(1).fixedSize()
-                                Text(text.numbers).lineLimit(1).fixedSize()
+                                if !text.numbers.isEmpty { Text(text.numbers).lineLimit(1).fixedSize() }
                             }
                             HStack(spacing: 4) {
                                 Text(text.name).lineLimit(1).truncationMode(.middle)
-                                Text(text.numbers).lineLimit(1).fixedSize()
+                                if !text.numbers.isEmpty { Text(text.numbers).lineLimit(1).fixedSize() }
                             }
                         }
                         .labelText(11, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary)

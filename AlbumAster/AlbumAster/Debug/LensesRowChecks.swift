@@ -73,6 +73,8 @@ enum LensesRowChecks {
             C.check(total.map { window.frame.contains($0) } == true && (rows.shown >= 4 || rows.shown == rows.of),
                     "on \(place.title) only the list scrolls: the totals are inside the window and \(rows.shown) of \(rows.of) rows show")
         }
+        // M34-00b: no axis label cut on Apertures or Stops down, on the sample.
+        await AxisLabelChecks.sweep("on the sample")
         window.setFrame(before, display: true)
         await C.settle(300)
         await C.press("back")

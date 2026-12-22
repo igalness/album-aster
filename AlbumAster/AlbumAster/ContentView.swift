@@ -46,7 +46,8 @@ struct ContentView: View {
                                    activities: library.activities(for: statistics.sourceId),
                                    stop: { library.stop($0) },
                                    rescan: rescan(statistics.sourceId),
-                                   rescanSource: { rescan($0) })
+                                   rescanSource: { rescan($0) },
+                                   rescanSources: { rescanInTurn($0) })
                         .animation(.easeInOut(duration: 0.25), value: library.activities(for: statistics.sourceId).first?.id)
                         .transition(.opacity)
                 }
@@ -148,6 +149,15 @@ struct ContentView: View {
         case .applePhotos: return { library.scanApplePhotos() }
         case .lightroom, .folder: return { library.scan(state.id) }
         }
+    }
+
+    /// M34-00a: Stops down's note on All sources: one Rescan for every source it names, one
+    /// after another. `nil` while any scan runs, or when none of them can be rescanned.
+    private func rescanInTurn(_ ids: [Int64]) -> (() -> Void)? {
+        guard !library.isScanning, library.headerPass.status != .running else { return nil }
+        let states = ids.compactMap { id in library.scannedSources.first { $0.record?.id == id && $0.kind != .sample } }
+        guard !states.isEmpty else { return nil }
+        return { library.rescanInTurn(states.map(\.id)) }
     }
 
     private func firstScanCompleted(_ id: String) {

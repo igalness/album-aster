@@ -79,6 +79,11 @@ enum InteractionCheck {
             await PanelFitChecks.run(library: library)
             return failures
         }
+        // M34-00a: `-onlyRescanNote` runs the rescan note's part of the width and fit checks alone.
+        if CommandLine.arguments.contains("-onlyRescanNote") {
+            await RescanNoteFitChecks.run(library: library)
+            return failures
+        }
         // M32-02: `-onlyLensesRow` runs the row of views' part of the width checks alone.
         if CommandLine.arguments.contains("-onlyLensesRow") {
             await LensesRowChecks.run()
@@ -612,6 +617,8 @@ enum ControlWidthChecks {
         await LensesRowChecks.run()
         // M30b-00: the Take out today panel at the minimum window, whatever the pick's name.
         await PanelFitChecks.run(library: library)
+        // M34-00a: Stops down's one rescan note on All sources leaves room for the list.
+        await RescanNoteFitChecks.run(library: library)
     }
 }
 

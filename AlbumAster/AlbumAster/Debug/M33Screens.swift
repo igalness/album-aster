@@ -77,7 +77,7 @@ extension ScreenRenderer {
         add("stops-down/invented-all-lenses-the-line", StatisticsView(model: await model(inventedSource, "stopsDown"), scrolls: false))
         // The rescan note: All sources with a folder last scanned before 1.5.0.
         // As in the app, where each note's Rescan button rescans its source (here it does nothing).
-        add("stops-down/rescan-note", StatisticsView(model: await model(allInvented, "stopsDown"), rescanSource: { _ in {} }, scrolls: false))
+        add("stops-down/rescan-note", StatisticsView(model: await model(allInvented, "stopsDown"), rescanSource: { _ in {} }, rescanSources: { _ in {} }, scrolls: false))
 
         // Lenses and Years split by Stops down.
         add("split/sample-lenses-by-stops-down", StatisticsView(model: await model(sampleSource, "lenses", split: "stopsDownSplit"), scrolls: false))

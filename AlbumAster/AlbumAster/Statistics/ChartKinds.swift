@@ -277,8 +277,10 @@ private struct BarChartView: View {
             GeometryReader { geometry in
                 verticalChart(gap: Self.gapPoints * Double(axis.upper) / max(Double(geometry.size.height) - 30, 1),
                               plotLength: Double(geometry.size.height) - 30,
-                              barWidth: (geometry.size.width - 48) / CGFloat(max(input.rows.count, 1)) * 0.72)
+                              barWidth: (geometry.size.width - 48) / CGFloat(max(input.rows.count, 1)) * 0.72,
+                              plotWidth: geometry.size.width - 48)
             }
+
         }
     }
 
@@ -290,7 +292,24 @@ private struct BarChartView: View {
         CGFloat((piece.end - piece.start) / max(Double(axis.upper), 1) * plotLength)
     }
 
-    private func verticalChart(gap: Double, plotLength: Double, barWidth: CGFloat) -> some View {
+    /// M34-00b: Apertures' and Stops down's first and last labels ("Wide open", "≥ f/32") can be
+    /// wider than their bar's slot; centred under it, one would hang past the chart's edge and be
+    /// cut. The scale starts (and ends) that much further in, and only then.
+    private func labelInsets(plotWidth: CGFloat) -> (start: CGFloat, end: CGFloat) {
+        guard isApertures, !keys.isEmpty, plotWidth > 0 else { return (0, 0) }
+        func overhang(_ key: String?) -> CGFloat {
+            guard let key, let label = labels[key].map(shortLabel) else { return 0 }
+            let width = ChartKinds.labelWidth(label)
+            // The slot's half, as the scale would place it with no inset, and two points to spare.
+            return max(0, (width / 2 + 2 - plotWidth / CGFloat(keys.count) / 2).rounded(.up))
+        }
+        let shown = thinnedKeys
+        return (shown.first == keys.first ? overhang(keys.first) : 0, shown.last == keys.last ? overhang(keys.last) : 0)
+    }
+
+    private func verticalChart(gap: Double, plotLength: Double, barWidth: CGFloat, plotWidth: CGFloat) -> some View {
+            let insets = labelInsets(plotWidth: plotWidth)
+            return
             Chart(input.rows) { row in
                 if input.split != nil {
                     ForEach(input.pieces(row, gap: gap)) { piece in
@@ -308,7 +327,7 @@ private struct BarChartView: View {
                         .opacity(input.isLit(row.key) ? 1 : 0.3)
                 }
             }
-            .chartXScale(domain: keys)
+            .chartXScale(domain: keys, range: .plotDimension(startPadding: insets.start, endPadding: insets.end))
             .chartXAxis {
                 AxisMarks(values: thinnedKeys) { value in
                     AxisValueLabel {
@@ -326,6 +345,16 @@ private struct BarChartView: View {
             }
             .chartYScale(domain: 0...axis.upper)
             .chartYAxis { valueAxis }
+            #if DEBUG
+            // M34-00b: where each label is drawn, from the chart's own scale, for the width checks.
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    let _ = isApertures ? AxisLabelFit.record(proxy: proxy, geometry: geometry, keys: thinnedKeys,
+                                                              label: { labels[$0].map(shortLabel) ?? "" }) : ()
+                    Color.clear
+                }
+            }
+            #endif
     }
 
     /// The row height below which a bar's name moves from above it to beside it.
@@ -917,4 +946,38 @@ struct OverTimeLegend: View {
         .accessibilityIdentifier("statistics.overTimeLegend")
     }
 
+}
+
+#if DEBUG
+/// M34-00b: where the upright chart and its axis labels are drawn, in window coordinates, for the
+/// width checks: no label may reach past the chart's edges.
+@MainActor
+enum AxisLabelFit {
+    static var chart: CGRect = .zero
+    static var labels: [String: CGRect] = [:]
+
+    /// Each label centred on its bar's position in the chart's scale, as `AxisValueLabel` draws it,
+    /// in window coordinates; the chart's own frame beside them.
+    static func record(proxy: ChartProxy, geometry: GeometryProxy, keys: [String], label: (String) -> String) {
+        guard let plot = proxy.plotFrame else { return }
+        let origin = geometry.frame(in: .global).origin
+        let plotFrame = geometry[plot]
+        chart = geometry.frame(in: .global)
+        var found: [String: CGRect] = [:]
+        for key in keys {
+            guard let x = proxy.position(forX: key) else { continue }
+            let width = ChartKinds.labelWidth(label(key))
+            let centre = origin.x + plotFrame.minX + x
+            found[key] = CGRect(x: centre - width / 2, y: chart.midY, width: width, height: 1)
+        }
+        labels = found
+    }
+}
+#endif
+
+extension ChartKinds {
+    /// M34-00b: an upright chart's axis label's width, in the type it is drawn in.
+    static func labelWidth(_ label: String) -> CGFloat {
+        (label as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width
+    }
 }

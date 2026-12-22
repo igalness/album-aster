@@ -502,6 +502,27 @@ final class Library {
         if let state = state(id), state.isScanning, state.record != nil { rescanCompletion.startedFromTile(id) }
     }
 
+    /// M34-00a: sources to rescan one after another (Stops down's note on All sources). The next
+    /// starts once the one before has finished; Apple Photos once its later passes have settled.
+    private var rescanTurns: [String] = []
+
+    /// Rescans `ids` one after another, from the first; ids already waiting are not added again.
+    func rescanInTurn(_ ids: [String]) {
+        for id in ids where !rescanTurns.contains(id) { rescanTurns.append(id) }
+        nextRescanTurn()
+    }
+
+    /// Starts the next waiting rescan, if nothing else is scanning or reading.
+    private func nextRescanTurn() {
+        guard !isScanning, headerPass.status != .running, !readingICloudDetails, iCloudOffer == nil else { return }
+        while !rescanTurns.isEmpty {
+            let id = rescanTurns.removeFirst()
+            guard let state = state(id), state.kind != .sample, state.record != nil else { continue }
+            scan(id)
+            if self.state(id)?.isScanning == true { return }
+        }
+    }
+
     /// A statistics screen opened (M23-02): no rescan running now opens by itself.
     func statisticsOpened() { rescanCompletion.statisticsOpened() }
 
@@ -1001,6 +1022,8 @@ final class Library {
         FileHandle.standardError.write(Data(
             "Album Aster: scan ended: \(state?.name ?? id): \(outcome), \(state?.photoCount ?? 0) photos, \(state?.videoCount ?? 0) videos\(detail)\n".utf8
         ))
+        // M34-00a: Apple Photos goes on to its later passes; the next waits for them to settle.
+        if id != applePhotos.id { nextRescanTurn() }
     }
 
     /// Apple Photos' later passes (iCloud details, pass two) stopped: if its tile
@@ -1010,6 +1033,7 @@ final class Library {
         let normal = !(headerPass.status == .paused && headerPass.coverage.pending > 0)
         completed(completion.settled(applePhotos.id, normal: normal))
         rescanCompleted(rescanCompletion.settled(applePhotos.id, normal: normal))
+        nextRescanTurn()
     }
 
     private func completed(_ id: String?) {
@@ -1140,6 +1164,20 @@ final class Library {
         let location = FolderSource(folder: folder).location
         Task.detached { [store] in
             _ = try? store.importSource(GearNamesFolderSource(location: location))
+            await MainActor.run { self.refresh() }
+        }
+    }
+
+    /// M34-00a: a folder of invented photos as 1.4.0 read them (no maximum aperture read), for
+    /// the rescan note's fit check (isolated runs only). Its items go straight into the store
+    /// under the folder's location; the folder itself is empty and never scanned.
+    func addBefore15Folder(named name: String) {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "invented-\(UUID().uuidString)/\(name)", directoryHint: .isDirectory)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return }
+        folders.append(SourceState(id: Self.folderId(folder), kind: .folder, url: folder))
+        let location = FolderSource(folder: folder).location
+        Task.detached { [store] in
+            _ = try? store.importSource(Before15FolderSource(location: location, name: name))
             await MainActor.run { self.refresh() }
         }
     }

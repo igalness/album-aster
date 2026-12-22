@@ -1,8 +1,10 @@
 # Album Aster
 
-Album Aster is a Mac app that reads your photo libraries and charts how you shoot: your brands, cameras, phone cameras, lenses, focal ranges, focal lengths, years and countries, as pies, bars and rows of years. It also lists the gear you have used, lets you tick what you still own, and suggests a camera or lens to take out today.
+Album Aster is a Mac app that reads your photo libraries and charts how you shoot: your brands, cameras, phone cameras, lenses, focal ranges, focal lengths, apertures, how far you stop down, years and countries, as pies, bars and rows of years. It also lists the gear you have used, lets you tick what you still own, and suggests a camera or lens to take out today.
 
-![Album Aster showing the cameras of its sample library](docs/screenshot.png)
+The **Lenses** tab holds five views of the glass you shoot with: Lenses, Focal ranges, Focal lengths, Apertures and Stops down. **Apertures** counts your photos by f-number, in thirds of a stop. **Stops down** counts how far each photo was taken from the widest its lens opens, so a fast prime and a kit zoom can be compared; under it, one line counts the photos taken at ISO 3,200 or above while two or more stops down, light you could have let in. Pick one lens to see its own.
+
+![Album Aster showing Stops down for its sample library](docs/screenshot.png)
 
 ## Get it
 
@@ -23,12 +25,12 @@ Both are the same app. The download adds Check for Updates…, which opens the w
 - **How it is read:**
   - The catalog (`Managed Catalog.mcat` with its `-wal` and `-shm` files) is copied into the app's container, and only the copy is opened.
   - The catalog's schema version is checked first. An unknown version imports nothing.
-- **What you get:** everything: camera, lens, focal length, exposure, date, place and country.
+- **What you get:** everything: camera, lens, focal length, exposure, date, place and country, and each lens's maximum aperture where the catalog holds it.
 
 **Apple Photos**
 - **What it reads:** the system photo library, through PhotoKit, after the macOS permission prompt.
 - **Pass one:** reads date, location, media kind and flags for the whole library, so Years and Countries are ready within seconds.
-- **Pass two:** reads camera, lens and focal length from the header of each original that is on this Mac. It can be paused, and resumes after a quit.
+- **Pass two:** reads camera, lens, focal length and the lens's maximum aperture from the header of each original that is on this Mac. It can be paused, and resumes after a quit.
 - **Originals only in iCloud:** these are never downloaded. To get their camera details, choose "Add camera details from iCloud photos…" on the tile and pick `Photos Library.photoslibrary`. Album Aster then reads a copy of the library's own database, read-only.
 - **Countries:** looked up offline from coordinates.
 
@@ -36,13 +38,15 @@ Both are the same app. The download adds Check for Updates…, which opens the w
 - **What it reads:** any folder of image and video files, with its subfolders.
 - **How you add it:** the Add folder tile, or drop the folder on the window.
 - **How it is read:**
-  - Only file headers are read, through ImageIO: JPEG, HEIC, TIFF, PNG and every RAW format macOS supports.
+  - Only file headers are read, through ImageIO: JPEG, HEIC, TIFF, PNG and every RAW format macOS supports. That includes the lens's maximum aperture and its specification where the file has them.
   - A RAW file and a JPEG with the same name count as one photo.
   - Videos are recorded as videos.
   - A rescan reads only new or changed files.
   - No file is modified.
 
 Once two sources are scanned, an **All sources** tile charts them together. A photo in two sources counts once in each.
+
+**Each lens's widest aperture,** which Stops down measures from, comes from the files first, then from the lens's name ("XF35mmF1.4 R", "AF 75/1.2"), then from the widest aperture you ever recorded with it; the list says which. A zoom's widest changes along its range. A camera with a built-in lens stands in for its lens. A source last scanned by an earlier version has not read the files' values yet: Stops down says so, with a Rescan button, and the app never rescans on its own.
 
 ## Build it
 

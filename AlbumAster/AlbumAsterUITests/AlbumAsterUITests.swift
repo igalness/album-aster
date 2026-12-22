@@ -9,9 +9,11 @@ extension XCUIElement {
 }
 
 /// Drives the app as a user would: every source, every statistic, the pie and
-/// bar switch and the accent. Runs against whatever the app has scanned on this
-/// Mac; a source that is not scanned is skipped. None of these starts a scan
-/// (M19-01: the Lightroom rescan moved to the isolated tests, on the fixture).
+/// bar switch and the accent. M34-04: on the isolated copy (a throwaway store and
+/// settings, as every check since M33-00b), with the test fixture as the Lightroom
+/// library, an invented folder and the sample; until 1.5.0 this class ran on whatever
+/// the app had scanned on this Mac. Apple Photos, which needs the system's permission,
+/// is not scanned there and is skipped.
 /// M32-02: the statistics on the arrows' path, the strip's seven tabs, and the views of 04 Lenses.
 private let lensViews = ["lenses", "focalRanges", "focalLengths", "apertures", "stopsDown"]
 private let allStatistics = ["brands", "cameras", "phoneCameras", "lenses", "focalRanges", "focalLengths", "apertures", "stopsDown", "years", "countries"]
@@ -43,12 +45,33 @@ final class AlbumAsterUITests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
-        app = await XCUIApplication()
-        await app.launch()
+        #if !DEBUG
+        // The invented sources it adds exist only in Debug builds.
+        throw XCTSkip("These tests need the Debug configuration")
+        #else
+        app = await Self.launchedWithSources()
+        #endif
+    }
+
+    /// The isolated copy with its sources scanned. The first scans run; the first to end may
+    /// open its statistics: back to the grid until the fixture, the folder and All sources can
+    /// each be opened.
+    @MainActor private static func launchedWithSources() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-isolated", "-addFixtureLightroom", "-addInventedFolder", "-addSample"]
+        app.launch()
+        let deadline = Date().addingTimeInterval(60)
+        while Date() < deadline {
+            if app.buttons["back"].exists { app.buttons["back"].click() }
+            let ready = ["tile.lightroom", "tile.folder.1", "tile.all"].allSatisfy { app.descendants(matching: .any)[$0].button("Open").exists }
+            if ready, !app.buttons["back"].exists { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return app
     }
 
     override func tearDown() async throws {
-        await app.terminate()
+        await app?.terminate()
     }
 
     @MainActor private var window: XCUIElement { app.windows.firstMatch }

@@ -551,6 +551,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m32") { return await ScreenRenderer.m32Screens() }
             // `-renderScreens m33`: Stops down, its split, the rescan note, Apertures on the new sample.
             if arguments.contains("m33") { return await ScreenRenderer.m33Screens() }
+            // `-renderScreens m34`: the 1.5.0 store screenshots, and the M34 review fixes.
+            if arguments.contains("m34") { return await ScreenRenderer.m34Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
         }
     }

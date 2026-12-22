@@ -88,7 +88,7 @@ extension ScreenRenderer {
             for mark in [GearMark(kind: .camera, name: "Fujifilm · X-T3"), GearMark(kind: .lens, name: "XF23mmF2 R WR"),
                          GearMark(kind: .camera, name: "Apple · iPhone 13")] { owned.set(mark, owned: true) }
             OwnedGearMemory(defaults: defaults).save(owned)
-            let model = StatisticsModel(store: sample.store, sourceId: sampleId, sourceName: "Sample library", isSample: true,
+            let model = StatisticsModel(store: sample.store, sourceId: sampleId, sourceName: sample.sample.name, isSample: true,
                                         selected: Statistic.standard[1], defaults: defaults)
             await model.load()
             model.showsGear = true

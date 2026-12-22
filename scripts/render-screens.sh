@@ -3,6 +3,11 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m34" it renders the 1.5.0 store screenshots at 2880 x 1800 (store/):
+# the fifteen of 1.4.0 as 1.5.0 draws them, then 16-apertures, 17-stops-down,
+# 18-stops-down-zoom, 19-lenses-by-stops-down and 20-stops-down-over-time, from
+# the sample; and the M34 review fixes (fixes/), at both sizes.
+#
 # With "m33" it renders Stops down (1.5.0), from in-memory stores only (the
 # sample and invented lenses), at 2880 x 1800 and at the minimum window:
 # tab 04 with its five views (lenses-tab/); Stops down as Bars and Over time

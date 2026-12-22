@@ -41,22 +41,29 @@ enum RescanNoteFitChecks {
             await C.key(.escape)
             await C.settle(300)
         }
+        let tiles = { Set(C.elements().compactMap(\.axIdentifier).filter { $0.hasPrefix("tile.") }) }
+        let before = tiles()
         for name in names { library.addBefore15Folder(named: name) }
-        defer {
+        /// Takes the three folders away again and waits until the grid is as it was, so the checks
+        /// after this one find their tiles where they were (from the isolated store; nothing on disk).
+        func removeFolders() async {
             for name in names {
                 if let folder = library.folders.last(where: { $0.url?.lastPathComponent == name }) { library.removeFolder(folder.id) }
             }
+            _ = await C.wait(timeout: 10) { !library.folders.contains { names.contains($0.url?.lastPathComponent ?? "") } && tiles() == before }
+            await C.settle(400)
         }
         guard await C.wait(timeout: 30, { names.allSatisfy { name in library.folders.contains { $0.url?.lastPathComponent == name && $0.record != nil } } }) else {
+            await removeFolders()
             return C.check(false, "the three folders read as 1.4.0 read them are in the store")
         }
         await C.settle(500)
-        guard let all = C.element("tile.all") else { return C.check(false, "an All sources tile") }
+        guard let all = C.element("tile.all") else { await removeFolders(); return C.check(false, "an All sources tile") }
         await C.click(all, x: 0.96, y: 0.68)
-        guard await C.wait(timeout: 10, { C.exists("back") }) else { return C.check(false, "All sources opens") }
+        guard await C.wait(timeout: 10, { C.exists("back") }) else { await removeFolders(); return C.check(false, "All sources opens") }
         await C.show("stopsDown")
-        let before = window.frame
-        defer { window.setFrame(before, display: true) }
+        let frameBefore = window.frame
+        defer { window.setFrame(frameBefore, display: true) }
 
         for (label, size) in [("at the minimum window", ContentView.minimumSize), ("at 1280 × 820", ContentView.defaultSize)] {
             window.setContentSize(size)
@@ -79,13 +86,14 @@ enum RescanNoteFitChecks {
         // M34-00b: the axis labels, with the far ends these sources have ("6 and more", "≥ f/32").
         await AxisLabelChecks.sweep("on All sources")
 
-        // Back to the grid as the checks after this one expect it.
+        // Back to the grid as the checks after this one expect it, the three folders taken away.
         await C.press("statistic.cameras")
         while C.exists("back") {
             await C.key(.escape)
             await C.settle(300)
         }
-        await C.settle(300)
+        await removeFolders()
+        C.check(tiles() == before, "the rescan note checks leave the grid as they found it")
     }
 }
 #endif

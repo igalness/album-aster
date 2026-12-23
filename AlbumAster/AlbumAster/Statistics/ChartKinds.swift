@@ -255,9 +255,9 @@ private struct BarChartView: View {
     /// accent rule. Never cut: a name that does not fit is not drawn. `along` is the
     /// segment's length in points, `across` the bar's thickness.
     @ViewBuilder private func segmentName(_ piece: ChartInput.Piece, row: SummaryRow, along: CGFloat, across: CGFloat) -> some View {
-        if piece.segment.kind != .other, piece.segment.kind != .unknown {
-            SegmentName(name: piece.segment.label, color: input.splitTextColors[piece.id] ?? Theme.ink,
-                        size: horizontal ? CGSize(width: along, height: across) : CGSize(width: across, height: along))
+        let size = horizontal ? CGSize(width: along, height: across) : CGSize(width: across, height: along)
+        if piece.segment.kind != .other, piece.segment.kind != .unknown, SegmentName.mayFit(piece.segment.label, in: size) {
+            SegmentName(name: piece.segment.label, color: input.splitTextColors[piece.id] ?? Theme.ink, size: size)
                 .opacity(input.isLit(piece, in: row) ? 1 : 0.3)
         }
     }
@@ -480,6 +480,14 @@ private struct SegmentName: View {
 
     /// Clear of the segment's edges on each side.
     static let inset = CGSize(width: 6, height: 2)
+
+    /// M36-00: false where the name plainly cannot fit, so nothing is made or measured for the
+    /// many thin segments. A name within two points of fitting is still decided by the view
+    /// itself, as every name was.
+    static func mayFit(_ name: String, in size: CGSize) -> Bool {
+        let text = (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold)])
+        return text.width - 2 <= size.width - inset.width * 2 && text.height - 2 <= size.height - inset.height * 2
+    }
 
     var body: some View {
         ViewThatFits(in: [.horizontal, .vertical]) {

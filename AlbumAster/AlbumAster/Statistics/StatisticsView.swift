@@ -627,7 +627,7 @@ private struct StatisticList: View {
             ForEach(summary.listRows + openedRows.prefix(Self.measuredOpenedRows)) { row in
                 ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
                         lensBrand: model.lensBrands[row.key], hovered: false, split: splitLine(row, hover: false),
-                        overTime: overTimeLine(row, hover: false), smaller: smallerLine(row))
+                        overTime: overTimeLine(row, hover: false), smaller: smallerLine(row), measuring: true)
                     .hidden()
                     .accessibilityHidden(true)
             }
@@ -1066,6 +1066,10 @@ struct ListRow: View {
     var overTime: OverTimeLine?
     /// M28-02: on "Smaller items", how many items it holds and what a click does.
     var smaller: SmallerLine?
+    /// M36-00: a hidden copy that only gives the layout the row's height. Its "mostly" line is
+    /// one line in every form, so only the last, which fits any width, is made; and it has the
+    /// plain chip, of the strip's size.
+    var measuring = false
 
     @Environment(\.accentColors) private var accent
 
@@ -1127,7 +1131,7 @@ struct ListRow: View {
         let _ = TickProbe.count("list row body")
         #endif
         HStack(spacing: 12) {
-            if let split { SplitStrip(strip: split.strip) }
+            if let split, !measuring { SplitStrip(strip: split.strip) }
             else if let overTime { OverTimeStrip(cells: overTime.cells) }
             else { SwatchChip(color: color) }
             icon
@@ -1141,15 +1145,17 @@ struct ListRow: View {
                         // fits; else without "Mostly"; else the name cut in the middle, so its
                         // start and its end show. Its numbers always show.
                         ViewThatFits(in: .horizontal) {
-                            if let lead = text.lead {
+                            if !measuring {
+                                if let lead = text.lead {
+                                    HStack(spacing: 4) {
+                                        Text("\(lead) \(text.name)").lineLimit(1).fixedSize()
+                                        if !text.numbers.isEmpty { Text(text.numbers).lineLimit(1).fixedSize() }
+                                    }
+                                }
                                 HStack(spacing: 4) {
-                                    Text("\(lead) \(text.name)").lineLimit(1).fixedSize()
+                                    Text(text.name).lineLimit(1).fixedSize()
                                     if !text.numbers.isEmpty { Text(text.numbers).lineLimit(1).fixedSize() }
                                 }
-                            }
-                            HStack(spacing: 4) {
-                                Text(text.name).lineLimit(1).fixedSize()
-                                if !text.numbers.isEmpty { Text(text.numbers).lineLimit(1).fixedSize() }
                             }
                             HStack(spacing: 4) {
                                 Text(text.name).lineLimit(1).truncationMode(.middle)
@@ -1705,18 +1711,35 @@ struct SplitLegend: View {
     private var variants: [Variant] { Self.variants(split.split, onCard: onCard) }
     private var mostLines: Int { variants.map(\.lines).max() ?? 2 }
 
+    /// M36-00: the forms that differ in what they draw, in their order. With short names most
+    /// forms cut nothing and read alike; each was still built and measured, only to fail or fit
+    /// as the one before it.
+    private var distinctVariants: [Variant] {
+        var seen: Set<[String]> = []
+        return variants.filter { variant in
+            seen.insert(["\(variant.lines)", title(variant)] + split.series.map { name($0, variant) }).inserted
+        }
+    }
+
+    private func title(_ variant: Variant) -> String {
+        variant.compact ? split.split.compactName ?? split.split.name : split.split.name
+    }
+
+    private func name(_ series: SplitSummary.Series, _ variant: Variant) -> String {
+        SplitLegend.short(variant.compact && series.kind != .unknown ? split.split.compactLabel(for: series.id) : series.label,
+                          limit: variant.limit)
+    }
+
     var body: some View {
         ViewThatFits(in: .vertical) {
-            ForEach(variants, id: \.self) { variant in
-                let limit = variant.limit
+            ForEach(distinctVariants, id: \.self) { variant in
                 HeightBudget(maxHeight: variant.lines < mostLines ? height(variant.lines) : nil) {
                 FlowLayout(spacing: 14, lineSpacing: 6) {
-                    Text(variant.compact ? split.split.compactName ?? split.split.name : split.split.name).labelText(fontSize, tracking: 0.14)
+                    Text(title(variant)).labelText(fontSize, tracking: 0.14)
                     ForEach(split.series) { series in
                         HStack(spacing: 6) {
                             Rectangle().fill(colors[series.id] ?? Theme.panelInk).frame(width: 10, height: 10)
-                            Text(SplitLegend.short(variant.compact && series.kind != .unknown ? split.split.compactLabel(for: series.id) : series.label,
-                                                   limit: limit)).labelText(fontSize, weight: .regular, tracking: 0.08)
+                            Text(name(series, variant)).labelText(fontSize, weight: .regular, tracking: 0.08)
                                 .lineLimit(1).fixedSize()
                         }
                         .opacity(series.total == 0 ? 0.4 : 1)

@@ -20,6 +20,11 @@ struct LensCardView: View {
         }
         let label = card.page.item.label
         if let size = [CGFloat(92), 84, 76, 68, 60, 56].first(where: { width(label, $0) <= Self.width }) { return (size, [label]) }
+        // A phone's lens breaks at its dot alone, which is then not drawn, as on the page.
+        let parts = card.page.nameParts
+        if parts.count == 2, let size = [CGFloat(60), 52, 44, 38, 32].first(where: { size in parts.allSatisfy { width($0, size) <= Self.width } }) {
+            return (size, parts)
+        }
         let words = label.split(separator: " ").map(String.init)
         for size in [CGFloat(60), 52, 44, 38, 32] {
             // The fullest first line that leaves a second one that fits.

@@ -238,14 +238,15 @@ enum ShareImageCheck {
         }
         let inFolder = await ScreenRenderer.storeModels("check-lens-cards", kinds, sourceId: kindsId, sourceName: "Invented trips")("lenses", nil, nil)
         var folderCards = 0, folderNamed: [String] = []
-        for row in inFolder.groups["lenses"] ?? [] where !row.isUnknown {
+        let folderLenses = inFolder.groups["lenses"]?.filter { !$0.isUnknown } ?? []
+        for row in folderLenses {
             await inFolder.openLensAndWait(row.key)
             guard let card = inFolder.lensCard() else { continue }
             folderCards += 1
             folderNamed += (card.texts + [card.fileName]).filter { text in text.contains("Invented trips") || text.contains(LensKinds().location) }
             inFolder.closeLensPage()
         }
-        check(folderCards == 4 && folderNamed.isEmpty, "no lens card of the folder names it or its path (\(folderCards) cards) \(folderNamed)")
+        check(folderCards > 0 && folderCards == folderLenses.count && folderNamed.isEmpty, "no lens card of the folder names it or its path (\(folderCards) cards) \(folderNamed)")
         // The image, the clipboard and the file.
         let cameras = await model(sampleId, "Sample", sample: true, Statistic.standard.first { $0.id == "cameras" }!, range: nil)
         guard let image = ShareImage.make(model: cameras, accent: accent) else {

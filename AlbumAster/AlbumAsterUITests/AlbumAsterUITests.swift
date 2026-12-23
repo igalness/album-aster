@@ -1413,6 +1413,46 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         pageOpens("Return after Escape")
     }
 
+    /// M37-03: the row that has the keyboard goes when the statistic changes; the screen has the
+    /// keyboard then, and Escape still goes back to the sources.
+    @MainActor func testEscapeGoesToTheSourcesAfterTheRowWithTheKeysIsGone() {
+        openSample("lenses")
+        XCTAssertTrue(lensRow().waitForExistence(timeout: 5))
+        lensRow().click()
+        pageOpens("a click")
+        app.typeKey(.escape, modifierFlags: [])
+        listReturns("Escape")
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(lensRow().waitForNonExistence(timeout: 5), "still on Lenses")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element("tile.sample").waitForExistence(timeout: 5), "Escape did nothing once the row was gone")
+    }
+
+    /// M37-03: opening "Smaller items" makes the rows again, the one with the keyboard too: Escape
+    /// still goes back to the sources. On the large invented library (the sample folds no list).
+    @MainActor func testEscapeGoesToTheSourcesAfterSmallerItemsOpen() {
+        app.terminate()
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-addLargeInventedFolder"]
+        app.launch()
+        let tile = element("tile.folder.1"), open = tile.button("Open")
+        XCTAssertTrue(open.waitForExistence(timeout: 180), "the invented library is not in")
+        open.click()
+        XCTAssertTrue(app.buttons["statistic.lenses"].waitForExistence(timeout: 20))
+        app.buttons["statistic.lenses"].click()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", " percent")).firstMatch
+        let page = app.buttons["lensPage.back"]
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "no lens row")
+        row.click()
+        XCTAssertTrue(page.waitForExistence(timeout: 5), "a click opened no page")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(page.waitForNonExistence(timeout: 5), "Escape did not leave the page")
+        chooseInViewMenu("Show Smaller Items")
+        let smaller = element("statistics.smallerItems")
+        XCTAssertTrue(waitFor { (smaller.value as? String) == "Open" }, "Smaller items did not open")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(tile.waitForExistence(timeout: 5), "Escape did nothing after Smaller items opened")
+    }
+
     /// M37-04: Share image on a lens's page, by its button and by the menu: the sheet, a
     /// 2400 × 1800 PNG, and Escape closes the sheet and not the page.
     @MainActor func testShareImageOnALensPage() {

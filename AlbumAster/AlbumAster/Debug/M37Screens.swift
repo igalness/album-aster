@@ -47,7 +47,8 @@ extension ScreenRenderer {
         }
         // A phone lens's name on one line, with its dot; long ones; a prime with no known equivalent.
         for (name, lens) in [("4-phone-name-on-one-line", "iPad · main"), ("5-phone-long-name", "iPhone 16 Pro Max · ultra wide"),
-                             ("6-prime-no-equivalent", LensKinds.unknownBody), ("7-prime-slash-and-colon", LensKinds.slashed)] {
+                             ("6-prime-no-equivalent", LensKinds.unknownBody), ("7-prime-slash-and-colon", LensKinds.slashed),
+                             ("11-phone-longest-name", "iPad Pro (12.9-inch) (4th generation) · ultra wide")] {
             let model = await makeKinds("lenses", nil, nil)
             await model.openLensAndWait(lens)
             note("page/\(name): \(model.lensPage.map { "\($0.kind): \($0.lines.map(\.text))" } ?? "no page")")
@@ -73,7 +74,7 @@ extension ScreenRenderer {
 }
 
 /// Invented photos with the lenses the sample has none of: a phone lens with a name short enough
-/// for one line and one with a long name, a prime on a camera of no known sensor size, and a
+/// for one line and two with long names, a prime on a camera of no known sensor size, and a
 /// maker's name with a slash and a colon in it.
 struct LensKinds: LibrarySource {
     static let kind = "folder"
@@ -86,6 +87,7 @@ struct LensKinds: LibrarySource {
         let lenses: [(lens: String, make: String, model: String, focal: Double, apertures: [Double], count: Int)] = [
             ("iPad back camera 3.3mm f/2.4", "Apple", "iPad", 3.3, [2.4], 90),
             ("iPhone 16 Pro Max back triple camera 2.22mm f/2.2", "Apple", "iPhone 16 Pro Max", 2.22, [2.2], 140),
+            ("iPad Pro (12.9-inch) (4th generation) back triple camera 2.22mm f/2.2", "Apple", "iPad Pro (12.9-inch) (4th generation)", 2.22, [2.2], 60),
             (Self.unknownBody, "Aster", "Field One", 40, [2.8, 4, 5.6, 8], 220),
             (Self.slashed, "Aster", "Field Two", 28, [1.7, 2, 2.8, 4, 5.6, 11], 260),
         ]

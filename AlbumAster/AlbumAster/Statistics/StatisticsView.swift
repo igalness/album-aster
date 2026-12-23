@@ -113,6 +113,7 @@ struct StatisticsView: View {
         // handle gives up the keys first (its own Escape), the open lens list closes,
         // and then the screen goes back. The arrows go to a focused handle first.
         .modifier(ScreenKeysHolder(keys: screenKeys))
+        .environment(screenKeys)
         .onKeyPress(.escape) {
             // A key a sheet's text field leaves reaches the screen behind it (M25-03): the sheet's.
             guard share == nil, saveRequest == nil else { return .ignored }
@@ -965,7 +966,10 @@ private struct RowKeys: ViewModifier {
     /// A key put the keyboard here: the row has the accent's outline and is in view. Not after a
     /// click, where the pointer shows the row.
     @State private var byKey = false
+    /// As `focused`, which is already false when the row goes.
+    @State private var held = false
     @Environment(\.accentColors) private var accent
+    @Environment(ScreenKeys.self) private var screenKeys: ScreenKeys?
 
     func body(content: Content) -> some View {
         content
@@ -983,7 +987,10 @@ private struct RowKeys: ViewModifier {
             .onChange(of: focused) { _, focused in
                 byKey = focused && NSApp.currentEvent?.type == .keyDown
                 if byKey { proxy?.scrollTo(lens) }
+                held = focused
             }
+            // Its row goes, or is made again ("Smaller items" opens): the screen has the keyboard.
+            .onDisappear { if held { screenKeys?.take() } }
             // Its page closed.
             .onChange(of: model.rowForKeys) { _, row in if row == lens { focused = true } }
     }

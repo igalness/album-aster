@@ -132,6 +132,14 @@ struct LensPageFacts: View {
         return whole.count > 1 ? page.nameParts.flatMap { lines(of: $0, font: font) } : whole
     }
 
+    /// The type of a phone lens's name whose phone alone is wider than the column at the last step
+    /// ("iPad Pro (12.9-inch) (4th generation)"): smaller, to 24 points, before the name is cut.
+    static func partSize(_ page: LensPage, step: Step) -> CGFloat {
+        stride(from: step.name, to: 24, by: -1).first { size in
+            page.nameParts.allSatisfy { textWidth($0.uppercased(), font(size)) <= width }
+        } ?? 24
+    }
+
     private static func lines(of text: String, font: NSFont) -> [String] {
         text.uppercased().split(separator: " ").reduce(into: []) { lines, word in
             if let line = lines.last, textWidth(line + " " + word, font) <= width { lines[lines.count - 1] = line + " " + word } else { lines.append(String(word)) }
@@ -214,11 +222,15 @@ struct LensPageFacts: View {
     }
 
     @ViewBuilder private func name(_ step: Step) -> some View {
-        if page.nameParts.count == 2, !step.cuts, Self.lines(of: page, font: Self.font(step.name)).count > 1 {
+        if page.nameParts.count == 2, Self.lines(of: page, font: Self.font(step.name)).count > 1 {
             // Broken at its dot: a line for the phone, a line for its camera.
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(page.nameParts, id: \.self) { part in
-                    PickName(text: part, size: step.name, cut: false)
+                    if step.cuts {
+                        Text(part).displayText(Self.partSize(page, step: step)).lineLimit(1).truncationMode(.middle)
+                    } else {
+                        PickName(text: part, size: step.name, cut: false)
+                    }
                 }
             }
             .accessibilityElement()

@@ -11,9 +11,9 @@ extension ScreenRenderer {
         var screens: [Screen] = []
         let cyan = AccentColors(rgb: AccentChoice.default.rgb)
         let both = [("", CGSize(width: 1440, height: 900)), ("minimum-window/", ContentView.minimumSize)]
-        func add(_ name: String, _ model: StatisticsModel) {
+        func add(_ name: String, _ model: StatisticsModel, drawnBefore: Int = 0) {
             for (folder, size) in both {
-                screens.append(Screen(name: folder + name, size: size, view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan))
+                screens.append(Screen(name: folder + name, size: size, view: AnyView(StatisticsView(model: model, scrolls: false)), accent: cyan, drawnBefore: drawnBefore))
             }
         }
         func note(_ line: String) { FileHandle.standardError.write(Data((line + "\n").utf8)) }
@@ -81,15 +81,14 @@ extension ScreenRenderer {
             await model.applySplit(Split(id: "stopsDownSplit"), for: model.selected)
             return model
         }
-        // The first drawing of a list in a run differs from every later one by one level in a few
-        // pixels, whatever is opened between: drawn once more, so that the two below can be compared.
-        add("back/0-first-drawing", await list())
-        add("back/1-before", await list())
+        // M37-00d: the first two drawings of a list in a run differ from every later one by one level
+        // in a few pixels, with a page opened between or not: both are kept from the fourth on.
+        add("back/1-before", await list(), drawnBefore: 3)
         let back = await list()
         await back.openLensAndWait(mostUsed)
         note("back: on a page \(back.lensPage != nil)")
         back.closeLensPage()
-        add("back/2-after", back)
+        add("back/2-after", back, drawnBefore: 3)
 
         // M36-02: Cameras split by Stops down, and its share card.
         for (folder, model) in [("sample", await make("cameras", nil, nil)), ("invented", await makeLarge("cameras", nil, nil))] {

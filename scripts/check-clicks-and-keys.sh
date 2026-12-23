@@ -25,7 +25,8 @@ xcodebuild -project AlbumAster/AlbumAster.xcodeproj -scheme AlbumAster -configur
 app="$PWD/build/Build/Products/Debug/Album Aster.app"
 binary="$app/Contents/MacOS/Album Aster"
 parts=("$@")
-args=(-isolated -checkClicksAndKeys "${parts[@]}")
+# M37: the pair comes first, so macOS never asks whether to reopen the windows of a copy stopped before.
+args=(-ApplePersistenceIgnoreState YES -isolated -checkClicksAndKeys "${parts[@]}")
 
 if pgrep -f -- "-checkClicksAndKeys" >/dev/null; then print "FAIL: a check is already running"; exit 1; fi
 log=$(mktemp -t check-clicks)
@@ -62,7 +63,7 @@ grep -q "^FAIL" "$log" && exit 1
 
 # The custom accent set by the run above, after a relaunch on the same isolated settings.
 kept=$(mktemp -t check-accent)
-"$binary" -isolated -keepIsolated -checkAccentKept >/dev/null 2>"$kept" &
+"$binary" -ApplePersistenceIgnoreState YES -isolated -keepIsolated -checkAccentKept >/dev/null 2>"$kept" &
 pid=$!
 for _ in {1..60}; do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
 kill $pid 2>/dev/null

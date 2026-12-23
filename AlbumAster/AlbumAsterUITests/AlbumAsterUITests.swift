@@ -1,6 +1,13 @@
 import AppKit
 import XCTest
 
+extension XCTestCase {
+    /// First in every launch (M36-06, M37: in all of them): after a copy was stopped mid-run, macOS
+    /// asks whether to reopen its windows before the app shows any. The pair comes before
+    /// `-isolated`: after it, YES would be taken for a file to open, and no window would show.
+    static let cleanLaunch = ["-ApplePersistenceIgnoreState", "YES"]
+}
+
 extension XCUIElement {
     /// A button by its title, whatever its case: tile buttons are drawn in capitals.
     @MainActor func button(_ title: String) -> XCUIElement {
@@ -58,7 +65,7 @@ final class AlbumAsterUITests: XCTestCase {
     /// each be opened.
     @MainActor private static func launchedWithSources() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-isolated", "-addFixtureLightroom", "-addInventedFolder", "-addSample"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-addFixtureLightroom", "-addInventedFolder", "-addSample"]
         app.launch()
         let deadline = Date().addingTimeInterval(60)
         while Date() < deadline {
@@ -175,10 +182,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
 
     @MainActor private static func isolatedApp() -> XCUIApplication {
         let app = XCUIApplication()
-        // M36-06: after a copy was stopped mid-run, macOS asks whether to reopen its windows
-        // before the app shows any. The pair comes first: after `-isolated`, YES would be taken for
-        // a file to open, and no window would show.
-        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-isolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated"]
         return app
     }
 
@@ -205,7 +209,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// M23-02: left alone on the grid, the rescan opens the statistics when it ends.
     @MainActor func testRescanLightroom() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-addFixtureLightroom", "-slowLightroom"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-addFixtureLightroom", "-slowLightroom"]
         app.launch()
         let tile = rescannableLightroomTile()
         tile.button("Rescan").click()
@@ -224,7 +228,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// grid is showing again when it ends.
     @MainActor func testRescanDoesNotOpenAfterAnotherStatisticsScreen() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-addFixtureLightroom", "-slowLightroom", "-addSample"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-addFixtureLightroom", "-slowLightroom", "-addSample"]
         app.launch()
         let tile = rescannableLightroomTile()
         let sample = element("tile.sample")
@@ -381,7 +385,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(element("statistics.legend").waitForExistence(timeout: 5))
         app.terminate()
         app = XCUIApplication()
-        app.launchArguments = ["-isolated", "-keepIsolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-keepIsolated"]
         app.launch()
         let open = element("tile.sample").button("Open")
         XCTAssertTrue(open.waitForExistence(timeout: 10), "the sample is not kept")
@@ -429,7 +433,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(element("statistics.overTime").waitForExistence(timeout: 5))
         app.terminate()
         app = XCUIApplication()
-        app.launchArguments = ["-isolated", "-keepIsolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-keepIsolated"]
         app.launch()
         let open = element("tile.sample").button("Open")
         XCTAssertTrue(open.waitForExistence(timeout: 10), "the sample is not kept")
@@ -585,7 +589,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(waitFor { self.savedLabel() == "Saved views, 1" })
         app.terminate()
         app = XCUIApplication()
-        app.launchArguments = ["-isolated", "-keepIsolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-keepIsolated"]
         app.launch()
         let open = element("tile.sample").button("Open")
         XCTAssertTrue(open.waitForExistence(timeout: 10), "the sample is not kept")
@@ -724,7 +728,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// so and Remove split takes the split away.
     @MainActor func testNothingToSplitNote() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-addInventedFolder"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-addInventedFolder"]
         app.launch()
         // M11-01: the folder's first scan opens its statistics by itself.
         XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 30), "the folder's statistics did not open")
@@ -759,7 +763,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// `-slowSample` makes the sample take about eight seconds.
     @MainActor func testFirstScanFillsInLive() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-slowSample"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-slowSample"]
         app.launch()
         element("tile.trySample").click()
         let open = element("tile.sample").button("Open")
@@ -786,7 +790,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// read is removed again, and the window goes back to the sources.
     @MainActor func testCancelFirstScanFromStatistics() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-slowSample"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-slowSample"]
         app.launch()
         element("tile.trySample").click()
         let open = element("tile.sample").button("Open")
@@ -812,7 +816,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// opens nothing either: only the first scan's end does.
     @MainActor func testFirstScanOpensNothingWhileSettingsShow() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-slowSample"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-slowSample"]
         app.launch()
         element("tile.trySample").click()
         XCTAssertTrue(element("tile.sample").button("Cancel").waitForExistence(timeout: 10))
@@ -866,7 +870,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         // Relaunch on the same throwaway store and settings.
         app.terminate()
         app = XCUIApplication()
-        app.launchArguments = ["-isolated", "-keepIsolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-keepIsolated"]
         app.launch()
         let open = element("tile.sample").button("Open")
         XCTAssertTrue(open.waitForExistence(timeout: 10))
@@ -935,7 +939,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
 
     @MainActor func testFolderTileShowsPhotosAndTheSwitchRemovesThem() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-addSample", "-addInventedFolder"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-addSample", "-addInventedFolder"]
         app.launch()
         // M11-01: the sample's first scan opens its statistics by itself once the folder's
         // scan is done (M16-00: the first real run failed here); go back to the grid.
@@ -971,7 +975,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// own button does only that; arrows move a selection and Return opens it.
     @MainActor func testTileBodyOpensAndArrowsSelect() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-addSample", "-addInventedFolder"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-addSample", "-addInventedFolder"]
         app.launch()
         if app.buttons["back"].waitForExistence(timeout: 20) { app.buttons["back"].click() }
         let folder = element("tile.folder.1")
@@ -1018,7 +1022,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// is as left after a relaunch. On the large invented library (the sample folds no list).
     @MainActor func testSmallerItemsOpenCloseAndKeptAcrossRelaunch() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-addLargeInventedFolder"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-addLargeInventedFolder"]
         app.launch()
         func openCameras() {
             let open = element("tile.folder.1").button("Open")
@@ -1049,7 +1053,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app = XCUIApplication()
         // The invented folder has no saved bookmark, so a relaunch does not list it: it is added
         // again, as a new tile; the settings, with smallerOpen.cameras, are kept.
-        app.launchArguments = ["-isolated", "-keepIsolated", "-addLargeInventedFolder"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-keepIsolated", "-addLargeInventedFolder"]
         app.launch()
         openCameras()
         // An open list starts at its top, and a lazy list makes only the rows in view: scroll
@@ -1104,7 +1108,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// the list ending on the row, in view.
     @MainActor func testOpeningSmallerItemsShowsTheOpenedRowsAndClosingKeepsTheRow() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-addLargeInventedFolder"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-addLargeInventedFolder"]
         app.launch()
         let open = element("tile.folder.1").button("Open")
         XCTAssertTrue(open.waitForExistence(timeout: 180), "the invented library is not in")
@@ -1172,7 +1176,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// ticks are there after a relaunch, which opens on Mine.
     @MainActor func testMyGearTicksMineAndThePick() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-today", "2026-12-07"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-today", "2026-12-07"]
         app.launch()
         openSample("cameras")
         chooseInViewMenu("My gear")
@@ -1219,7 +1223,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertTrue(waitFor { self.gearRows() == 3 }, "Mine lists \(gearRows()) rows")
         app.terminate()
         app = XCUIApplication()
-        app.launchArguments = ["-isolated", "-keepIsolated", "-today", "2026-12-07"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-keepIsolated", "-today", "2026-12-07"]
         app.launch()
         let open = element("tile.sample").button("Open")
         XCTAssertTrue(open.waitForExistence(timeout: 10), "the sample is not kept")
@@ -1239,7 +1243,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// this run's isolated settings.
     @MainActor func testThePickIsMarkedAndMovesWithAnother() {
         app.terminate()
-        app.launchArguments = ["-isolated", "-today", "2026-12-07"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-today", "2026-12-07"]
         app.launch()
         openSample("cameras")
         chooseInViewMenu("My gear")
@@ -1361,6 +1365,84 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertFalse(app.buttons["lensPage.back"].waitForExistence(timeout: 2), "letting go of the handle over a row opened its page")
     }
 
+    /// M37-03: the keys alone. Tab reaches the rows; Return and Space open the one the keyboard is
+    /// on; Escape goes back, and the keyboard is on that row again: Return opens the same lens.
+    @MainActor func testLensPageByKeysAlone() {
+        openSample("lenses")
+        XCTAssertTrue(lensRow().waitForExistence(timeout: 5))
+        let back = app.buttons["lensPage.back"], name = element("lensPage.name")
+        // The range handles come before the rows; Return does nothing on them.
+        var tabs = 0
+        while !back.exists, tabs < 12 {
+            app.typeKey(.tab, modifierFlags: [])
+            app.typeKey(.return, modifierFlags: [])
+            tabs += 1
+            _ = back.waitForExistence(timeout: 1)
+        }
+        XCTAssertTrue(back.exists, "no row opened with Tab and Return")
+        let first = Self.text(name)
+        app.typeKey(.escape, modifierFlags: [])
+        listReturns("Escape")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "after Escape the keyboard is not on a row")
+        XCTAssertEqual(Self.text(name), first, "after Escape the keyboard is on another row")
+        app.typeKey(.escape, modifierFlags: [])
+        listReturns("the second Escape")
+        // The next row, with Space.
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "Space did not open the next row")
+        let second = Self.text(name)
+        XCTAssertNotEqual(second, first, "Tab did not move to the next row")
+        app.typeKey(.escape, modifierFlags: [])
+        listReturns("Escape from the next row")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(back.waitForExistence(timeout: 5) && Self.text(name) == second, "after Escape the keyboard is not on the row opened last")
+    }
+
+    /// M37-03: a row opened with a click gets the keyboard back too, and says what it is.
+    @MainActor func testALensRowOpenedWithAClickHasTheKeysAfterEscape() {
+        openSample("lenses")
+        XCTAssertTrue(lensRow().waitForExistence(timeout: 5))
+        XCTAssertNotNil(lensRow().label.range(of: #", [0-9,.]+ photos?, (less than )?[0-9]+ percent$"#, options: .regularExpression), "the row reads \"\(lensRow().label)\"")
+        lensRow().click()
+        pageOpens("a click")
+        app.typeKey(.escape, modifierFlags: [])
+        listReturns("Escape")
+        app.typeKey(.return, modifierFlags: [])
+        pageOpens("Return after Escape")
+    }
+
+    /// M37-04: Share image on a lens's page, by its button and by the menu: the sheet, a
+    /// 2400 × 1800 PNG, and Escape closes the sheet and not the page.
+    @MainActor func testShareImageOnALensPage() {
+        openSample("lenses")
+        XCTAssertTrue(lensRow().waitForExistence(timeout: 5))
+        lensRow().click()
+        pageOpens("a click")
+        let share = app.buttons["statistics.shareImage"], copy = app.buttons["share.copy"]
+        XCTAssertTrue(waitFor { share.exists && share.isEnabled }, "no Share image on the page")
+        share.click()
+        XCTAssertTrue(copy.waitForExistence(timeout: 10), "no sheet")
+        XCTAssertTrue(element("share.preview").exists && app.buttons["share.share"].exists, "no preview or no Share")
+        NSPasteboard.general.clearContents()
+        copy.click()
+        var size = CGSize.zero
+        XCTAssertTrue(waitFor {
+            guard let png = NSPasteboard.general.data(forType: .png), let image = NSBitmapImageRep(data: png) else { return false }
+            size = CGSize(width: image.pixelsWide, height: image.pixelsHigh)
+            return true
+        }, "no PNG on the clipboard")
+        XCTAssertEqual(size, CGSize(width: 2400, height: 1800))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "Escape did not close the sheet")
+        XCTAssertTrue(app.buttons["lensPage.back"].exists, "Escape closed the page with the sheet")
+        app.typeKey("s", modifierFlags: [.command, .shift])
+        XCTAssertTrue(copy.waitForExistence(timeout: 10), "Share Image… in the menu opened no sheet")
+        app.buttons["share.done"].click()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "Done did not close the sheet")
+    }
+
     @MainActor private func chooseInViewMenu(_ title: String) {
         app.menuBars.menuBarItems["View"].click()
         app.menuBars.menuItems[title].click()
@@ -1461,7 +1543,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// launch); the arrows walk the views as places; Command-4 opens the tab.
     @MainActor func testLensesTabAndItsViews() {
         app.terminate()
-        app.launchArguments = ["-isolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated"]
         app.launch()
         openSample("cameras")
         XCTAssertFalse(app.buttons["lensView.lenses"].exists, "a row of views on Cameras")
@@ -1514,7 +1596,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// stay inside the window: only the list scrolls.
     @MainActor func testLensesRowFitsAtTheMinimumWindow() {
         app.terminate()
-        app.launchArguments = ["-isolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated"]
         app.launch()
         openSample("cameras")
         shrinkToTheMinimumWindow()
@@ -1543,7 +1625,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// it came from, the lens kept from Apertures; and Lenses split by Stops down.
     @MainActor func testStopsDownLineMaximumAndSplit() {
         app.terminate()
-        app.launchArguments = ["-isolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated"]
         app.launch()
         element("tile.trySample").click()
         XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
@@ -1575,7 +1657,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// M32-03: one picked lens, shared by Focal lengths and Apertures; any other view clears it.
     @MainActor func testLensIsSharedByFocalLengthsAndApertures() {
         app.terminate()
-        app.launchArguments = ["-isolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated"]
         app.launch()
         element("tile.trySample").click()
         XCTAssertTrue(app.staticTexts["statistics.sampleNote"].waitForExistence(timeout: 20), "the sample's statistics did not open")
@@ -1630,7 +1712,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
 
         app.terminate()
         app = XCUIApplication()
-        app.launchArguments = ["-isolated", "-keepIsolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-keepIsolated"]
         app.launch()
         app.buttons["settings"].click()
         XCTAssertTrue(element("accent.Custom").waitForExistence(timeout: 5))
@@ -1771,7 +1853,7 @@ final class AlbumAsterDistributionUITests: XCTestCase {
     @MainActor func testAboutNamesTheDistribution() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-isolated"]
+        app.launchArguments = Self.cleanLaunch + ["-isolated"]
         app.launch()
         defer { app.terminate() }
 

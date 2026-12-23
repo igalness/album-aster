@@ -24,11 +24,14 @@ enum ScreenRenderer {
         var accent: AccentColors?
         /// Pixels per point: twice, as on a Retina screen, unless a screen needs its own (the share card's 2.5).
         var scale: CGFloat = 2
+        /// Drawn this many times and thrown away first: for a pair to be compared (M37-00d).
+        var drawnBefore = 0
     }
 
     /// Writes each screen to standard output as a PNG at `scale` times its point size.
     static func render(_ screens: [Screen], accent: AccentColors) throws {
         for screen in screens {
+            for _ in 0..<screen.drawnBefore { _ = OffscreenRenderer.cgImage(screen.view, size: screen.size, scale: screen.scale, accent: screen.accent ?? accent) }
             // M16-02: the renderer itself is in the release app too, for the share image.
             guard let png = OffscreenRenderer.png(screen.view, size: screen.size, scale: screen.scale,
                                                   accent: screen.accent ?? accent) else { throw RenderError.noImage(screen.name) }

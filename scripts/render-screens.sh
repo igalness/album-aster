@@ -3,6 +3,9 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m37" it renders a zoom's, a prime's and a phone lens's pages and the lens
+# cards (1.6.0), from in-memory stores only.
+#
 # With "m36" it renders the lens page (1.6.0), from in-memory stores only (the
 # sample, the large invented store and invented crowded lenses), at 2880 x 1800
 # and at the minimum window: the page of a zoom, a prime, a phone's lens, the
@@ -125,7 +128,7 @@ out=${1:-../pm/m2-screens}
 mkdir -p "$out"
 xcodebuild -project AlbumAster/AlbumAster.xcodeproj -scheme AlbumAster -configuration Debug -derivedDataPath build build \
   | grep -E " error:|BUILD (SUCCEEDED|FAILED)"
-"build/Build/Products/Debug/Album Aster.app/Contents/MacOS/Album Aster" -isolated -renderScreens ${2:-} 2>"${RENDER_LOG:-/dev/null}" | python3 -c '
+"build/Build/Products/Debug/Album Aster.app/Contents/MacOS/Album Aster" -ApplePersistenceIgnoreState YES -isolated -renderScreens ${2:-} 2>"${RENDER_LOG:-/dev/null}" | python3 -c '
 import base64, os, sys
 out, count = sys.argv[1], 0
 for line in sys.stdin:

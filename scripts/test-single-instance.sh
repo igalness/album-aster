@@ -24,7 +24,8 @@ binary="$app/Contents/MacOS/Album Aster"
 
 running() { pgrep -x "Album Aster" || true; }
 ours() { pgrep -f -- "-singleInstanceCheck" || true; }
-start() { open -n "$app" --args -isolated -singleInstanceCheck; }
+# M37: the pair comes first, so macOS never asks whether to reopen the windows of a copy stopped before.
+start() { open -n "$app" --args -ApplePersistenceIgnoreState YES -isolated -singleInstanceCheck; }
 front_pid() { lsappinfo info -only pid "$(lsappinfo front)" | sed -E 's/.*=//'; }
 stop_all() { for pid in $(ours); do kill "$pid" 2>/dev/null || true; done; for _ in {1..50}; do [[ -z $(ours) ]] && return; sleep 0.1; done; }
 fail() { print "FAIL: $1"; stop_all; exit 1; }

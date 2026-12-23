@@ -117,10 +117,51 @@ enum InteractionTiming {
             return "profile loop done"
         }
 
+        func result() -> String {
+            (["| Action | Whole | Model | Count | Layout | Draw |", "|---|---|---|---|---|---|"] + lines + probes).joined(separator: "\n")
+        }
         // A range drag's tick, two years wide, moving by a month; and the release of the drag.
         model.place = .statistic(statistic("lenses"))
         _ = await waitUntil { model.summary(for: model.selected) != nil }
         guard let end = model.histogram.end else { return "no dated photos" }
+        // M36-04: a lens's page: opened from a row of the list, back, and a drag's tick on it. The
+        // most used lens, and the most used with a camera (a zoom, or a prime).
+        func timeLensPages() async {
+            model.place = .statistic(statistic("lenses"))
+            _ = await waitUntil(shown("lenses"))
+            let rows = model.summary(for: model.selected)?.listRows.filter { !$0.isOther }.map(\.key) ?? []
+            for (name, lens) in [("the most used lens", rows.first), ("the most used camera lens", rows.first { !CleanUp.isDeviceLens($0) })] {
+                guard let lens else { continue }
+                var opens: [Parts?] = [], backs: [Parts?] = [], pageTicks: [Parts?] = []
+                for _ in 0..<runs {
+                    opens.append(await time({ model.openLens(lens) }, settled: { model.lensPage?.lens == lens }))
+                    backs.append(await time({ model.closeLensPage() }, settled: { model.lensPage == nil }))
+                }
+                await model.openLensAndWait(lens)
+                for step in 0..<runs {
+                    let range = DateRange(first: end.advanced(by: -(35 - step)), last: end.advanced(by: -12))
+                    pageTicks.append(await time({ model.setRange(range, final: false) }, settled: { model.lensPage?.range == model.dateRange }))
+                }
+                model.setRange(nil, final: true)
+                _ = await waitUntil { !model.timingLoadRunning && model.lensPage?.range == nil }
+                report("a lens's page, opened (\(name))", opens)
+                report("a lens's page, Back (\(name))", backs)
+                report("a lens's page, one tick of a range drag (\(name))", pageTicks)
+                model.closeLensPage()
+            }
+            guard let lens = rows.first(where: { !CleanUp.isDeviceLens($0) }) else { return }
+            await probed("a lens's page, opened", { model.openLens(lens) }, settled: { model.lensPage != nil })
+            let range = DateRange(first: end.advanced(by: -35), last: end.advanced(by: -12))
+            await probed("a tick on a lens's page", { model.setRange(range, final: false) }, settled: { model.lensPage?.range == model.dateRange })
+            await probed("a lens's page, Back", { model.closeLensPage() }, settled: { model.lensPage == nil })
+            model.setRange(nil, final: true)
+            _ = await waitUntil { !model.timingLoadRunning }
+        }
+        // `-timeOnly page`: a lens's page alone.
+        if UserDefaults.standard.string(forKey: "timeOnly") == "page" {
+            await timeLensPages()
+            return result()
+        }
         var ticks: [Parts?] = [], releases: [Parts?] = []
         for step in 0..<runs {
             let range = DateRange(first: end.advanced(by: -(35 - step)), last: end.advanced(by: -12))
@@ -171,6 +212,8 @@ enum InteractionTiming {
         await probed("a split", { model.setSplit(split, for: model.selected) }, settled: { model.splitSummary(for: model.selected) != nil })
         model.setSplit(nil, for: model.selected)
 
+        await timeLensPages()
+
         // Opening My gear, from Cameras.
         var gear: [Parts?] = []
         for _ in 0..<runs {
@@ -179,7 +222,7 @@ enum InteractionTiming {
             _ = await waitUntil(shown("cameras"))
         }
         report("My gear, opened", gear)
-        return (["| Action | Whole | Model | Count | Layout | Draw |", "|---|---|---|---|---|---|"] + lines + probes).joined(separator: "\n")
+        return result()
     }
 
     nonisolated static func ms(_ duration: Duration) -> String {

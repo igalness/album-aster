@@ -22,6 +22,8 @@ final class StatisticsModel {
         // While results grow, a statistic is counted afresh when it is picked.
         didSet {
             guard selected != oldValue else { return }
+            // M36-04: another view leaves a lens's page; Lenses comes back to its list.
+            dropLensPage()
             // M32-03: the picked lens is shared by the views with the lens picker; any other clears it.
             if !selected.hasLensPicker, filters.lens != nil { lens = nil }
             // M32-02: tab 04 opens on the view used last.
@@ -48,6 +50,8 @@ final class StatisticsModel {
     var place: StripPlace {
         get { showsGear ? .gear : .statistic(selected) }
         set {
+            // M36-04: choosing a view, Lenses itself too, leaves a lens's page.
+            closeLensPage()
             switch newValue {
             case .gear:
                 // M32-03: another tab clears the picked lens.
@@ -66,6 +70,8 @@ final class StatisticsModel {
     /// M32-02: opens a tab of the strip (a click on it, or Command-1 to Command-7). 04 Lenses
     /// opens on the view used last, Lenses on a first launch; already on it, it stays on its view.
     func open(_ tab: StripTab) {
+        // M36-04: from a lens's page, the tab it is on goes back to the list.
+        if tab == self.tab { closeLensPage() }
         guard tab != self.tab || !tab.hasViews else { return }
         place = tab.hasViews ? lastLensView : tab.places[0]
     }
@@ -433,7 +439,8 @@ final class StatisticsModel {
     var isOnScreen = false {
         didSet {
             guard isOnScreen != oldValue else { return }
-            if isOnScreen { countAhead() } else { discardAhead() }
+            // M36-04: the screen never comes back on a lens's page.
+            if isOnScreen { countAhead() } else { discardAhead(); closeLensPage() }
         }
     }
     /// Off to time the plain chart without counting ahead.
@@ -496,6 +503,7 @@ final class StatisticsModel {
         // M29-03: My gear, counted once for the sources (its range and statistic play no part),
         // so the tab draws at once.
         if !groups.isEmpty { gear.countAhead(filters: filters) }
+        if selected.id == "lenses" { countKnownLensesAhead() }
         guard aheadTask == nil else { return }
         let statistic = selected
         guard groups[statistic.id] != nil, countedBy[statistic.id] != nil, !staleForRange.contains(statistic.id) else { return }
@@ -607,7 +615,11 @@ final class StatisticsModel {
     private var rangeGeneration = 0
     /// Set by the window while a scan that feeds this view is still running.
     var scanInProgress = false {
-        didSet { if scanInProgress != oldValue { scanInProgress ? discardAhead() : countAhead() } }
+        didSet {
+            guard scanInProgress != oldValue else { return }
+            forgetKnownLenses()
+            scanInProgress ? discardAhead() : countAhead()
+        }
     }
     /// Set by the window while this view's results are still growing (a first
     /// scan, or Apple Photos pass two): the photo count reads "so far" (M10-01).
@@ -763,7 +775,7 @@ final class StatisticsModel {
         filters.sourceIds = ids
         // M28-04: a scan or a source changed what My gear counts. M29-03: what it shows stays
         // until it is counted again, ahead at the end of this load or on opening the tab.
-        if !rangeOnly { gear.sourcesChanged() }
+        if !rangeOnly { gear.sourcesChanged(); forgetKnownLenses() }
         let filters = filters, chosen = chosenRange
         let first = selected
         let firstSplit = split(for: first), splits = chosenSplits
@@ -922,6 +934,8 @@ final class StatisticsModel {
         }
         fullLoadRunning = false
         countAhead()
+        // M36-04: a scan or a source changed what the page showing counts.
+        if !rangeOnly || lensPage?.range != self.filters.dateRange { await recountLensPage() }
         // M23-05: Over time chosen while this load counted.
         await countOverTimeIfNeeded()
     }
@@ -1006,7 +1020,11 @@ final class StatisticsModel {
             // M14-05: remembered for this source, open ends as open.
             chosenRange = range
             rangeMemory.save(range, for: sourceId)
-            Task { await load(rangeOnly: true) }
+            Task {
+                // M36-04: a lens's page first, as it is what shows; then everything else.
+                if lensPage != nil { await recountLensPage(rangeOnly: !scanInProgress) }
+                await load(rangeOnly: true)
+            }
             return
         }
         switch rangeThrottle.changed(at: .now) {
@@ -1039,6 +1057,9 @@ final class StatisticsModel {
     /// nothing changes colour mid-drag (M20-00c); otherwise the order is counted too.
     private func recountForRange(keepOrder: Bool) async {
         guard !groups.isEmpty else { return }
+        // M36-04: on a lens's page a tick counts the page alone. The list under it is counted when
+        // the handle is let go, or when Back shows it.
+        if lensPage != nil { return await recountLensPage(rangeOnly: !scanInProgress) }
         let mine = serial
         liveSerial += 1
         let myLive = liveSerial
@@ -1481,6 +1502,7 @@ final class StatisticsModel {
     func refreshLive() async {
         guard !groups.isEmpty else { return await load() }
         discardAhead()
+        forgetKnownLenses()
         let mine = serial
         liveSerial += 1
         let myLive = liveSerial
@@ -1524,6 +1546,7 @@ final class StatisticsModel {
         }
         // M29-03: My gear showing refreshes the way lists do: new numbers, no row moving.
         if showsGear { await gear.refresh(filters: self.filters) }
+        await recountLensPage()
     }
 
     private struct Refreshed: Sendable {
@@ -1670,6 +1693,93 @@ final class StatisticsModel {
     /// The statistic showing has a "Smaller items" row in its list (View › Show Smaller Items).
     var hasSmallerItems: Bool { summary(for: selected)?.smallerRow != nil }
 
+    // MARK: a lens's page (M36-04)
+
+    /// The page of the lens opened from a row of the Lenses list, over the list; `nil` shows the
+    /// list. Set only once it is counted, so there is never a blank one. Not remembered: the app
+    /// never starts on a page.
+    private(set) var lensPage: LensPage?
+    /// Bumped at every count of a page and at every way off one, so only the newest lands.
+    /// What the page adds up for a range, while it shows.
+    @ObservationIgnored private var lensPhotos: LensPhotos?
+    @ObservationIgnored private var lensPageSerial = 0
+    /// The sources' lenses, counted ahead while the Lenses list shows: the same for every page.
+    @ObservationIgnored private var knownLenses: KnownLenses?
+    @ObservationIgnored private var knownLensesSerial = 0
+    @ObservationIgnored private var lensPageCount: Task<(LensPhotos, LensPage)?, Never>?
+
+    /// Opens the page of `lens` (a row of the Lenses list): the list stays until it is counted.
+    func openLens(_ lens: String) {
+        guard selected.id == "lenses", !showsGear, lensPage == nil,
+              groups[selected.id]?.contains(where: { !$0.isUnknown && $0.key == lens }) == true else { return }
+        Task { await countLensPage(lens) }
+    }
+
+    /// Back to the list, which is as it was left. Its counts follow where the range moved
+    /// meanwhile and they have not been made yet.
+    func closeLensPage() {
+        dropLensPage()
+        if staleForRange.contains(selected.id), !dragging { Task { await recountForRange(keepOrder: false) } }
+    }
+
+    private func dropLensPage() {
+        lensPageSerial += 1
+        lensPageCount?.cancel()
+        lensPageCount = nil
+        lensPhotos = nil
+        if lensPage != nil { lensPage = nil }
+    }
+
+    /// - Parameter rangeOnly: nothing but the range changed.
+    private func recountLensPage(rangeOnly: Bool = false) async {
+        if let lens = lensPage?.lens { await countLensPage(lens, reuse: rangeOnly) }
+    }
+
+    private func countKnownLensesAhead() {
+        guard knownLenses?.covers(filters) != true else { return }
+        let store = store, filters = filters, mine = knownLensesSerial
+        Task { [weak self] in
+            let counted = await Task.detached(priority: .background) { try? Statistics(store: store).knownLenses(filters: filters) }.value
+            guard let self, mine == knownLensesSerial, let counted else { return }
+            knownLenses = counted
+        }
+    }
+
+    /// The photos changed, or are changing.
+    private func forgetKnownLenses() {
+        knownLensesSerial += 1
+        knownLenses = nil
+    }
+
+    /// Counts the page of `lens` in one pass off the main thread, for the filters as they are now.
+    private func countLensPage(_ lens: String, reuse: Bool = false) async {
+        lensPageSerial += 1
+        let mine = lensPageSerial
+        lensPageCount?.cancel()
+        let store = store, filters = filters, histogram = histogram, photoCount = photoCount
+        // A tick adds up the photos already counted; the store is asked when they may have changed.
+        let held = reuse ? lensPhotos.flatMap { $0.covers(lens, filters) ? $0 : nil } : nil
+        let known = knownLenses.flatMap { $0.covers(filters) ? $0 : nil }
+        let count = Task.detached(priority: .userInitiated) { () -> (LensPhotos, LensPage)? in
+            guard let photos = try? held ?? Statistics(store: store).lensPhotos(lens, filters: filters, known: known) else { return nil }
+            return (photos, photos.page(range: filters.dateRange, track: histogram))
+        }
+        lensPageCount = count
+        guard let (photos, page) = await count.value, mine == lensPageSerial else { return }
+        lensPhotos = photos
+        // The range or the sources moved meanwhile: counted once more.
+        guard filters == self.filters else { return await countLensPage(lens, reuse: reuse) }
+        // Any hover ends with the list; the highlight would still be there on Back.
+        hoveredKey = nil
+        hoveredSegment = nil
+        lensPage = page
+        // The band's label and count change with the page, as with a chart (M15-00).
+        if countedRange != filters.dateRange {
+            rangeCount = filters.dateRange.map(histogram.photos(in:)) ?? photoCount
+            countedRange = filters.dateRange
+        }
+    }
+
     // MARK: saved views (M25-02)
 
     /// The saved views in this screen's settings, the same list on every source's screen (M25-03).
@@ -1691,8 +1801,9 @@ final class StatisticsModel {
     /// is; a lens this source does not have opens Focal lengths with all lenses.
     func apply(_ view: SavedView) {
         guard let statistic = Statistic.standard.first(where: { $0.id == view.statistic }) else { return }
-        // M28-04: opened from My gear, it goes to its statistic as usual.
+        // M28-04: opened from My gear, it goes to its statistic as usual. M36-04: and from a lens's page.
         showsGear = false
+        closeLensPage()
         selected = statistic
         if statistic.hasLensPicker {
             lens = view.lens.flatMap { lens in lenses.contains { $0.key == lens } ? lens : nil }
@@ -1807,6 +1918,13 @@ final class StatisticsModel {
 
 #if DEBUG
 extension StatisticsModel {
+    /// M36-04: opens a lens's page and waits for it, for the renders and checks.
+    func openLensAndWait(_ lens: String) async {
+        openLens(lens)
+        let limit = ContinuousClock.now + .seconds(10)
+        while lensPage?.lens != lens, ContinuousClock.now < limit { try? await Task.sleep(for: .milliseconds(1)) }
+    }
+
     /// M34-01: a full or range-only load is running (for the interaction timing).
     var timingLoadRunning: Bool { fullLoadRunning }
 }

@@ -1,0 +1,157 @@
+import GRDB
+
+// M36-04: what a lens's page counts, asked of the store once per lens and added up for any range.
+
+/// The photos of one lens, counted by the month they were taken in and by each thing its page
+/// shows, by the views' own keys (`Dimension`). A range's counts are sums of it, so while a range
+/// is dragged the store is not asked again. For one set of sources; a write makes it out of date.
+public struct LensPhotos: Sendable {
+    public let lens: String
+    let months: ByMonth, cameras: ByMonth, focalLengths: ByMonth, apertures: ByMonth
+    /// Stops down; `nil` where the lens has no known maximum.
+    let stops: ByMonth?
+    let widest: WidestAperture?
+    let kind: LensKind
+    let known: KnownLenses
+
+    /// Whether it still answers for `filters`, whatever their range.
+    public func covers(_ lens: String, _ filters: FilterSet) -> Bool {
+        lens == self.lens && known.covers(filters)
+    }
+
+    /// One dimension's counts by month.
+    struct ByMonth: Sendable {
+        struct Cell: Sendable {
+            /// `capture_month` as stored; `nil` for a photo without a date.
+            let month: String?
+            let key: String
+            let count: Int
+        }
+        let dimension: Dimension
+        let cells: [Cell]
+
+        /// `Statistics.groupedCounts` for the dimension with this range: the same groups in the
+        /// same order.
+        func groups(in range: DateRange?) -> [GroupCount] {
+            let bounds = range?.condition().arguments
+            var counts: [String: Int] = [:]
+            for cell in cells {
+                if let bounds {
+                    guard let month = cell.month, month >= bounds[0], month <= bounds[1] else { continue }
+                }
+                counts[cell.key, default: 0] += cell.count
+            }
+            let groups = counts.map { (GroupCount(key: $0.key, value: Double($0.value), isUnknown: $0.key == dimension.unknownKey)) }
+            return Statistics.fixedOrder(groups.sorted(by: comesFirst), dimension)
+        }
+
+        /// The order the grouped query asks SQLite for: the unknown group last, then the
+        /// dimension's order, equals by key (SQLite compares text byte by byte).
+        private func comesFirst(_ a: GroupCount, _ b: GroupCount) -> Bool {
+            if a.isUnknown != b.isUnknown { return b.isUnknown }
+            switch dimension.ordering {
+            case .countDescending where a.value != b.value: return a.value > b.value
+            case .numericAscending:
+                let first = Double(a.key) ?? 0, second = Double(b.key) ?? 0
+                if first != second { return first < second }
+            default: break
+            }
+            return a.key.utf8.lexicographicallyPrecedes(b.key.utf8)
+        }
+    }
+}
+
+/// The lenses of a set of sources: the names the files give each, and how many photos a month
+/// name one. The same for every lens's page, so it is counted once, ahead of the first.
+public struct KnownLenses: Sendable {
+    /// The sources and kinds it was counted for.
+    let filters: FilterSet
+    /// By clean name, the names as found.
+    let names: [String: [String]]
+    let months: LensPhotos.ByMonth
+
+    /// Whether it still answers for `filters`, whatever their range and lens.
+    public func covers(_ filters: FilterSet) -> Bool {
+        filters.sourceIds == self.filters.sourceIds && filters.mediaKinds == self.filters.mediaKinds
+    }
+}
+
+// Two queries of the page's own. With a lens in the filters, the views' count cleans the lens name
+// of every photo in the store, about 50 ms on 88,000 photos, and a page would do that for each of
+// its counts and each tick of a range drag. Here each distinct name is cleaned once and the lens's
+// photos are picked out once; the keys are the dimensions' own expressions. Both read the whole
+// table in its own order: going through the month index row by row takes half as long again.
+extension Statistics {
+    /// Counts the lenses of `filters`' sources; their range and lens are not used.
+    public func knownLenses(filters: FilterSet) throws -> KnownLenses {
+        let (conditions, arguments) = sqlConditions(filters, [.sources, .mediaKinds])
+        let rows = try store.writer.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT m.lens AS lens, m.capture_month AS month, COUNT(*) AS n FROM media_item m NOT INDEXED
+                WHERE \((conditions + ["m.lens IS NOT NULL"]).joined(separator: " AND ")) GROUP BY lens, month
+                """, arguments: StatementArguments(arguments))
+        }
+        var names: [String: [String]] = [:], cells: [LensPhotos.ByMonth.Cell] = []
+        // The rows come lens by lens.
+        var last: (name: String, clean: String?)?
+        for row in rows {
+            let name: String = row["lens"]
+            if last?.name != name {
+                last = (name, CleanUpFunctions.lensName(name))
+                if let clean = last?.clean { names[clean, default: []].append(name) }
+            }
+            if last?.clean != nil { cells.append(.init(month: row["month"], key: "known", count: row["n"])) }
+        }
+        return KnownLenses(filters: FilterSet(sourceIds: filters.sourceIds, mediaKinds: filters.mediaKinds), names: names,
+                           months: LensPhotos.ByMonth(dimension: .lensName, cells: cells))
+    }
+
+    /// Counts the photos of `lens` for the sources of `filters`; their range is not used. Stops
+    /// between queries when its task is cancelled.
+    ///
+    /// - Parameter known: the same sources' lenses, where they have been counted already.
+    public func lensPhotos(_ lens: String, filters: FilterSet, known: KnownLenses? = nil) throws -> LensPhotos {
+        let known = try known ?? knownLenses(filters: filters)
+        try Task.checkCancellation()
+        let isPhone = CleanUp.isDeviceLens(lens)
+        var widest: WidestAperture?
+        if !isPhone {
+            let samples = Set(try store.sources().filter { $0.kind == SampleSource.kind }.map(\.id))
+            let isSample = filters.sourceIds.map { !$0.isEmpty && $0.isSubset(of: samples) } ?? false
+            widest = try store.maximums.ensure(store).summary(scope: isSample ? .sample : .library, lens: lens)
+                .map { WidestAperture(widest: $0.widest, narrowest: $0.narrowest, origin: $0.origin) }
+        }
+        func dimension(_ id: String) -> Dimension { Statistic.standard.first { $0.id == id }!.dimension(lens: lens) }
+        let dimensions = [.month, .camera, dimension("focalLengths"), dimension("apertures")] + (widest == nil ? [] : [dimension("stopsDown")])
+        let (conditions, conditionArguments) = sqlConditions(filters, [.sources, .mediaKinds])
+
+        let names = known.names[lens] ?? []
+        var arguments = StatementArguments(conditionArguments) + StatementArguments(names)
+        let parts = dimensions.enumerated().map { index, dimension in
+            arguments += [dimension.unknownKey]
+            let inclusion = dimension.inclusion.map { "WHERE (\($0))" } ?? ""
+            return """
+                SELECT \(index) AS part, m.capture_month AS month, COALESCE(\(dimension.keyExpression), ?) AS key, COUNT(*) AS n
+                FROM lens_photos m \(inclusion) GROUP BY month, key
+                """
+        }
+        let sql = """
+            WITH lens_photos AS MATERIALIZED (
+                SELECT * FROM media_item m NOT INDEXED
+                WHERE \((conditions + ["m.lens IN (\(databaseQuestionMarks(count: names.count)))"]).joined(separator: " AND ")))
+            \(parts.joined(separator: "\nUNION ALL\n"))
+            """
+        var cells = Array(repeating: [LensPhotos.ByMonth.Cell](), count: dimensions.count)
+        for row in try store.writer.read({ db in try Row.fetchAll(db, sql: sql, arguments: arguments) }) {
+            cells[row["part"]].append(.init(month: row["month"], key: row["key"], count: row["n"]))
+        }
+        let counted = zip(dimensions, cells).map { LensPhotos.ByMonth(dimension: $0, cells: $1) }
+
+        // A phone's or tablet's own lens; a prime when its name gives one focal length, or one
+        // holds every photo it has; else a zoom. Its kind is its own, not the range's.
+        let lengths = Set(counted[2].cells.map(\.key)).subtracting([counted[2].dimension.unknownKey]).count
+        let kind: LensKind = isPhone ? .phone : CleanUp.focalLength(fromLensName: lens) != nil || lengths == 1 ? .prime : .zoom
+        return LensPhotos(lens: lens, months: counted[0], cameras: counted[1], focalLengths: counted[2], apertures: counted[3],
+                          stops: widest == nil ? nil : counted[4], widest: widest, kind: kind, known: known)
+    }
+}

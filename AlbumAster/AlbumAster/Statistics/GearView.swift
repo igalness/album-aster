@@ -341,9 +341,9 @@ struct PickFit: Hashable {
     #endif
 }
 
-/// The pick's name in the display type. Uncut, it says it does not fit (an endless height) when
+/// The pick's name in the display type (M36-04: and a lens page's). Uncut, it says it does not fit (an endless height) when
 /// it takes more than two lines at the width offered, so `ViewThatFits` passes over that step.
-private struct PickName: View {
+struct PickName: View {
     let text: String
     let size: CGFloat
     let cut: Bool
@@ -362,7 +362,7 @@ private struct PickName: View {
 
 /// Lays out its one view as it is, but measures it as endlessly tall when, at the width offered,
 /// it is more than two of its own lines tall.
-private struct AtMostTwoLines: Layout {
+struct AtMostTwoLines: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let text = subviews.first else { return .zero }
         let line = text.sizeThatFits(.unspecified).height

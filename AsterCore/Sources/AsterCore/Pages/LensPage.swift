@@ -2,8 +2,8 @@ import Foundation
 
 // M36-03: the page of one lens (1.6.0). `LensPage` is what the screen draws for one lens and one
 // date range; inside it, `ItemPage` holds the parts a page of any one item has, so that a camera
-// page can follow with the same parts. Everything comes from counts the store already answers,
-// with the lens in the `FilterSet`: no query of its own.
+// page can follow with the same parts. Everything comes from the counts the views use, with the
+// same keys, asked together of the lens's photos (`LensPhotos`).
 
 /// One of a page's small charts: its bars in the chart's order.
 public struct PageCount: Sendable, Hashable {
@@ -123,75 +123,41 @@ public struct LensPage: Sendable, Hashable {
 
 extension Statistics {
     /// The page of `lens` for the sources and the range of `filters`; `track` is the range's
-    /// track. Stops between counts when its task is cancelled.
-    ///
-    /// - Parameter known: the range's photos with a known lens, where the caller has counted
-    ///   Lenses for the same filters; counted here otherwise.
-    public func lensPage(_ lens: String, filters: FilterSet, track: MonthHistogram, today: Day = .today(), known: Int? = nil) throws -> LensPage {
-        func statistic(_ id: String) -> Statistic { Statistic.standard.first { $0.id == id }! }
-        var picked = filters
-        picked.lens = lens
-        var ever = picked
-        ever.dateRange = nil
+    /// track.
+    public func lensPage(_ lens: String, filters: FilterSet, track: MonthHistogram, today: Day = .today()) throws -> LensPage {
+        try lensPhotos(lens, filters: filters).page(range: filters.dateRange, track: track, today: today)
+    }
+}
 
-        // Years, months, and first and last use, all from one count of the lens's months.
-        let months = try groupedCounts(.month, filters: ever)
-        let range = filters.dateRange
+extension LensPhotos {
+    /// The lens's page for a range on `track`.
+    public func page(range: DateRange?, track: MonthHistogram, today: Day = .today()) -> LensPage {
+        func statistic(_ id: String) -> Statistic { Statistic.standard.first { $0.id == id }! }
+        // Years, months, and first and last use, all from the lens's months.
         let byMonth = range?.showsMonths(in: track) ?? false
         let years = byMonth ? statistic("years").byMonth() : statistic("years")
         let axis = track.start.flatMap { start in range.map { TimeAxis(start: start, months: byMonth ? $0.resolved(in: track) : nil) } }
-        let timeline = StatisticSummary(groups: Self.timeline(months, in: range, byMonth: byMonth), statistic: years, chart: .bar, timeAxis: axis)
-        let used = months.filter { !$0.isUnknown }.compactMap { Month(key: $0.key) }
+        let timeline = StatisticSummary(groups: Self.timeline(months.groups(in: range), byMonth: byMonth), statistic: years, chart: .bar, timeAxis: axis)
+        let used = months.groups(in: nil).filter { !$0.isUnknown }.compactMap { Month(key: $0.key) }
             .filter { $0 <= Month(year: today.year, month: today.month) }
-
-        try Task.checkCancellation()
-        let cameras = try groupedCounts(.camera, filters: picked)
-        try Task.checkCancellation()
-        let focals = try groupedCounts(.focalLength, filters: picked)
-        try Task.checkCancellation()
-        func summary(_ id: String, _ groups: [GroupCount]? = nil) throws -> PageCount {
-            let statistic = statistic(id), dimension = statistic.dimension(lens: lens)
-            return PageCount(StatisticSummary(groups: try groups ?? groupedCounts(dimension, filters: picked),
-                                              statistic: statistic.withDimension(dimension), chart: .bar))
+        func summary(_ id: String, _ counted: ByMonth) -> PageCount {
+            PageCount(StatisticSummary(groups: counted.groups(in: range), statistic: statistic(id).withDimension(counted.dimension), chart: .bar))
         }
-        let apertures = try summary("apertures")
-        try Task.checkCancellation()
-
-        let kind = try lensKind(lens, focals: focals, ever: range == nil ? nil : ever)
-        var widest: WidestAperture?, stopsLeft: Int?
-        if kind != .phone {
-            let samples = Set(try store.sources().filter { $0.kind == SampleSource.kind }.map(\.id))
-            let isSample = filters.sourceIds.map { !$0.isEmpty && $0.isSubset(of: samples) } ?? false
-            widest = try store.maximums.ensure(store).summary(scope: isSample ? .sample : .library, lens: lens)
-                .map { WidestAperture(widest: $0.widest, narrowest: $0.narrowest, origin: $0.origin) }
-            if widest != nil { stopsLeft = StopsDown.foldHighISO(try groupedCounts(.stopsDownAllCameras, filters: picked)).onTheTable }
-        }
-        try Task.checkCancellation()
-        var everyLens = filters
-        everyLens.lens = nil
-        let named = try known ?? groupedCounts(.lensName, filters: everyLens).filter { !$0.isUnknown }.reduce(0) { $0 + Int($1.value) }
-
         return LensPage(lens: lens, range: range, kind: kind, item: ItemPage(
             key: lens, label: statistic("lenses").label(for: lens),
-            photos: timeline.total + timeline.unknown, known: named,
+            photos: timeline.total + timeline.unknown, known: known.months.groups(in: range).reduce(0) { $0 + Int($1.value) },
             firstUsed: used.min(), lastUsed: used.max(),
             timeline: PageCount(timeline), byMonth: byMonth,
-            companions: PageCount(largest: cameras, keep: LensPage.cameras, others: "Others", statistic: statistic("cameras")),
-            focalLengths: try summary("focalLengths", focals), apertures: apertures,
-            widest: widest, stopsLeft: stopsLeft))
+            companions: PageCount(largest: cameras.groups(in: range), keep: LensPage.cameras, others: "Others", statistic: statistic("cameras")),
+            focalLengths: summary("focalLengths", focalLengths), apertures: summary("apertures", apertures),
+            widest: widest, stopsLeft: stops.map { StopsDown.foldHighISO($0.groups(in: range)).onTheTable }))
     }
 
-    /// Counts by month as Years' groups for `range`: its months, added up by year unless
-    /// `byMonth`. Undated photos are outside every range.
-    private static func timeline(_ months: [GroupCount], in range: DateRange?, byMonth: Bool) -> [GroupCount] {
-        var kept = months
-        if let range {
-            let bounds = range.condition().arguments
-            kept = months.filter { !$0.isUnknown && $0.key >= bounds[0] && $0.key <= bounds[1] }
-        }
-        guard !byMonth else { return kept }
+    /// Counts by month as Years' groups: added up by year, unless `byMonth`.
+    private static func timeline(_ months: [GroupCount], byMonth: Bool) -> [GroupCount] {
+        guard !byMonth else { return months }
         var groups: [GroupCount] = []
-        for month in kept {
+        for month in months {
             let key = month.isUnknown ? month.key : String(month.key.prefix(4))
             if let last = groups.last, last.key == key {
                 groups[groups.count - 1] = GroupCount(key: key, value: last.value + month.value, isUnknown: month.isUnknown)
@@ -200,17 +166,6 @@ extension Statistics {
             }
         }
         return groups
-    }
-
-    /// The spec's rules: a phone's or tablet's own lens; a prime when its name gives one focal
-    /// length, or one holds every photo it has; else a zoom. A lens's kind is its own, not the
-    /// range's: where the range holds one focal length at most, all its photos are asked (`ever`).
-    private func lensKind(_ lens: String, focals: [GroupCount], ever: FilterSet?) throws -> LensKind {
-        if CleanUp.isDeviceLens(lens) { return .phone }
-        if CleanUp.focalLength(fromLensName: lens) != nil { return .prime }
-        var lengths = focals.filter { !$0.isUnknown }.count
-        if lengths <= 1, let ever { lengths = try groupedCounts(.focalLength, filters: ever).filter { !$0.isUnknown }.count }
-        return lengths == 1 ? .prime : .zoom
     }
 }
 

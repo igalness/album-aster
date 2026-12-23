@@ -66,7 +66,7 @@ struct StatisticsView: View {
                     .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                     .transition(.opacity)
             } else if let summary = model.summary(for: model.selected) {
-                content(summary)
+                ListOrLensPage(model: model, takeKeys: { screenFocused = true }) { content(summary) }
                     .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                     // M17-03 had a short cross-fade from one statistic to the next; M34-01: the next
                     // statistic shows at once, since the fade's 0.2 s was part of the wait.
@@ -125,7 +125,7 @@ struct StatisticsView: View {
                 model.savedListOpen = false
                 screenFocused = true
             } else {
-                back()
+                stepBack()
             }
             return .handled
         }
@@ -138,11 +138,17 @@ struct StatisticsView: View {
         .focusedSceneValue(\.statisticsCommands, share == nil && saveRequest == nil ? commands : nil)
     }
 
+    /// Escape: from a lens's page to the list (M36-04), else to the sources.
+    private func stepBack() {
+        if model.lensPage != nil { model.closeLensPage() } else { back() }
+    }
+
     /// What the keyboard and the View menu can do here (M17-03).
     private var commands: StatisticsCommands? {
         StatisticsCommands(
             model: model,
             back: back,
+            stepBack: stepBack,
             rescan: rescan,
             copyShareImage: { [model, accent] in ShareImage.make(model: model, accent: accent)?.copy() },
             openShareSheet: { openShareSheet() },
@@ -792,7 +798,23 @@ private struct StatisticList: View {
         return atEnd ? .end : .top
     }
 
-    private func listRow(_ row: SummaryRow) -> some View {
+    /// M36-04: a lens's row is a button that opens the lens's page, with every chart kind and split.
+    @ViewBuilder private func listRow(_ row: SummaryRow) -> some View {
+        if statistic.id == "lenses" {
+            Button { model.openLens(row.key) } label: { drawnRow(row) }
+                .buttonStyle(.plain)
+                .onKeyPress(keys: [.return, .space]) { _ in
+                    model.openLens(row.key)
+                    return .handled
+                }
+                .onHover { inside in hover(row, inside) }
+                .accessibilityHint("Opens this lens")
+        } else {
+            drawnRow(row).onHover { inside in hover(row, inside) }
+        }
+    }
+
+    private func drawnRow(_ row: SummaryRow) -> some View {
         ListRow(statistic: statistic, row: row, color: colors[row.key] ?? Theme.ink,
                 lensBrand: model.lensBrands[row.key], hovered: isHovered(row), split: splitLine(row, hover: true),
                 overTime: overTimeLine(row, hover: true))
@@ -800,7 +822,6 @@ private struct StatisticList: View {
             // only where something is drawn, so its empty middle, between the name and the count,
             // did nothing; outside a scroll view the row's whole frame always did.
             .contentShape(Rectangle())
-            .onHover { inside in hover(row, inside) }
     }
 
     /// "Smaller items": a button that opens and closes it (M28-02). Its row says how many items
@@ -1343,25 +1364,8 @@ private struct ChartPanel: View {
 
     @ViewBuilder private var chart: some View {
         if summary.total == 0 {
-            VStack(spacing: 12) {
-                GlyphView(glyph: .crosshair, size: 44, lineWidth: 1.5, color: Theme.panelInkSecondary)
-                Text(model.emptyReason(for: statistic, summary: summary))
-                    .font(Typography.body(16)).foregroundStyle(Theme.panelInk)
-                    .multilineTextAlignment(.center).frame(maxWidth: 360)
-                    .accessibilityIdentifier("statistics.empty")
-                // M14-04: a range with nothing in it offers the way back.
-                if model.dateRange != nil {
-                    Button { model.resetRange() } label: {
-                        Text("Reset date range").labelText(12, tracking: 0.1)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: Theme.minHitTarget)
-                            .overlay(Rectangle().stroke(Theme.panelInk, lineWidth: Theme.ruleWidth))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("statistics.emptyReset")
-                }
-            }
+            NothingToDraw(text: model.emptyReason(for: statistic, summary: summary),
+                          resetRange: model.dateRange == nil ? nil : { model.resetRange() })
         } else if let kind = ChartKinds.kind(for: style), kind.canDraw(statistic) {
             kind.makeChart(ChartInput(
                 statistic: statistic, rows: summary.chartRows, total: summary.total, colors: colors,
@@ -1425,6 +1429,35 @@ private struct ChartPanel: View {
         // M23-05: Over time's columns.
         if style == .overTime { return model.overTimeSummary(for: model.selected)?.byMonth == true ? "One column per month" : "One column per year" }
         return ChartCaption.text(statistic: statistic, style: style, chartRows: summary.chartRows, lensPicked: model.lens != nil)
+    }
+}
+
+/// The panel with nothing to draw: why, in one line, and for a range with nothing in it the way
+/// back (M14-04).
+struct NothingToDraw: View {
+    let text: String
+    /// `nil` with no range set.
+    let resetRange: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: 12) {
+            GlyphView(glyph: .crosshair, size: 44, lineWidth: 1.5, color: Theme.panelInkSecondary)
+            Text(text)
+                .font(Typography.body(16)).foregroundStyle(Theme.panelInk)
+                .multilineTextAlignment(.center).frame(maxWidth: 360)
+                .accessibilityIdentifier("statistics.empty")
+            if let resetRange {
+                Button(action: resetRange) {
+                    Text("Reset date range").labelText(12, tracking: 0.1)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: Theme.minHitTarget)
+                        .overlay(Rectangle().stroke(Theme.panelInk, lineWidth: Theme.ruleWidth))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("statistics.emptyReset")
+            }
+        }
     }
 }
 

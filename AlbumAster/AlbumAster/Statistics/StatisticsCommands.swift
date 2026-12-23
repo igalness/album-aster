@@ -10,6 +10,8 @@ struct StatisticsCommands {
     /// published value can lag behind the screen (seen under XCUI, with a button focused).
     let model: StatisticsModel
     let back: () -> Void
+    /// Escape's step: from a lens's page to the list, else to the sources (M36-04).
+    let stepBack: () -> Void
     /// One source, not the sample, and nothing scanning.
     let rescan: (() -> Void)?
     let copyShareImage: () -> Void
@@ -25,6 +27,10 @@ struct StatisticsCommands {
     func open(_ tab: StripTab) { model.open(tab) }
     /// My gear shows: no chart, split, range, share image or saved view to make here.
     private var onGear: Bool { model.showsGear }
+    /// M36-04: a lens's page shows: it has no chart kind, split, Smaller items or saved view, and
+    /// no share image until M37.
+    var onLensPage: Bool { model.lensPage != nil }
+    private var noList: Bool { onGear || onLensPage }
 
     /// Left and Right change statistic; not while a range handle has the keys or the lens list is open.
     var arrowsFree: Bool { !model.keysHeld }
@@ -37,7 +43,7 @@ struct StatisticsCommands {
 
     /// M24-02: the next of the kinds the statistic has, in the switch's order, where it has
     /// more than one. Not while a split is on: the chart is bars then (M19-04).
-    var canNextChartKind: Bool { !onGear && selected.switchKinds.count > 1 && model.split(for: selected) == nil }
+    var canNextChartKind: Bool { !noList && selected.switchKinds.count > 1 && model.split(for: selected) == nil }
     func nextChartKind() {
         let statistic = model.selected
         guard canNextChartKind, let next = statistic.nextChartKind(after: model.chartStyle(for: statistic)) else { return }
@@ -45,7 +51,7 @@ struct StatisticsCommands {
     }
 
     /// M28-02: the list's "Smaller items" opens and closes; not where the list has none.
-    var hasSmallerItems: Bool { !onGear && model.hasSmallerItems }
+    var hasSmallerItems: Bool { !noList && model.hasSmallerItems }
     var smallerOpen: Bool { model.smallerOpen(for: selected) }
     func toggleSmallerItems() {
         guard hasSmallerItems else { return }
@@ -54,7 +60,7 @@ struct StatisticsCommands {
 
     /// M20-03: the splits the statistic showing allows (none on Focal lengths), the one
     /// chosen, and choosing one.
-    var splits: [Split] { onGear ? [] : selected.splits }
+    var splits: [Split] { noList ? [] : selected.splits }
     var split: Split? { model.split(for: selected) }
     func setSplit(_ split: Split?) { model.setSplit(split, for: selected) }
 
@@ -63,10 +69,10 @@ struct StatisticsCommands {
     func resetRange() { model.resetRange() }
 
     /// The statistic has something to draw.
-    var canShare: Bool { !onGear && model.canShare }
+    var canShare: Bool { !noList && model.canShare }
 
     /// M25-03: Save View… works: something to draw, and fewer than twenty views saved.
-    var canSaveView: Bool { !onGear && model.canShare && !model.savedViews.views.isFull }
+    var canSaveView: Bool { !noList && model.canShare && !model.savedViews.views.isFull }
     /// The saved views, in the order saved, and the one the screen matches.
     var savedViews: [SavedView] { model.savedViews.views.views }
     var tickedView: String? { model.savedViews.views.matching(model.savedState)?.name }
@@ -91,6 +97,12 @@ struct ViewCommands: Commands {
             Button("Back to Sources") { commands?.back() }
                 .keyboardShortcut("[", modifiers: .command)
                 .disabled(commands == nil)
+            // M36-04: from a lens's page to the list. Escape is the menu's only on a page with nothing
+            // else holding the keys, as for the arrows below. Should the menu lag behind the
+            // screen, the key does what it does on the screen.
+            Button("All Lenses") { commands?.stepBack() }
+                .keyboardShortcut(commands?.onLensPage == true && arrowsFree ? KeyboardShortcut(.escape, modifiers: []) : nil)
+                .disabled(commands?.onLensPage != true)
             Divider()
             // A menu item takes its key even while disabled, so the arrows are the menu's
             // only while they change statistic; otherwise they stay with the grid or a handle.

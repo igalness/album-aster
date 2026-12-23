@@ -1771,7 +1771,7 @@ final class AlbumAsterDistributionUITests: XCTestCase {
     @MainActor func testAboutNamesTheDistribution() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-isolated"]
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-isolated"]
         app.launch()
         defer { app.terminate() }
 

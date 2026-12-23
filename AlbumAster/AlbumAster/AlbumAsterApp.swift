@@ -410,6 +410,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M36-04: a lens's page: its numbers, its fit, Back, and what opens and leaves it. PASS or FAIL.
+        if arguments.contains("-checkLensPage"), LaunchEnvironment.isolated {
+            Task { @MainActor in
+                let failures = await LensPageCheck.run()
+                FileHandle.standardError.write(Data("checkLensPage: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
+                exit(failures.isEmpty ? 0 : 1)
+            }
+            return
+        }
         // M34-01: where the time goes from an input to its new frame, on the large invented store.
         if arguments.contains("-timeInteractions"), LaunchEnvironment.isolated {
             Task { @MainActor [store = library.store] in

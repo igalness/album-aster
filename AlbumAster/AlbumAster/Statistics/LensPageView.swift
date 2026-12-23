@@ -120,6 +120,20 @@ struct LensPageFacts: View {
         } ?? steps.count - 1
     }
 
+    #if DEBUG
+    /// For the check: the same choice, made by laying out every step.
+    static func measuredStep(for item: ItemPage, height: CGFloat) -> Int {
+        let facts = LensPageFacts(item: item)
+        return steps.dropLast().indices.first { index in
+            let host = NSHostingController(rootView: facts.layout(steps[index]).frame(width: width))
+            let word = item.label.uppercased().split(separator: " ").map { word in
+                NSHostingController(rootView: Text(String(word)).displayText(steps[index].name).fixedSize()).sizeThatFits(in: CGSize(width: 9_999, height: 999)).width
+            }.max() ?? 0
+            return word <= width && host.sizeThatFits(in: CGSize(width: width, height: 2_000_000)).height <= height
+        } ?? steps.count - 1
+    }
+    #endif
+
     private static func lineHeight(_ font: NSFont) -> CGFloat { ceil(font.ascender - font.descender + font.leading) }
 
     private static func columnHeight(_ item: ItemPage, step: Step, nameHeight: CGFloat) -> CGFloat {

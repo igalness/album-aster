@@ -30,7 +30,7 @@ struct StatisticsView: View {
     @Environment(\.savedListDrawnOpen) private var savedDrawnOpen
     @Environment(\.savedListDrawnHover) private var savedDrawnHover
     /// The screen itself has the keyboard (M17-03): Escape and the arrows are its own.
-    @FocusState private var screenFocused: Bool
+    @State private var screenKeys = ScreenKeys()
 
     /// M14-03: a fixed layout that fills the window. The header, the strip,
     /// the scan progress, the range band, the headline, the note and the
@@ -59,14 +59,14 @@ struct StatisticsView: View {
             }
             // M28-04: My gear has no date band; the range stays set for the other tabs.
             if !model.showsGear {
-                RangeBand(model: model, releaseFocus: { screenFocused = true })
+                RangeBand(model: model, releaseFocus: { screenKeys.take() })
             }
             if model.showsGear {
                 GearScreen(model: model, scrolls: scrolls)
                     .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                     .transition(.opacity)
             } else if let summary = model.summary(for: model.selected) {
-                ListOrLensPage(model: model, takeKeys: { screenFocused = true }) { content(summary) }
+                ListOrLensPage(model: model, takeKeys: takeKeys, share: { openShareSheet() }) { content(summary) }
                     .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                     // M17-03 had a short cross-fade from one statistic to the next; M34-01: the next
                     // statistic shows at once, since the fade's 0.2 s was part of the wait.
@@ -112,10 +112,7 @@ struct StatisticsView: View {
         // M17-03: the keyboard. Escape steps out one level at a time: a focused range
         // handle gives up the keys first (its own Escape), the open lens list closes,
         // and then the screen goes back. The arrows go to a focused handle first.
-        .focusable(interactions: .edit)
-        .focusEffectDisabled()
-        .focused($screenFocused)
-        .onAppear { screenFocused = true }
+        .modifier(ScreenKeysHolder(keys: screenKeys))
         .onKeyPress(.escape) {
             // A key a sheet's text field leaves reaches the screen behind it (M25-03): the sheet's.
             guard share == nil, saveRequest == nil else { return .ignored }
@@ -123,7 +120,7 @@ struct StatisticsView: View {
                 model.lensListOpen = false
                 model.splitListOpen = false
                 model.savedListOpen = false
-                screenFocused = true
+                screenKeys.take()
             } else {
                 stepBack()
             }
@@ -136,6 +133,19 @@ struct StatisticsView: View {
         }
         // The View menu's items, while no sheet is up.
         .focusedSceneValue(\.statisticsCommands, share == nil && saveRequest == nil ? commands : nil)
+    }
+
+    /// M37-03: a page that opens leaves the keyboard with the screen, once it is drawn: moving the
+    /// focus lays the screen out again (M37-05). One that closes gives it back to the row it was
+    /// opened from, once the list can take it; with no such row in the list now, it stays with the
+    /// screen.
+    private func takeKeys(_ closed: String?) {
+        model.rowForKeys = nil
+        if closed != nil { screenKeys.take() }
+        Task {
+            guard let closed else { return screenKeys.take() }
+            if model.lensPage == nil { model.rowForKeys = closed }
+        }
     }
 
     /// Escape: from a lens's page to the list (M36-04), else to the sources.
@@ -602,7 +612,7 @@ private struct StatisticList: View {
                         rows(lazy: false)
                         // A render cannot scroll: the rows stand where the scroll view
                         // would put them (M29-00a: after a real open or close too).
-                        ScrolledRows(place: renderedPlace) { rowList }
+                        ScrolledRows(place: renderedPlace) { rowList(nil) }
                             .frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
                     }
                 }
@@ -736,26 +746,26 @@ private struct StatisticList: View {
     /// Enough rows to fill the tallest window: the layout measures no more of the opened rows.
     static let measuredOpenedRows = 40
 
-    @ViewBuilder private func rows(lazy: Bool) -> some View {
+    @ViewBuilder private func rows(lazy: Bool, proxy: ScrollViewProxy? = nil) -> some View {
         if lazy {
-            LazyVStack(spacing: 0) { rowList }
+            LazyVStack(spacing: 0) { rowList(proxy) }
         } else {
-            VStack(spacing: 0) { rowList }
+            VStack(spacing: 0) { rowList(proxy) }
         }
     }
 
     /// The list's rows: "Smaller items" a button, and while open the rows it folds under it,
     /// then, past 200, one line for the rest.
-    @ViewBuilder private var rowList: some View {
+    @ViewBuilder private func rowList(_ proxy: ScrollViewProxy?) -> some View {
         ForEach(summary.listRows) { row in
             if row.isOther {
                 smallerButton(row)
             } else {
-                listRow(row)
+                listRow(row, proxy)
             }
         }
         if isOpen {
-            ForEach(summary.smallerRows) { row in listRow(row) }
+            ForEach(summary.smallerRows) { row in listRow(row, proxy) }
             if let beyond = summary.smallerBeyond { beyondLine(beyond) }
         }
     }
@@ -769,7 +779,7 @@ private struct StatisticList: View {
     /// takes only the move made for it, once, as it appears.
     private func scrollingRows(lazy: Bool) -> some View {
         ScrollViewReader { proxy in
-            ScrollView(.vertical) { rows(lazy: lazy) }
+            ScrollView(.vertical) { rows(lazy: lazy, proxy: proxy) }
                 .scrollIndicators(.automatic)
                 .onChange(of: model.smallerScroll, initial: true) { _, scroll in
                     guard let scroll, scroll.statistic == model.selected.id, scroll.place == (lazy ? .rowFirst : .endsOnRow) else { return }
@@ -799,19 +809,24 @@ private struct StatisticList: View {
     }
 
     /// M36-04: a lens's row is a button that opens the lens's page, with every chart kind and split.
-    @ViewBuilder private func listRow(_ row: SummaryRow) -> some View {
+    @ViewBuilder private func listRow(_ row: SummaryRow, _ proxy: ScrollViewProxy?) -> some View {
         if statistic.id == "lenses" {
             Button { model.openLens(row.key) } label: { drawnRow(row) }
                 .buttonStyle(.plain)
-                .onKeyPress(keys: [.return, .space]) { _ in
-                    model.openLens(row.key)
-                    return .handled
-                }
+                .modifier(RowKeys(model: model, lens: row.key, proxy: proxy))
                 .onHover { inside in hover(row, inside) }
+                .accessibilityLabel(spoken(row))
                 .accessibilityHint("Opens this lens")
         } else {
             drawnRow(row).onHover { inside in hover(row, inside) }
         }
+    }
+
+    /// "XF23mmF2 R WR, 204 photos, 15 percent", and with a split or Over time the row's second line.
+    private func spoken(_ row: SummaryRow) -> String {
+        let second = splitLine(row, hover: false)?.text.map { [$0.lead, $0.name, $0.numbers].compactMap { $0 }.joined(separator: " ") }
+            ?? overTimeLine(row, hover: false)?.forms.first
+        return [row.spokenRow, second].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func drawnRow(_ row: SummaryRow) -> some View {
@@ -914,6 +929,63 @@ private struct StatisticList: View {
         .labelText(12.5, weight: .regular, tracking: 0.06)
         .foregroundStyle(Theme.inkSecondary)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Asks for the keyboard for the screen itself (M17-03).
+@MainActor @Observable final class ScreenKeys {
+    fileprivate private(set) var asked = 0
+    func take() { asked += 1 }
+}
+
+/// Holds the screen's focus. M37-05: apart from the screen, which a move of the focus made again,
+/// its list and its chart too.
+private struct ScreenKeysHolder: ViewModifier {
+    let keys: ScreenKeys
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focusable(interactions: .edit)
+            .focusEffectDisabled()
+            .focused($focused)
+            .onAppear { focused = true }
+            .onChange(of: keys.asked) { focused = true }
+    }
+}
+
+/// M37-03: a lens row's keyboard. Tab reaches it whatever the keyboard navigation setting, as a
+/// range handle; Return and Space open its page. The row holds its own focus: held by the screen,
+/// every move of it made the whole screen again, a quarter of the time a page takes to open.
+private struct RowKeys: ViewModifier {
+    let model: StatisticsModel
+    let lens: String
+    let proxy: ScrollViewProxy?
+    @FocusState private var focused: Bool
+    /// A key put the keyboard here: the row has the accent's outline and is in view. Not after a
+    /// click, where the pointer shows the row.
+    @State private var byKey = false
+    @Environment(\.accentColors) private var accent
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if focused, byKey {
+                    Rectangle().strokeBorder(accent.accent, lineWidth: 2).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .focusable(interactions: .edit)
+            .focused($focused)
+            .onKeyPress(keys: [.return, .space]) { _ in
+                model.openLens(lens)
+                return .handled
+            }
+            .onChange(of: focused) { _, focused in
+                byKey = focused && NSApp.currentEvent?.type == .keyDown
+                if byKey { proxy?.scrollTo(lens) }
+            }
+            // Its page closed.
+            .onChange(of: model.rowForKeys) { _, row in if row == lens { focused = true } }
     }
 }
 
@@ -1485,17 +1557,20 @@ enum ChartCaption {
 }
 
 /// "Share image" on the chart panel, beside the Pie / Bars switch (M16-03), drawn
-/// like it. Greyed and disabled while the statistic has nothing to draw.
-private struct ShareImageButton: View {
+/// like it, and on a lens's page over the dark ground (M37-04). Greyed and disabled while
+/// there is nothing to draw.
+struct ShareImageButton: View {
     let action: (() -> Void)?
+    var ink = Theme.panelInk
+    var off = Theme.switchInactive
 
     var body: some View {
         Button { action?() } label: {
             Text("Share image").labelText(12, tracking: 0.1)
-                .foregroundStyle(action == nil ? Theme.switchInactive : Theme.panelInk)
+                .foregroundStyle(action == nil ? off : ink)
                 .padding(.horizontal, 16)
                 .frame(minHeight: Theme.minHitTarget)
-                .overlay(Rectangle().stroke(action == nil ? Theme.switchInactive : Theme.panelInk, lineWidth: Theme.ruleWidth))
+                .overlay(Rectangle().stroke(action == nil ? off : ink, lineWidth: Theme.ruleWidth))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

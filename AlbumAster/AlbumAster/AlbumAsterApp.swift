@@ -562,6 +562,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m33") { return await ScreenRenderer.m33Screens() }
             // `-renderScreens m36`: a lens's page, and Cameras split by Stops down (1.6.0).
             if arguments.contains("m36") { return await ScreenRenderer.m36Screens() }
+            // `-renderScreens m37`: a prime's and a phone lens's own pages, and the lens cards.
+            if arguments.contains("m37") { return await ScreenRenderer.m37Screens() }
             // `-renderScreens m34`: the 1.5.0 store screenshots, and the M34 review fixes.
             if arguments.contains("m34") { return await ScreenRenderer.m34Screens() }
             return await ScreenRenderer.reviewScreens(library: library)

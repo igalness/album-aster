@@ -67,6 +67,8 @@ public struct ItemPage: Sendable, Hashable {
     public let focalLengths: PageCount
     public let apertures: PageCount
 
+    /// A prime only: its one focal length.
+    public var focal: OneFocalLength?
     /// Lens only: how wide it opens; `nil` for a phone's lens, and where nothing says.
     public var widest: WidestAperture?
     /// Lens only: photos at ISO 3,200 or above, two or more stops down; `nil` where `widest` is.
@@ -94,6 +96,18 @@ public struct ItemPage: Sendable, Hashable {
             // F/1's bar when it also holds wider photos.
             : key == ApertureScale.thirds[0] ? ApertureScale.widerKey : key
         return apertures.rows.contains { $0.key == found && $0.value > 0 } ? found : nil
+    }
+}
+
+/// The one focal length of a prime, in millimetres, and its 35mm equivalent where it is known: by
+/// the median of its photos' crop factors, as Focal lengths draws a picked lens's axis.
+public struct OneFocalLength: Sendable, Hashable {
+    public let length: Double
+    public let equivalent: Double?
+
+    public init(length: Double, equivalent: Double?) {
+        self.length = length
+        self.equivalent = equivalent
     }
 }
 
@@ -128,32 +142,31 @@ extension Statistics {
     /// The page of `lens` for the sources and the range of `filters`; `track` is the range's
     /// track.
     public func lensPage(_ lens: String, filters: FilterSet, track: MonthHistogram, today: Day = .today()) throws -> LensPage {
-        try lensPhotos(lens, filters: filters).page(range: filters.dateRange, track: track, today: today)
+        try lensPhotos(lens, filters: filters, today: today).page(range: filters.dateRange, track: track)
     }
 }
 
 extension LensPhotos {
     /// The lens's page for a range on `track`.
-    public func page(range: DateRange?, track: MonthHistogram, today: Day = .today()) -> LensPage {
+    public func page(range: DateRange?, track: MonthHistogram) -> LensPage {
         func statistic(_ id: String) -> Statistic { Statistic.standard.first { $0.id == id }! }
-        // Years, months, and first and last use, all from the lens's months.
+        // Years or months, from the lens's months.
         let byMonth = range?.showsMonths(in: track) ?? false
         let years = byMonth ? statistic("years").byMonth() : statistic("years")
         let axis = track.start.flatMap { start in range.map { TimeAxis(start: start, months: byMonth ? $0.resolved(in: track) : nil) } }
         let timeline = StatisticSummary(groups: Self.timeline(months.groups(in: range), byMonth: byMonth), statistic: years, chart: .bar, timeAxis: axis)
-        let used = months.groups(in: nil).filter { !$0.isUnknown }.compactMap { Month(key: $0.key) }
-            .filter { $0 <= Month(year: today.year, month: today.month) }
+        func month(_ day: Day?) -> Month? { day.map { Month(year: $0.year, month: $0.month) } }
         func summary(_ id: String, _ counted: ByMonth) -> PageCount {
             PageCount(StatisticSummary(groups: counted.groups(in: range), statistic: statistic(id).withDimension(counted.dimension), chart: .bar))
         }
         return LensPage(lens: lens, range: range, kind: kind, item: ItemPage(
             key: lens, label: statistic("lenses").label(for: lens),
             photos: timeline.total + timeline.unknown, known: known.months.groups(in: range).reduce(0) { $0 + Int($1.value) },
-            firstUsed: used.min(), lastUsed: used.max(),
+            firstUsed: month(firstUsed), lastUsed: month(lastUsed),
             timeline: PageCount(timeline), byMonth: byMonth,
             companions: PageCount(largest: cameras.groups(in: range), keep: LensPage.cameras, others: "Others", statistic: statistic("cameras")),
             focalLengths: summary("focalLengths", focalLengths), apertures: summary("apertures", apertures),
-            widest: widest, stopsLeft: stops.map { StopsDown.foldHighISO($0.groups(in: range)).onTheTable }))
+            focal: focal, widest: widest, stopsLeft: stops.map { StopsDown.foldHighISO($0.groups(in: range)).onTheTable }))
     }
 
     /// Counts by month as Years' groups: added up by year, unless `byMonth`.

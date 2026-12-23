@@ -5,7 +5,7 @@ import SwiftUI
 // M36-04: a page's small charts. Each is laid out by arithmetic (`PageChartLayout`: bars, labels
 // and grid lines in points, no label over another or past the edge) and drawn on a canvas, so the
 // four cost little to make, draw off screen as on, and can be drawn at another size with another
-// set of type (`PageChartMetrics`): the lens card's, in M37.
+// set of type (`PageChartMetrics`): the lens card's (M37-04).
 
 /// The type and room of a small chart: the screen's by default.
 struct PageChartMetrics: Hashable {
@@ -21,6 +21,8 @@ struct PageChartMetrics: Hashable {
     var labelGap: CGFloat = 8
 
     static let screen = PageChartMetrics()
+    /// The lens card's: larger type, as the other cards', to be read in a feed.
+    static let card = PageChartMetrics(title: 13, label: 14, titleGap: 9, widestBar: 46, thickestBar: 20)
 
     /// A line of labels' height.
     var lineHeight: CGFloat { (label * 1.25).rounded(.up) }
@@ -189,12 +191,15 @@ struct PageChartLayout: Hashable {
 
     // MARK: ranked bars
 
+    /// The most of the chart's width its names take before one is cut (M37-00c).
+    static let namesShare: CGFloat = 0.45
+
     /// A line a row: its name, its bar and its count.
     @MainActor private mutating func ranked(_ rows: [SummaryRow], _ metrics: PageChartMetrics) {
         let row = min(size.height / CGFloat(rows.count), metrics.thickestBar * 2)
         let numbers = rows.map { $0.value.formatted() }
         let numbersWidth = numbers.map { metrics.width($0, bold: true) }.max() ?? 0
-        let names = rows.map { metrics.fitted($0.label, within: (size.width * 0.42).rounded(.down)) }
+        let names = rows.map { metrics.fitted($0.label, within: (size.width * Self.namesShare).rounded(.down)) }
         let namesWidth = names.map { metrics.width($0) }.max() ?? 0
         let left = namesWidth + 10
         plot = CGRect(x: left, y: 0, width: max(size.width - left - numbersWidth - 8, 1), height: row * CGFloat(rows.count))

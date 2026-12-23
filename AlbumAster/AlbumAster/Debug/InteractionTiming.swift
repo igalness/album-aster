@@ -130,8 +130,17 @@ enum InteractionTiming {
             model.place = .statistic(statistic("lenses"))
             _ = await waitUntil(shown("lenses"))
             let rows = model.summary(for: model.selected)?.listRows.filter { !$0.isOther }.map(\.key) ?? []
-            for (name, lens) in [("the most used lens", rows.first), ("the most used camera lens", rows.first { !CleanUp.isDeviceLens($0) })] {
-                guard let lens else { continue }
+            // M37-05: the most used lens of each kind.
+            var kinds: [(name: String, lens: String)] = []
+            for (kind, name) in [(LensKind.zoom, "a zoom"), (.prime, "a prime"), (.phone, "a phone's lens")] {
+                for lens in rows {
+                    await model.openLensAndWait(lens)
+                    let found = model.lensPage?.kind == kind
+                    model.closeLensPage()
+                    if found { kinds.append((name, lens)); break }
+                }
+            }
+            for (name, lens) in kinds {
                 var opens: [Parts?] = [], backs: [Parts?] = [], pageTicks: [Parts?] = []
                 for _ in 0..<runs {
                     opens.append(await time({ model.openLens(lens) }, settled: { model.lensPage?.lens == lens }))

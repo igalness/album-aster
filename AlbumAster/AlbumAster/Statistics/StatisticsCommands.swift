@@ -27,8 +27,7 @@ struct StatisticsCommands {
     func open(_ tab: StripTab) { model.open(tab) }
     /// My gear shows: no chart, split, range, share image or saved view to make here.
     private var onGear: Bool { model.showsGear }
-    /// M36-04: a lens's page shows: it has no chart kind, split, Smaller items or saved view, and
-    /// no share image until M37.
+    /// M36-04: a lens's page shows: it has no chart kind, split, Smaller items or saved view.
     var onLensPage: Bool { model.lensPage != nil }
     private var noList: Bool { onGear || onLensPage }
 
@@ -68,8 +67,8 @@ struct StatisticsCommands {
     var canResetRange: Bool { !onGear && model.dateRange != nil }
     func resetRange() { model.resetRange() }
 
-    /// The statistic has something to draw.
-    var canShare: Bool { !noList && model.canShare }
+    /// The statistic, or the lens's page (M37-04), has something to draw.
+    var canShare: Bool { model.lensPage.map { $0.item.photos > 0 } ?? (!onGear && model.canShare) }
 
     /// M25-03: Save View… works: something to draw, and fewer than twenty views saved.
     var canSaveView: Bool { model.canSaveView }

@@ -22,11 +22,16 @@ struct ShareImage: Identifiable {
     /// The PNG in the app's temporary folder, for Share and Drag; `nil` if it could not be written.
     let fileURL: URL?
 
-    /// Draws the card of the statistic showing and writes the file Share and Drag hand out.
+    /// Draws the card of the statistic showing, or of the lens whose page shows (M37-04), and
+    /// writes the file Share and Drag hand out.
     static func make(model: StatisticsModel, accent: AccentColors) -> ShareImage? {
-        guard let view = ShareCardView(model: model, accent: accent), let png = view.png(accent: accent),
-              let image = NSImage(data: png) else { return nil }
-        let name = "Album Aster - Photos by \(view.card.headline).png"
+        let drawn: (png: Data?, name: String)?
+        if model.lensPage != nil {
+            drawn = model.lensCard().map { (LensCardView(card: $0).png(accent: accent), $0.fileName) }
+        } else {
+            drawn = ShareCardView(model: model, accent: accent).map { ($0.png(accent: accent), "Album Aster - Photos by \($0.card.headline).png") }
+        }
+        guard let png = drawn?.png, let name = drawn?.name, let image = NSImage(data: png) else { return nil }
         return ShareImage(png: png, image: image, fileName: name, fileURL: writeFile(png, named: name))
     }
 

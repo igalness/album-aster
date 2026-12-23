@@ -68,7 +68,7 @@ struct ShareCardView: View {
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
             }
-            footer.padding(.top, 20)
+            CardFooter().padding(.top, 20)
         }
         .padding(EdgeInsets(top: 38, leading: 48, bottom: 28, trailing: 48))
         .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
@@ -183,8 +183,11 @@ struct ShareCardView: View {
             .padding(.top, statistic.id == "focalLengths" ? 22 : 0)
         }
     }
+}
 
-    private var footer: some View {
+/// The line every card ends with.
+struct CardFooter: View {
+    var body: some View {
         HStack(spacing: 10) {
             AsterMark(size: 20)
             Text("Album Aster").displayText(16).tracking(0.6)

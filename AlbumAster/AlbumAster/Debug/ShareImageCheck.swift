@@ -196,6 +196,56 @@ enum ShareImageCheck {
             defaults.removeObject(forKey: "chartStyle.\(statistic.id)")
         }
         check(overTimeNamed.isEmpty, "no Over time card of the folder names it or a path \(overTimeNamed)")
+        // M37-04: the lens card, of a zoom, a prime and a phone's lens, at all time and over a short
+        // range: its numbers are the page's, its charts the page's arrangement, and the sheet's image
+        // (preview, Copy, Share, drag-out) is this card.
+        var lensCards = 0
+        for (lens, charts) in [("XF18-55mmF2.8-4 R LM OIS", 4), ("XF23mmF2 R WR", 3), ("iPhone 13 · main", 2)] {
+            for range in [nil, ranges[2]] {
+                let what = "the card of \(lens), \(range == nil ? "all time" : "a short range")"
+                let shown = await model(sampleId, "Sample", sample: true, Statistic.standard.first { $0.id == "lenses" }!, range: range)
+                await shown.openLensAndWait(lens)
+                guard let page = shown.lensPage, let card = shown.lensCard(), let image = ShareImage.make(model: shown, accent: accent) else {
+                    check(false, "\(what): made")
+                    continue
+                }
+                check(card.page == page && card.page.charts.joined().count == charts
+                      && card.facts.hasPrefix("\(page.item.photos.formatted()) photos · first used \(page.item.firstUsed!.year) · last used \(page.item.lastUsed!.year)")
+                      && card.facts.contains("widest") == (page.kind != .phone)
+                      && card.context == "Sample library · \(range == nil ? "All time" : "JAN 2022 – JUN 2023")"
+                      && !card.texts.contains { $0.lowercased().contains("stops") },
+                      "\(what): \(charts) charts, the page's numbers, no stops left (\(card.facts) | \(card.context))")
+                check(pixelSize(image.png) == CGSize(width: 2400, height: 1800) && image.png == LensCardView(card: card).png(accent: accent)
+                      && image.fileName == "Album Aster - \(lens).png" && image.fileURL?.lastPathComponent == image.fileName
+                      && image.dragItem().hasItemConformingToTypeIdentifier("public.png"),
+                      "\(what): the sheet's 2400 × 1800 image, named for the lens, and a drag carries it")
+                // Back on the list, the image is the list's again.
+                shown.closeLensPage()
+                check(ShareImage.make(model: shown, accent: accent)?.fileName == "Album Aster - Photos by Lens.png", "\(what): after Back the list has its own card")
+                lensCards += 1
+                ShareImage.cleanUp()
+            }
+        }
+        check(lensCards == 6, "the lens cards of three arrangements (\(lensCards))")
+        // No photo of the lens in the range: no card and no button. And never the folder's name or path.
+        let none = await model(sampleId, "Sample", sample: true, Statistic.standard.first { $0.id == "lenses" }!, range: nil)
+        await none.openLensAndWait("XF50mmF2 R WR")
+        await none.applyRange(DateRange(first: Month(key: "2016-01")!, last: Month(key: "2016-12")!))
+        check(none.lensPage?.item.photos == 0 && none.lensCard() == nil && ShareImage.make(model: none, accent: accent) == nil, "a page with no photo in the range has no card")
+        guard let kinds = try? MediaStore.inMemory(), let kindsId = try? kinds.importSource(LensKinds()).sourceId else {
+            check(false, "a folder with lenses")
+            return failures
+        }
+        let inFolder = await ScreenRenderer.storeModels("check-lens-cards", kinds, sourceId: kindsId, sourceName: "Invented trips")("lenses", nil, nil)
+        var folderCards = 0, folderNamed: [String] = []
+        for row in inFolder.groups["lenses"] ?? [] where !row.isUnknown {
+            await inFolder.openLensAndWait(row.key)
+            guard let card = inFolder.lensCard() else { continue }
+            folderCards += 1
+            folderNamed += (card.texts + [card.fileName]).filter { text in text.contains("Invented trips") || text.contains(LensKinds().location) }
+            inFolder.closeLensPage()
+        }
+        check(folderCards == 4 && folderNamed.isEmpty, "no lens card of the folder names it or its path (\(folderCards) cards) \(folderNamed)")
         // The image, the clipboard and the file.
         let cameras = await model(sampleId, "Sample", sample: true, Statistic.standard.first { $0.id == "cameras" }!, range: nil)
         guard let image = ShareImage.make(model: cameras, accent: accent) else {

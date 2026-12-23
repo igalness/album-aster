@@ -232,6 +232,14 @@ public struct GearUse: Sendable, Hashable {
 }
 
 extension Statistics {
+    /// The day a photo was taken, as a use of its gear (M37-00b: one rule for My gear and a lens's
+    /// page): a capture date's first ten characters, a real day from 1975 to today; else NULL.
+    /// One argument: today's `Day.key`.
+    static let dayUsed = """
+        CASE WHEN substr(m.capture_date, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND substr(m.capture_date, 1, 10) BETWEEN '1975-01-01' AND ?
+             THEN substr(m.capture_date, 1, 10) END
+        """
+
     /// The one query My gear adds (M28-03): for the camera dimension and for the lens dimension,
     /// per clean name, the number of photos and the oldest and newest dated day, for `filters`
     /// with its date range (and lens) taken off. The same clean-up expressions, media kinds and
@@ -248,12 +256,9 @@ extension Statistics {
     private func gearRows(_ db: Database, kind: GearKind, dimension: Dimension, filters: FilterSet, today: Day) throws -> [GearUse] {
         var (conditions, arguments) = sqlConditions(filters, [.sources, .mediaKinds])
         if let inclusion = dimension.inclusion { conditions.append("(\(inclusion))") }
-        let date = "substr(m.capture_date, 1, 10)"
         let sql = """
             SELECT key, COUNT(*) AS photos, MIN(day) AS first, MAX(day) AS last FROM (
-              SELECT \(dimension.keyExpression) AS key,
-                     CASE WHEN \(date) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND \(date) BETWEEN '1975-01-01' AND ?
-                          THEN \(date) END AS day
+              SELECT \(dimension.keyExpression) AS key, \(Self.dayUsed) AS day
               FROM media_item m
               \(conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND "))
             )

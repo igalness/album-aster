@@ -9,8 +9,11 @@ import SwiftUI
 /// make the list and its chart again.
 struct ListOrLensPage<List: View>: View {
     let model: StatisticsModel
-    /// The screen takes the keyboard back: Escape is its own.
-    let takeKeys: () -> Void
+    /// A page opened (`nil`), or the page of this lens closed: the keyboard goes to the screen, for
+    /// Escape, or back to the lens's row.
+    let takeKeys: (_ closed: String?) -> Void
+    /// Opens the Share image sheet.
+    let share: () -> Void
     @ViewBuilder let list: List
 
     var body: some View {
@@ -22,20 +25,21 @@ struct ListOrLensPage<List: View>: View {
                 .disabled(page != nil)
                 .accessibilityHidden(page != nil)
             if let page {
-                LensPageView(page: page, close: { model.closeLensPage() },
+                LensPageView(page: page, close: { model.closeLensPage() }, share: page.item.photos > 0 ? share : nil,
                              resetRange: model.dateRange == nil ? nil : { model.resetRange() })
             }
         }
-        .onChange(of: page == nil) { takeKeys() }
+        .onChange(of: page?.lens) { closed, open in if (closed == nil) != (open == nil) { takeKeys(closed) } }
     }
 }
 
-/// The page of one lens: who it is on the left, four small charts on the paper panel. In M36
-/// every lens draws the zoom's arrangement; a prime's and a phone lens's own are M37's. Nothing
-/// on it scrolls.
+/// The page of one lens: who it is on the left, its kind's small charts on the paper panel (M37:
+/// four for a zoom, three for a prime, two for a phone's lens). Nothing on it scrolls.
 struct LensPageView: View {
     let page: LensPage
     let close: () -> Void
+    /// `nil` with no photo in the range.
+    let share: (() -> Void)?
     /// While a range is set.
     var resetRange: (() -> Void)?
 
@@ -50,20 +54,24 @@ struct LensPageView: View {
 
     private var column: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // M37: Share Image takes the right end of this line.
-            Button(action: close) {
-                HStack(spacing: 8) {
-                    Text("←").accessibilityHidden(true)
-                    Text("All lenses")
+            HStack {
+                Button(action: close) {
+                    HStack(spacing: 8) {
+                        Text("←").accessibilityHidden(true)
+                        Text("All lenses")
+                    }
+                    .labelText(13, tracking: 0.1)
+                    .frame(minHeight: Theme.minHitTarget)
+                    .contentShape(Rectangle())
                 }
-                .labelText(13, tracking: 0.1)
-                .frame(minHeight: Theme.minHitTarget)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("lensPage.back")
+                .lensPageFrame("back")
+                Spacer()
+                ShareImageButton(action: share, ink: Theme.ink, off: Theme.rule).fixedSize()
+                    .lensPageFrame("share")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("lensPage.back")
-            .lensPageFrame("back")
-            LensPageFacts(item: page.item)
+            LensPageFacts(page: page)
         }
         .lensPageFrame("column")
     }
@@ -72,8 +80,9 @@ struct LensPageView: View {
 /// The lens's name and what is known of it. The name's type steps down until the name is on at
 /// most two lines and everything fits, by the rule of My gear's pick; nothing else changes size.
 struct LensPageFacts: View {
-    let item: ItemPage
+    let page: LensPage
     @Environment(\.accentColors) private var accent
+    private var item: ItemPage { page.item }
 
     /// "Lens" and the name, largest first; the last cuts the name in the middle of its second line.
     struct Step: Hashable {
@@ -93,7 +102,7 @@ struct LensPageFacts: View {
 
     var body: some View {
         GeometryReader { space in
-            let step = Self.step(for: item, height: space.size.height)
+            let step = Self.step(for: page, height: space.size.height)
             // The last step is there should the arithmetic ever be wrong by a point.
             ViewThatFits(in: .vertical) {
                 layout(Self.steps[step])
@@ -105,18 +114,26 @@ struct LensPageFacts: View {
     /// The first step at which the name takes two lines at most, no word of it is broken and the
     /// column is no taller than `height`; else the last. Worked out from the type's own measures:
     /// building every step to measure it took as long as all the rest of the page.
-    static func step(for item: ItemPage, height: CGFloat) -> Int {
+    static func step(for page: LensPage, height: CGFloat) -> Int {
         steps.dropLast().firstIndex { step in
-            let font = NSFont(name: Typography.displayFontName, size: step.name) ?? .systemFont(ofSize: step.name)
-            let lines = lines(of: item.label, font: font)
+            let font = Self.font(step.name)
+            let lines = lines(of: page, font: font)
             return lines.count <= 2 && lines.allSatisfy { textWidth($0, font) <= width }
-                && columnHeight(item, step: step, nameHeight: lineHeight(font) * CGFloat(lines.count)) <= height
+                && columnHeight(page, step: step, nameHeight: lineHeight(font) * CGFloat(lines.count)) <= height
         } ?? steps.count - 1
     }
 
-    /// The name's lines in `font`, whole words on each; a word wider than the column has a line to itself.
-    static func lines(of label: String, font: NSFont) -> [String] {
-        label.uppercased().split(separator: " ").reduce(into: []) { lines, word in
+    static func font(_ size: CGFloat) -> NSFont { NSFont(name: Typography.displayFontName, size: size) ?? .systemFont(ofSize: size) }
+
+    /// The name's lines in `font`, whole words on each; a word wider than the column has a line to
+    /// itself. A phone lens's name is on one line, or breaks at its dot, which then goes (M37-00a).
+    static func lines(of page: LensPage, font: NSFont) -> [String] {
+        let whole = lines(of: page.item.label, font: font)
+        return whole.count > 1 ? page.nameParts.flatMap { lines(of: $0, font: font) } : whole
+    }
+
+    private static func lines(of text: String, font: NSFont) -> [String] {
+        text.uppercased().split(separator: " ").reduce(into: []) { lines, word in
             if let line = lines.last, textWidth(line + " " + word, font) <= width { lines[lines.count - 1] = line + " " + word } else { lines.append(String(word)) }
         }
     }
@@ -131,31 +148,32 @@ struct LensPageFacts: View {
 
     #if DEBUG
     /// For the check: the same choice, made by laying out every step.
-    static func measuredStep(for item: ItemPage, height: CGFloat) -> Int {
-        let facts = LensPageFacts(item: item)
+    @MainActor static func measuredStep(for page: LensPage, height: CGFloat) -> Int {
+        let facts = LensPageFacts(page: page)
         return steps.dropLast().indices.first { index in
             let host = NSHostingController(rootView: facts.layout(steps[index]).frame(width: width))
-            let word = item.label.uppercased().split(separator: " ").map { word in
-                NSHostingController(rootView: Text(String(word)).displayText(steps[index].name).fixedSize()).sizeThatFits(in: CGSize(width: 9_999, height: 999)).width
-            }.max() ?? 0
-            return word <= width && host.sizeThatFits(in: CGSize(width: width, height: 2_000_000)).height <= height
+            @MainActor func measured(_ text: String) -> CGFloat {
+                NSHostingController(rootView: Text(text.uppercased()).displayText(steps[index].name).fixedSize()).sizeThatFits(in: CGSize(width: 9_999, height: 999)).width
+            }
+            // What must stay on one line: each word; or, of a name broken at its dot, each half.
+            let whole = page.nameParts.count == 2 && measured(page.item.label) > width ? page.nameParts : page.item.label.split(separator: " ").map(String.init)
+            return whole.allSatisfy { measured($0) <= width } && host.sizeThatFits(in: CGSize(width: width, height: 2_000_000)).height <= height
         } ?? steps.count - 1
     }
     #endif
 
     private static func lineHeight(_ font: NSFont) -> CGFloat { ceil(font.ascender - font.descender + font.leading) }
 
-    private static func columnHeight(_ item: ItemPage, step: Step, nameHeight: CGFloat) -> CGFloat {
+    private static func columnHeight(_ page: LensPage, step: Step, nameHeight: CGFloat) -> CGFloat {
         let label = NSFont.systemFont(ofSize: 12), number = NSFont(name: Typography.displayFontName, size: 40) ?? label
         let serif = NSFont(name: Typography.serifFontName, size: step.serif) ?? label
-        let facts = [item.usedLine, item.widestLine, item.mostlyLine, item.stopsLeftLine].compactMap { $0 }
-        let factsHeight = facts.reduce(CGFloat(0)) { total, text in
-            let box = (text.uppercased() as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+        let factsHeight = page.lines.reduce(CGFloat(0)) { total, line in
+            let box = (line.text.uppercased() as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
                                                                    options: .usesLineFragmentOrigin, attributes: [.font: label, .kern: 1.2])
             return total + ceil(box.height) + 2 * step.padding
         }
         // "PHOTOS" stands on the number's baseline, the share under it.
-        let below = max(-number.descender, item.photos > 0 ? -label.descender + 2 + lineHeight(label) : 0)
+        let below = max(-number.descender, page.item.photos > 0 ? -label.descender + 2 + lineHeight(label) : 0)
         return lineHeight(serif) + nameHeight + ceil(number.ascender + below) + factsHeight + 2 * step.spacing
     }
 
@@ -163,10 +181,8 @@ struct LensPageFacts: View {
         VStack(alignment: .leading, spacing: step.spacing) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Lens").font(Typography.serif(step.serif))
-                PickName(text: step.cuts ? item.label : Self.unbroken(item.label), size: step.name, cut: step.cuts)
-                    .accessibilityLabel(item.label)
+                name(step)
                     .foregroundStyle(accent.accent)
-                    .accessibilityIdentifier("lensPage.name")
                     .lensPageFrame("name")
             }
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -182,10 +198,14 @@ struct LensPageFacts: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("lensPage.photos")
             VStack(alignment: .leading, spacing: 0) {
-                line(item.usedLine, "used", step)
-                line(item.widestLine, "widest", step)
-                line(item.mostlyLine, "mostly", step)
-                line(item.stopsLeftLine, "stopsLeft", step)
+                ForEach(page.lines) { line in
+                    Text(line.text).labelText(12, weight: .regular, tracking: 0.1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, step.padding)
+                        .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
+                        .accessibilityIdentifier("lensPage.\(line.id)")
+                }
             }
             .overlay(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
         }
@@ -193,19 +213,46 @@ struct LensPageFacts: View {
         .lensPageFrame("facts")
     }
 
-    @ViewBuilder private func line(_ text: String?, _ name: String, _ step: Step) -> some View {
-        if let text {
-            Text(text).labelText(12, weight: .regular, tracking: 0.1)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, step.padding)
-                .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
-                .accessibilityIdentifier("lensPage.\(name)")
+    @ViewBuilder private func name(_ step: Step) -> some View {
+        if page.nameParts.count == 2, !step.cuts, Self.lines(of: page, font: Self.font(step.name)).count > 1 {
+            // Broken at its dot: a line for the phone, a line for its camera.
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(page.nameParts, id: \.self) { part in
+                    PickName(text: part, size: step.name, cut: false)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(item.label)
+            .accessibilityIdentifier("lensPage.name")
+        } else {
+            PickName(text: step.cuts ? item.label : Self.unbroken(item.label), size: step.name, cut: step.cuts)
+                .accessibilityLabel(item.label)
+                .accessibilityIdentifier("lensPage.name")
         }
     }
 }
 
-/// The paper panel: the four charts in two rows of two, or the line for a range with no photo.
+/// The small charts of a page in its kind's arrangement: on the page's panel, and on the lens
+/// card's at the card's size.
+struct LensPageCharts: View {
+    let page: LensPage
+    var metrics = PageChartMetrics.screen
+
+    var body: some View {
+        VStack(spacing: 18) {
+            ForEach(page.charts, id: \.self) { row in
+                HStack(spacing: 36) {
+                    ForEach(row, id: \.self) { chart in
+                        PageChartView(chart: chart, item: page.item, metrics: metrics).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The paper panel: the charts, or the line for a range with no photo.
 private struct LensPagePanel: View {
     let page: LensPage
     let resetRange: (() -> Void)?
@@ -216,10 +263,7 @@ private struct LensPagePanel: View {
                 NothingToDraw(text: page.range == nil ? "No photos with this lens." : "No photos with this lens in this range.", resetRange: resetRange)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                VStack(spacing: 18) {
-                    HStack(spacing: 36) { chart(.timeline); chart(.companions) }
-                    HStack(spacing: 36) { chart(.focalLengths); chart(.apertures) }
-                }
+                LensPageCharts(page: page)
             }
             Text("04").font(Typography.display(44)).accessibilityHidden(true)
         }
@@ -228,9 +272,5 @@ private struct LensPagePanel: View {
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .background(Theme.panel)
         .lensPageFrame("panel")
-    }
-
-    private func chart(_ chart: PageChart) -> some View {
-        PageChartView(chart: chart, item: page.item).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

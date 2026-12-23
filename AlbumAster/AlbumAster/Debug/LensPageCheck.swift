@@ -5,7 +5,7 @@ import AsterCore
 import SwiftUI
 
 /// M36-04: a lens's page without a click (`-isolated -checkLensPage`), on the sample, the large
-/// invented store and the crowded invented lenses, all in memory. Its numbers are the views' for
+/// invented store, the crowded invented lenses and the invented lens kinds (M37), all in memory. Its numbers are the views' for
 /// every lens and five ranges; its parts fit at the minimum window, the default one and
 /// 1440 × 900; Back shows the list as it was left, pixel for pixel; and what opens and leaves it.
 /// Returns the failures.
@@ -39,14 +39,17 @@ enum LensPageCheck {
         let id = try sample.importSource(SampleSource()).sourceId
         try LargeInventedSource.addAll(to: large)
         _ = try crowded.importSource(CrowdedLenses())
+        let kinds = try MediaStore.inMemory()
+        _ = try kinds.importSource(LensKinds())
         return [Shelf(name: "sample", store: sample, sourceId: id, items: try items(SampleSource())),
                 Shelf(name: "large", store: large, sourceId: nil, items: try (0...2).flatMap { try items(LargeInventedSource(part: $0)) }),
-                Shelf(name: "crowded", store: crowded, sourceId: nil, items: try items(CrowdedLenses()))]
+                Shelf(name: "crowded", store: crowded, sourceId: nil, items: try items(CrowdedLenses())),
+                Shelf(name: "kinds", store: kinds, sourceId: nil, items: try items(LensKinds()))]
     }
 
     static func run() async -> [String] {
         guard let shelves = try? shelves() else { return ["the invented stores"] }
-        // `-lensPagePart leaving`: that part alone (numbers, fit, back, leaving, rescan).
+        // `-lensPagePart leaving`: that part alone (numbers, fit, reading, back, leaving, rescan).
         let only = UserDefaults.standard.string(forKey: "lensPagePart")
         func runs(_ part: String) -> Bool { only == nil || only == part }
         // The numbers off the main thread, beside the screens: neither waits for the other.
@@ -56,6 +59,7 @@ enum LensPageCheck {
             return await group.reduce(into: (0, [String]())) { $0.0 += $1.0; $0.1 += $1.1 }
         } }.value
         if runs("fit") { for shelf in shelves { await fit(shelf) } }
+        if runs("reading") { await reading(shelves[0]) }
         if runs("back") { await back(shelves[1]) }
         if runs("leaving") { await leaving(shelves[1]) }
         if runs("rescan") { await rescan() }
@@ -188,7 +192,7 @@ enum LensPageCheck {
         for (size, name) in [(ContentView.minimumSize, "minimum"), (ContentView.defaultSize, "default"), (CGSize(width: 1440, height: 900), "1440 × 900")] {
             let stage = Stage(model, size: size)
             defer { stage.close() }
-            var wrong: [String] = [], cut = 0
+            var wrong: [String] = [], cut = 0, kinds: Set<LensKind> = [], phoneLines: Set<Int> = []
             for lens in lenses {
                 LensPageFit.reset()
                 await model.openLensAndWait(lens)
@@ -198,15 +202,15 @@ enum LensPageCheck {
                       let panel = LensPageFit.frames["panel"], let column = LensPageFit.frames["column"] else { wrong.append("\(lens): not drawn"); continue }
                 if facts.maxY > panel.maxY + 0.5 { wrong.append("\(lens): column ends at \(facts.maxY), panel at \(panel.maxY)") }
                 if facts.maxX > column.minX + LensPageFacts.width + 0.5 { wrong.append("\(lens): column too wide") }
-                let space = column.maxY - facts.minY, step = LensPageFacts.step(for: page.item, height: space)
-                let real = LensPageFacts.measuredStep(for: page.item, height: space)
+                let space = column.maxY - facts.minY, step = LensPageFacts.step(for: page, height: space)
+                let real = LensPageFacts.measuredStep(for: page, height: space)
                 if step != real { wrong.append("\(lens): name size step \(step), measured \(real)") }
                 if LensPageFacts.steps[step].cuts { cut += 1 }
                 let font = NSFont(name: Typography.displayFontName, size: LensPageFacts.steps[step].name)!
                 // Its lines are the words the arithmetic put on them: none broken, at a slash or a hyphen either.
                 if !LensPageFacts.steps[step].cuts {
                     let lines = (title.height / ceil(font.ascender - font.descender + font.leading)).rounded()
-                    if Int(lines) != LensPageFacts.lines(of: page.item.label, font: font).count { wrong.append("\(lens): name on \(Int(lines)) lines") }
+                    if Int(lines) != LensPageFacts.lines(of: page, font: font).count { wrong.append("\(lens): name on \(Int(lines)) lines") }
                 }
                 if title.height > (font.ascender - font.descender) * 2.2 { wrong.append("\(lens): name on more than two lines") }
                 for (chart, size) in LensPageFit.charts {
@@ -219,14 +223,57 @@ enum LensPageCheck {
                     }
                     if layout.bars.contains(where: { !bounds.contains($0.rect) }) { wrong.append("\(lens) \(chart): a bar outside") }
                 }
-                if page.item.photos > 0, LensPageFit.charts.count + PageChart.allCases.filter({ $0.nothing(page.item) != nil }).count != 4 {
-                    wrong.append("\(lens): \(LensPageFit.charts.count) charts drawn")
+                // Its kind's charts, and no other: a chart alone in its row as wide as two.
+                let drawable = page.charts.joined().filter { $0.nothing(page.item) == nil }
+                if Set(LensPageFit.charts.keys) != Set(drawable) { wrong.append("\(lens), \(page.kind): drew \(LensPageFit.charts.keys.map(\.id).sorted())") }
+                for row in page.charts where row.count == 1 {
+                    if let size = LensPageFit.charts[row[0]], abs(size.width - (panel.width - 48)) > 1 { wrong.append("\(lens) \(row[0]): \(size.width) wide in \(panel.width)") }
+                }
+                kinds.insert(page.kind)
+                if page.kind == .phone, page.lines.contains(where: { ["widest", "stopsLeft", "focal"].contains($0.id) }) { wrong.append("\(lens): a phone's lens with a maximum") }
+                // A phone lens's name breaks at its dot or not at all, and then the dot is gone.
+                if page.kind == .phone, !LensPageFacts.steps[step].cuts {
+                    let lines = LensPageFacts.lines(of: page, font: font)
+                    if lines != [page.item.label.uppercased()], lines != page.nameParts.map({ $0.uppercased() }) { wrong.append("\(lens): broken as \(lines)") }
+                    phoneLines.insert(lines.count)
                 }
                 model.closeLensPage()
                 await stage.settle(5)
             }
-            check(wrong, of: lenses.count, "\(shelf.name), \(name): every lens's page fits, four charts, \(cut) names cut in the middle")
+            check(wrong, of: lenses.count, "\(shelf.name), \(name): every lens's page fits, its kind's charts (\(kinds.map { "\($0)" }.sorted().joined(separator: ", "))), "
+                  + "\(cut) names cut in the middle, phone lenses' names on \(phoneLines.sorted()) lines")
         }
+    }
+
+    /// M37-03: what VoiceOver reads on each kind of page, in its order: the way back, Share image,
+    /// the name, the photos, the lines, then one sentence for each chart drawn, and nothing else.
+    /// And a row of the list: a button that says its lens, photos and share. And M37-00c: a name
+    /// cut in a chart is cut with the one character "…".
+    private static func reading(_ shelf: Shelf) async {
+        NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        let model = await model(shelf), stage = Stage(model, size: ContentView.defaultSize)
+        defer { stage.close() }
+        await stage.settle(500)
+        func text(_ node: AXNode) -> String { [node.axLabel, node.axValue].compactMap { $0 }.first { !$0.isEmpty } ?? "" }
+        let rows = model.summary(for: model.selected)!.listRows.filter { !$0.isOther }
+        let buttons = C.descendants(stage.host).filter { $0.axRole == NSAccessibility.Role.button.rawValue }.map(text)
+        check(rows.filter { !buttons.contains($0.spokenRow) }.map(\.label), of: rows.count, "a row of the list is a button that reads as \"\(rows[0].spokenRow)\"")
+        for lens in ["XF18-55mmF2.8-4 R LM OIS", "XF23mmF2 R WR", "iPhone 13 · main"] {
+            await model.openLensAndWait(lens)
+            await stage.settle(400)
+            guard let page = model.lensPage else { check(false, "\(lens): a page"); continue }
+            let nodes = C.descendants(stage.host).filter { ($0.axIdentifier ?? "").hasPrefix("lensPage.") || $0.axIdentifier == "statistics.shareImage" }
+            // `descendants` lists the last first.
+            var read: [String] = []
+            for node in nodes.reversed() where !text(node).isEmpty && read.last != text(node) { read.append(text(node)) }
+            let photos = "\(page.item.photos.formatted()), \(page.item.photosNoun), \(page.item.shareLine)"
+            let expected = ["All lenses", "Share image", page.item.label, photos] + page.lines.map(\.text) + page.charts.joined().map { $0.spoken(page.item) }
+            check(read.map { $0.lowercased() } == expected.map { $0.lowercased() }, "\(page.kind): read in order, only what is drawn (\(read.count) things)" + (read == expected ? "" : ": \(read)"))
+            model.closeLensPage()
+            await stage.settle(100)
+        }
+        let cut = PageChartMetrics.screen.fitted("ONE HUNDRED MEGAPIXEL MARK IV", within: 130)
+        check(cut.contains("\u{2026}") && !cut.contains("..") && PageChartMetrics.screen.width(cut) <= 130, "a camera's name is cut with one ellipsis character (\(cut))")
     }
 
     /// The list before a page and after Back, as bitmaps, in every state it can be left in.

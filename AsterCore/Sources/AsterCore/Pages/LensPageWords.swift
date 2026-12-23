@@ -1,7 +1,46 @@
 import Foundation
 
-// M36-04: what the lens page says, for the screen, VoiceOver and (M37) the card. Sentence case:
+// M36-04: what the lens page says, for the screen, VoiceOver and the card (M37). Sentence case:
 // the screen sets its labels in capitals.
+
+extension LensPage {
+    /// The small charts its kind of lens has, row by row; a chart alone in its row is as wide as
+    /// two. A prime has no Focal lengths; a phone's lens has neither that nor Apertures.
+    public var charts: [[PageChart]] {
+        switch kind {
+        case .zoom: [[.timeline, .companions], [.focalLengths, .apertures]]
+        case .prime: [[.timeline, .companions], [.apertures]]
+        case .phone: [[.timeline], [.companions]]
+        }
+    }
+
+    /// A line under the photos.
+    public struct Line: Sendable, Hashable, Identifiable {
+        public let id: String
+        public let text: String
+    }
+
+    /// The lines under the photos, as drawn and as read.
+    public var lines: [Line] {
+        [("used", item.usedLine), ("focal", item.focalLine), ("widest", item.widestLine), ("mostly", item.mostlyLine), ("stopsLeft", item.stopsLeftLine),
+         ("phone", kind == .phone ? "A phone lens: its aperture and focal length are fixed." : nil)]
+            .compactMap { id, text in text.map { Line(id: id, text: $0) } }
+    }
+
+    /// The name in the parts it may break between: a phone's lens at its dot, which is then not
+    /// drawn ("iPhone 13" over "ultra wide"); every other name is one part, broken between words.
+    public var nameParts: [String] {
+        CleanUp.phoneLensParts(item.label).map { [$0.device, $0.camera] } ?? [item.label]
+    }
+}
+
+extension SummaryRow {
+    /// A row of the list for VoiceOver: "XF23mmF2 R WR, 204 photos, 15 percent".
+    public var spokenRow: String {
+        let percent = Int((share * 100).rounded())
+        return "\(label), \(value.formatted()) \(value == 1 ? "photo" : "photos"), \(percent == 0 && value > 0 ? "less than 1" : String(percent)) percent"
+    }
+}
 
 extension ItemPage {
     public var photosNoun: String { photos == 1 ? "photo" : "photos" }
@@ -18,15 +57,24 @@ extension ItemPage {
         return "First used \(text(firstUsed)) · last used \(text(lastUsed))"
     }
 
+    /// "23 mm · 35 mm in full-frame terms"; "23 mm" where the equivalent is not known.
+    public var focalLine: String? {
+        guard let focal else { return nil }
+        func text(_ length: Double) -> String { "\(CleanUp.focalLengthKey(length)) mm" }
+        return text(focal.length) + (focal.equivalent.map { " · \(text($0)) in full-frame terms" } ?? "")
+    }
+
     /// "Widest f/1.4 · from the file"; "Widest f/2.8 – f/4 · from its name".
-    public var widestLine: String? {
+    public var widestLine: String? { widestText.map { "\($0) · \(widest?.origin.words ?? "")" } }
+
+    /// "Widest f/2.8 – f/4".
+    var widestText: String? {
         guard let widest else { return nil }
         func text(_ value: Double) -> String {
             let tenth = (value * 10).rounded() / 10
             return "f/" + (tenth == tenth.rounded() ? String(Int(tenth)) : String(format: "%.1f", tenth))
         }
-        let ends = widest.varies ? "\(text(widest.widest)) – \(text(widest.narrowest))" : text(widest.widest)
-        return "Widest \(ends) · \(widest.origin.words)"
+        return "Widest " + (widest.varies ? "\(text(widest.widest)) – \(text(widest.narrowest))" : text(widest.widest))
     }
 
     /// "Mostly on X-T3 · 62%".

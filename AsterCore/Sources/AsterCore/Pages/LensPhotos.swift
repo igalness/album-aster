@@ -12,6 +12,10 @@ public struct LensPhotos: Sendable {
     let stops: ByMonth?
     let widest: WidestAperture?
     let kind: LensKind
+    /// A prime's one focal length.
+    let focal: OneFocalLength?
+    /// Its oldest and newest use, by My gear's rule (`Statistics.dayUsed`).
+    let firstUsed: Day?, lastUsed: Day?
     let known: KnownLenses
 
     /// Whether it still answers for `filters`, whatever their range.
@@ -109,8 +113,10 @@ extension Statistics {
     /// Counts the photos of `lens` for the sources of `filters`; their range is not used. Stops
     /// between queries when its task is cancelled.
     ///
-    /// - Parameter known: the same sources' lenses, where they have been counted already.
-    public func lensPhotos(_ lens: String, filters: FilterSet, known: KnownLenses? = nil) throws -> LensPhotos {
+    /// - Parameters:
+    ///   - known: the same sources' lenses, where they have been counted already.
+    ///   - today: no day after it counts as a use.
+    public func lensPhotos(_ lens: String, filters: FilterSet, known: KnownLenses? = nil, today: Day = .today()) throws -> LensPhotos {
         let known = try known ?? knownLenses(filters: filters)
         try Task.checkCancellation()
         let isPhone = CleanUp.isDeviceLens(lens)
@@ -127,7 +133,7 @@ extension Statistics {
 
         let names = known.names[lens] ?? []
         var arguments = StatementArguments(conditionArguments) + StatementArguments(names)
-        let parts = dimensions.enumerated().map { index, dimension in
+        var parts = dimensions.enumerated().map { index, dimension in
             arguments += [dimension.unknownKey]
             let inclusion = dimension.inclusion.map { "WHERE (\($0))" } ?? ""
             return """
@@ -135,6 +141,17 @@ extension Statistics {
                 FROM lens_photos m \(inclusion) GROUP BY month, key
                 """
         }
+        // Two parts more: its first and last use; and, for a prime alone, for its 35mm equivalent, the
+        // ratios behind the crop factor Focal lengths uses (`cropFactor(forLens:)`), each distinct one once.
+        let used = dimensions.count, ratios = dimensions.count + 1
+        parts.append("SELECT \(used), MIN(day), MAX(day), COUNT(*) FROM (SELECT \(Self.dayUsed) AS day FROM lens_photos m)")
+        arguments += [today.key]
+        let named = isPhone ? nil : CleanUp.focalLength(fromLensName: lens)
+        if !isPhone { parts.append("""
+            SELECT \(ratios), NULL, aster_focal35(make_raw, model_raw, focal_length, focal_length_35) / focal_length, n FROM (
+              SELECT make_raw, model_raw, focal_length, focal_length_35, COUNT(*) AS n FROM lens_photos WHERE focal_length > 0
+              \(named == nil ? "AND (SELECT aster_focal_length(MIN(focal_length)) = aster_focal_length(MAX(focal_length)) FROM lens_photos WHERE focal_length > 0)" : "") GROUP BY 1, 2, 3, 4)
+            """) }
         let sql = """
             WITH lens_photos AS MATERIALIZED (
                 SELECT * FROM media_item m NOT INDEXED
@@ -142,16 +159,42 @@ extension Statistics {
             \(parts.joined(separator: "\nUNION ALL\n"))
             """
         var cells = Array(repeating: [LensPhotos.ByMonth.Cell](), count: dimensions.count)
+        var firstUsed: Day?, lastUsed: Day?, factors: [(factor: Double, count: Int)] = []
         for row in try store.writer.read({ db in try Row.fetchAll(db, sql: sql, arguments: arguments) }) {
-            cells[row["part"]].append(.init(month: row["month"], key: row["key"], count: row["n"]))
+            let part: Int = row["part"]
+            if part == used {
+                firstUsed = (row["month"] as String?).flatMap(Day.init(key:))
+                lastUsed = (row["key"] as String?).flatMap(Day.init(key:))
+                continue
+            }
+            if part == ratios {
+                if let factor: Double = row["key"] { factors.append((factor, row["n"])) }
+                continue
+            }
+            cells[part].append(.init(month: row["month"], key: row["key"], count: row["n"]))
         }
         let counted = zip(dimensions, cells).map { LensPhotos.ByMonth(dimension: $0, cells: $1) }
 
         // A phone's or tablet's own lens; a prime when its name gives one focal length, or one
         // holds every photo it has; else a zoom. Its kind is its own, not the range's.
-        let lengths = Set(counted[2].cells.map(\.key)).subtracting([counted[2].dimension.unknownKey]).count
-        let kind: LensKind = isPhone ? .phone : CleanUp.focalLength(fromLensName: lens) != nil || lengths == 1 ? .prime : .zoom
+        let lengths = Set(counted[2].cells.map(\.key)).subtracting([counted[2].dimension.unknownKey])
+        let kind: LensKind = isPhone ? .phone : named != nil || lengths.count == 1 ? .prime : .zoom
+        // The one length its photos have, else the one its name gives.
+        let length = kind == .prime ? (lengths.count == 1 ? lengths.first.flatMap(Double.init) : nil) ?? named : nil
+        let focal = length.map { length in OneFocalLength(length: length, equivalent: Self.median(factors).map { $0 * length }) }
         return LensPhotos(lens: lens, months: counted[0], cameras: counted[1], focalLengths: counted[2], apertures: counted[3],
-                          stops: widest == nil ? nil : counted[4], widest: widest, kind: kind, known: known)
+                          stops: widest == nil ? nil : counted[4], widest: widest, kind: kind,
+                          focal: focal, firstUsed: firstUsed, lastUsed: lastUsed, known: known)
+    }
+
+    /// The middle of `values`, each there `count` times; between two middles, halfway.
+    private static func median(_ values: [(factor: Double, count: Int)]) -> Double? {
+        let sorted = values.sorted { $0.factor < $1.factor }, total = sorted.reduce(0) { $0 + $1.count }
+        guard total > 0 else { return nil }
+        func at(_ index: Int) -> Double {
+            var passed = 0
+            return sorted.first { passed += $0.count; return passed > index }!.factor
+        }
+        return total.isMultiple(of: 2) ? (at(total / 2 - 1) + at(total / 2)) / 2 : at(total / 2)
     }
 }

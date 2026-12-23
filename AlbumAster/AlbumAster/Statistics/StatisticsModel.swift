@@ -1699,6 +1699,8 @@ final class StatisticsModel {
     /// list. Set only once it is counted, so there is never a blank one. Not remembered: the app
     /// never starts on a page.
     private(set) var lensPage: LensPage?
+    /// M37-03: the lens whose page just closed: its row takes the keyboard. Only its value's change counts.
+    var rowForKeys: String?
     /// What the page adds up for a range, while it shows.
     @ObservationIgnored private var lensPhotos: LensPhotos?
     /// Bumped at every count of a page and at every way off one, so only the newest lands.
@@ -1917,6 +1919,11 @@ final class StatisticsModel {
 
     /// The Share image button works: the statistic showing has something to draw.
     var canShare: Bool { (summary(for: selected)?.total ?? 0) > 0 }
+    /// The lens card of the page showing (M37-04); `nil` with no page, or no photo on it.
+    func lensCard() -> LensCard? {
+        lensPage.flatMap { LensCard(page: $0, track: histogram, isSample: isSample, isPartial: isPartial) }
+    }
+
     /// Save View… works: a statistic's list or chart shows, with something to draw, and fewer than twenty are saved.
     var canSaveView: Bool { canShare && !showsGear && lensPage == nil && !savedViews.views.isFull }
 }

@@ -1289,6 +1289,75 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         app.buttons["back"].click()
     }
 
+    /// M36-04: the first lens row of the Lenses list, and the label it is found by.
+    @MainActor private func lensRow() -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "XF23mmF2")).firstMatch
+    }
+
+    @MainActor private func pageOpens(_ why: String) {
+        XCTAssertTrue(app.buttons["lensPage.back"].waitForExistence(timeout: 5), "\(why) did not open the lens's page")
+        XCTAssertTrue(Self.text(element("lensPage.name")).localizedCaseInsensitiveContains("XF23mmF2"), "the page is \(Self.text(element("lensPage.name")))")
+    }
+
+    @MainActor private func listReturns(_ why: String) {
+        XCTAssertTrue(app.buttons["lensPage.back"].waitForNonExistence(timeout: 5), "\(why) did not leave the page")
+        XCTAssertTrue(lensRow().waitForExistence(timeout: 5), "\(why) did not bring the list back")
+        XCTAssertTrue(app.buttons["statistic.lenses"].isSelected, "\(why) left the Lenses tab")
+    }
+
+    /// M36-04: a click on a lens's row opens its page; "All lenses", Escape and
+    /// View › All Lenses each bring the list back, and only a page has something to go back from.
+    @MainActor func testLensPageOpensAndGoesBack() {
+        openSample("lenses")
+        XCTAssertTrue(lensRow().waitForExistence(timeout: 5), "no lens row is a button")
+        lensRow().click()
+        pageOpens("a click")
+        app.buttons["lensPage.back"].click()
+        listReturns("All lenses")
+        lensRow().click()
+        pageOpens("a second click")
+        app.typeKey(.escape, modifierFlags: [])
+        listReturns("Escape")
+        lensRow().click()
+        pageOpens("a third click")
+        chooseInViewMenu("All Lenses")
+        listReturns("View › All Lenses")
+        app.menuBars.menuBarItems["View"].click()
+        XCTAssertFalse(app.menuBars.menuItems["All Lenses"].isEnabled, "All Lenses is enabled on the list")
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    /// M36-04: another view of the tab and another tab leave the page, and Lenses is its list again.
+    @MainActor func testLeavingTheLensPageShowsTheList() {
+        openSample("lenses")
+        lensRow().click()
+        pageOpens("a click")
+        showStatistic("apertures", in: app)
+        XCTAssertTrue(app.buttons["lensPage.back"].waitForNonExistence(timeout: 5), "Apertures shows the page")
+        showStatistic("lenses", in: app)
+        listReturns("Apertures and back")
+        lensRow().click()
+        pageOpens("a click")
+        app.buttons["statistic.years"].click()
+        XCTAssertTrue(waitFor { self.app.buttons["statistic.years"].isSelected }, "Years did not open")
+        showStatistic("lenses", in: app)
+        listReturns("Years and back")
+    }
+
+    /// M36-04: a drag of the range's handle that ends over a lens's row sets the range and opens nothing.
+    @MainActor func testRangeDragEndingOverALensRowOpensNothing() {
+        openSample("lenses")
+        XCTAssertTrue(lensRow().waitForExistence(timeout: 5))
+        let lower = element("range.lower")
+        XCTAssertTrue(lower.waitForExistence(timeout: 5))
+        let row = lensRow().frame
+        XCTAssertTrue(row.midX > lower.frame.midX + 20 && row.midY > lower.frame.maxY, "the row is not below the band")
+        let start = lower.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.2, thenDragTo: lensRow().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        XCTAssertTrue(app.buttons["range.reset"].waitForExistence(timeout: 5), "no range after dragging")
+        XCTAssertFalse(app.buttons["lensPage.back"].waitForExistence(timeout: 2), "letting go of the handle over a row opened its page")
+    }
+
     @MainActor private func chooseInViewMenu(_ title: String) {
         app.menuBars.menuBarItems["View"].click()
         app.menuBars.menuItems[title].click()

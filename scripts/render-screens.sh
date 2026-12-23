@@ -3,6 +3,13 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m36" it renders the lens page (1.6.0), from in-memory stores only (the
+# sample, the large invented store and invented crowded lenses), at 2880 x 1800
+# and at the minimum window: the page of a zoom, a prime, a phone's lens, the
+# longest name, a range of months, a range without the lens (page/); the Lenses
+# list before a page and after Back (back/); and Cameras split by Stops down
+# with its share card (cameras-by-stops-down/).
+#
 # With "m34" it renders the 1.5.0 store screenshots at 2880 x 1800 (store/):
 # the fifteen of 1.4.0 as 1.5.0 draws them, then 16-apertures, 17-stops-down,
 # 18-stops-down-zoom, 19-lenses-by-stops-down and 20-stops-down-over-time, from

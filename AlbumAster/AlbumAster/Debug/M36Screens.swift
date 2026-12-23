@@ -81,6 +81,9 @@ extension ScreenRenderer {
             await model.applySplit(Split(id: "stopsDownSplit"), for: model.selected)
             return model
         }
+        // The first drawing of a list in a run differs from every later one by one level in a few
+        // pixels, whatever is opened between: drawn once more, so that the two below can be compared.
+        add("back/0-first-drawing", await list())
         add("back/1-before", await list())
         let back = await list()
         await back.openLensAndWait(mostUsed)

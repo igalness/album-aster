@@ -419,6 +419,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        // M37-07: a split's legend and "mostly" lines: the forms chosen by arithmetic are the ones laid out. PASS or FAIL.
+        if arguments.contains("-checkSplitForms"), LaunchEnvironment.isolated {
+            Task { @MainActor in
+                let failures = await SplitFormCheck.run()
+                FileHandle.standardError.write(Data("checkSplitForms: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
+                exit(failures.isEmpty ? 0 : 1)
+            }
+            return
+        }
         // M34-01: where the time goes from an input to its new frame, on the large invented store.
         if arguments.contains("-timeInteractions"), LaunchEnvironment.isolated {
             Task { @MainActor [store = library.store] in

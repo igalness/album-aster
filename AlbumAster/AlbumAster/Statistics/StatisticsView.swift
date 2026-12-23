@@ -1161,9 +1161,9 @@ struct ListRow: View {
     var overTime: OverTimeLine?
     /// M28-02: on "Smaller items", how many items it holds and what a click does.
     var smaller: SmallerLine?
-    /// M36-00: a hidden copy that only gives the layout the row's height. Its "mostly" line is
-    /// one line in every form, so only the last, which fits any width, is made; and it has the
-    /// plain chip, of the strip's size.
+    /// M36-00, M37-07: a hidden copy that only gives the layout the row's height: its name and
+    /// numbers, which decide where the name breaks, and room for the chip, the icon and the
+    /// "mostly" line, whose sizes are known.
     var measuring = false
 
     @Environment(\.accentColors) private var accent
@@ -1226,7 +1226,8 @@ struct ListRow: View {
         let _ = TickProbe.count("list row body")
         #endif
         HStack(spacing: 12) {
-            if let split, !measuring { SplitStrip(strip: split.strip) }
+            if measuring { Color.clear.frame(width: 20, height: 20) }
+            else if let split { SplitStrip(strip: split.strip) }
             else if let overTime { OverTimeStrip(cells: overTime.cells) }
             else { SwatchChip(color: color) }
             icon
@@ -1239,24 +1240,7 @@ struct ListRow: View {
                         // M21-00a: the value is what must stay readable. The whole line if it
                         // fits; else without "Mostly"; else the name cut in the middle, so its
                         // start and its end show. Its numbers always show.
-                        ViewThatFits(in: .horizontal) {
-                            if !measuring {
-                                if let lead = text.lead {
-                                    HStack(spacing: 4) {
-                                        Text("\(lead) \(text.name)").lineLimit(1).fixedSize()
-                                        if !text.numbers.isEmpty { Text(text.numbers).lineLimit(1).fixedSize() }
-                                    }
-                                }
-                                HStack(spacing: 4) {
-                                    Text(text.name).lineLimit(1).fixedSize()
-                                    if !text.numbers.isEmpty { Text(text.numbers).lineLimit(1).fixedSize() }
-                                }
-                            }
-                            HStack(spacing: 4) {
-                                Text(text.name).lineLimit(1).truncationMode(.middle)
-                                if !text.numbers.isEmpty { Text(text.numbers).lineLimit(1).fixedSize() }
-                            }
-                        }
+                        MostlyLine(text: text, measuring: measuring)
                         .labelText(11, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("statistics.mostly")
@@ -1298,6 +1282,42 @@ struct ListRow: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// The line's words, in the first of its forms that fits: whole; without "Mostly"; the name cut
+    /// in its middle. M37-07: chosen by arithmetic from the words' widths, each measured once, and
+    /// that form alone is built.
+    struct MostlyLine: View {
+        let text: (lead: String?, name: String, numbers: String)
+        /// The hidden row needs the line's height alone.
+        var measuring = false
+
+        static let type = LabelMeasure(size: 11), gap: CGFloat = 4
+
+        /// The width of each form that shows all its words, widest first, and of the last at its widest.
+        static func widths(_ text: (lead: String?, name: String, numbers: String)) -> [CGFloat] {
+            let numbers = text.numbers.isEmpty ? 0 : gap + type.width(text.numbers)
+            return (text.lead.map { [type.width("\($0) \(text.name)") + numbers] } ?? []) + [type.width(text.name) + numbers]
+        }
+
+        var body: some View {
+            if measuring {
+                Color.clear.frame(height: Self.type.height)
+            } else {
+                let widths = Self.widths(text)
+                OneLineForm(widths: widths, height: Self.type.height) {
+                    GeometryReader { space in
+                        let form = widths.firstIndex { $0 <= space.size.width }
+                        HStack(spacing: Self.gap) {
+                            if form == 0, let lead = text.lead { Text("\(lead) \(text.name)").lineLimit(1).fixedSize() }
+                            else if form != nil { Text(text.name).lineLimit(1).fixedSize() }
+                            else { Text(text.name).lineLimit(1).truncationMode(.middle) }
+                            if !text.numbers.isEmpty { Text(text.numbers).lineLimit(1).fixedSize() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private func smallerWords(_ items: String?, _ action: String) -> some View {
         HStack(spacing: 4) {
             if let items {
@@ -1319,7 +1339,9 @@ struct ListRow: View {
 
     @ViewBuilder private var icon: some View {
         if hasIcons {
-            if row.isOther {
+            if measuring {
+                Color.clear.frame(width: 28, height: 28)
+            } else if row.isOther {
                 GlyphView(glyph: .more, size: 28, lineWidth: 2)
             } else if statistic.id == "cameras" {
                 let brand = CleanUp.splitCameraKey(row.key).brand
@@ -1821,16 +1843,6 @@ struct SplitLegend: View {
     private var variants: [Variant] { Self.variants(split.split, onCard: onCard) }
     private var mostLines: Int { variants.map(\.lines).max() ?? 2 }
 
-    /// M36-00: the forms that differ in what they draw, in their order. With short names most
-    /// forms cut nothing and read alike; each was still built and measured, only to fail or fit
-    /// as the one before it.
-    private var distinctVariants: [Variant] {
-        var seen: Set<[String]> = []
-        return variants.filter { variant in
-            seen.insert(["\(variant.lines)", title(variant)] + split.series.map { name($0, variant) }).inserted
-        }
-    }
-
     private func title(_ variant: Variant) -> String {
         variant.compact ? split.split.compactName ?? split.split.name : split.split.name
     }
@@ -1840,34 +1852,72 @@ struct SplitLegend: View {
                           limit: variant.limit)
     }
 
+    /// Between two items, and between two lines.
+    private static let spacing: CGFloat = 14, lineSpacing: CGFloat = 6
+
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            ForEach(distinctVariants, id: \.self) { variant in
-                HeightBudget(maxHeight: variant.lines < mostLines ? height(variant.lines) : nil) {
-                FlowLayout(spacing: 14, lineSpacing: 6) {
-                    Text(title(variant)).labelText(fontSize, tracking: 0.14)
-                    ForEach(split.series) { series in
-                        HStack(spacing: 6) {
-                            Rectangle().fill(colors[series.id] ?? Theme.panelInk).frame(width: 10, height: 10)
-                            Text(name(series, variant)).labelText(fontSize, weight: .regular, tracking: 0.08)
-                                .lineLimit(1).fixedSize()
-                        }
-                        .opacity(series.total == 0 ? 0.4 : 1)
-                        .contentShape(Rectangle())
-                        .onHover { inside in
-                            if inside { hovered.wrappedValue = HoveredSegment(series: series.id, row: nil) }
-                            else if hovered.wrappedValue?.series == series.id { hovered.wrappedValue = nil }
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                }
-            }
+        // M37-07: the form is chosen by arithmetic, and it alone is built.
+        GeometryReader { space in
+            items(form(in: space.size))
         }
         .frame(maxWidth: .infinity, maxHeight: height(mostLines), alignment: .topLeading)
         .foregroundStyle(Theme.panelInk)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("statistics.legend")
+    }
+
+    private func items(_ variant: Variant) -> some View {
+        FlowLayout(spacing: Self.spacing, lineSpacing: Self.lineSpacing) {
+            Text(title(variant)).labelText(fontSize, tracking: 0.14)
+            ForEach(split.series) { series in
+                HStack(spacing: 6) {
+                    Rectangle().fill(colors[series.id] ?? Theme.panelInk).frame(width: 10, height: 10)
+                    Text(name(series, variant)).labelText(fontSize, weight: .regular, tracking: 0.08)
+                        .lineLimit(1).fixedSize()
+                }
+                .opacity(series.total == 0 ? 0.4 : 1)
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    if inside { hovered.wrappedValue = HoveredSegment(series: series.id, row: nil) }
+                    else if hovered.wrappedValue?.series == series.id { hovered.wrappedValue = nil }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    #if DEBUG
+    /// For the check: the form a `ViewThatFits` of them all took until M37-07, by laying each out.
+    func measuredForm(in space: CGSize) -> Variant {
+        variants.first { variant in
+            let tall = NSHostingController(rootView: items(variant)).sizeThatFits(in: CGSize(width: space.width, height: 9_999)).height
+            return tall <= space.height && (variant.lines == mostLines || tall <= height(variant.lines) + 0.5)
+        } ?? variants[variants.count - 1]
+    }
+    var mostHeight: CGFloat { height(mostLines) }
+    #endif
+
+    /// The first form that fits `space` on the lines it may take, else the last. Each name is
+    /// measured once, however many forms write it alike.
+    func form(in space: CGSize) -> Variant {
+        let heading = LabelMeasure(size: fontSize, weight: .semibold, tracking: 0.14), label = LabelMeasure(size: fontSize)
+        var known: [String: CGFloat] = [:]
+        func item(_ name: String) -> CGFloat {
+            if let width = known[name] { return width }
+            let width = 10 + 6 + label.width(name)
+            known[name] = width
+            return width
+        }
+        let line = max(heading.height, label.height, 10)
+        return variants.first { variant in
+            var lines = 1, x = heading.width(title(variant))
+            for series in split.series {
+                let width = item(name(series, variant))
+                if x + Self.spacing + width > space.width { lines += 1; x = width } else { x += Self.spacing + width }
+            }
+            let tall = line * CGFloat(lines) + Self.lineSpacing * CGFloat(lines - 1)
+            return tall <= space.height && (variant.lines == mostLines || tall <= height(variant.lines) + 0.5)
+        } ?? variants[variants.count - 1]
     }
 
     /// The legend's forms, tried in turn until one fits on two lines: the names cut ever
@@ -1898,16 +1948,15 @@ struct SplitLegend: View {
     }
 }
 
-/// Its content, or an overflowing height when the content needs more than `maxHeight`,
-/// so that a ViewThatFits passes over it (M26-00c: a legend form held to fewer lines).
-struct HeightBudget: Layout {
-    let maxHeight: CGFloat?
+/// One line that takes the width of the widest of its forms that fits the width offered, else all
+/// of that: what a `ViewThatFits` of the forms would take, without making them (M37-07).
+struct OneLineForm: Layout {
+    let widths: [CGFloat]
+    let height: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let content = subviews.first else { return .zero }
-        let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        guard let maxHeight, size.height > maxHeight + 0.5 else { return content.sizeThatFits(proposal) }
-        return CGSize(width: size.width, height: size.height + 100_000)
+        let offered = proposal.width ?? .infinity
+        return CGSize(width: widths.first { $0 <= offered } ?? offered, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

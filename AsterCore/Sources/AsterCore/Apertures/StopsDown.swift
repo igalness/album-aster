@@ -175,7 +175,7 @@ extension Dimension {
         unknownKey: "unknown", ordering: .fixed(StopsDown.wholeStops), grouped: groupedStop(0)
     )
 
-    /// M33-04: the split by Stops down, on Lenses and Years: whole stops in order, then
+    /// M33-04: the split by Stops down, on Lenses and Years (M36-02: and Cameras): whole stops in order, then
     /// "Phone" (phones and tablets, in the grey of Other), then Unknown.
     public static let stopsDownSplit = Dimension(
         id: "stopsDownSplit", name: "Stops down",

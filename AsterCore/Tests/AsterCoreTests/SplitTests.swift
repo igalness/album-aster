@@ -101,7 +101,8 @@ private struct Cell: Hashable {
         // M25-04: Focal range last on six statistics; not on Focal ranges nor Focal lengths.
         #expect(table == [
             "brands": ["Camera", "Lens", "Country", "Focal range"],
-            "cameras": ["Lens", "Country", "Focal range"],
+            // M36-02: Stops down on Cameras too.
+            "cameras": ["Lens", "Country", "Focal range", "Stops down"],
             "phoneCameras": ["Brand", "Camera", "Lens", "Country", "Focal range"],
             "lenses": ["Camera", "Country", "Focal range", "Stops down"],
             "focalRanges": ["Brand", "Camera", "Lens", "Country"],
@@ -127,11 +128,11 @@ private struct Cell: Hashable {
         var ordered: [String] = []
         for statistic in Statistic.standard + Statistic.standard.filter(\.fillsYearGaps).map({ $0.byMonth() }) {
             for split in statistic.splits where statistic.splitRule(split) == .ordered { ordered.append("\(statistic.id) by \(split.name)") }
-            // M33-04: and Stops down's, on Lenses and Years.
+            // M33-04: and Stops down's, on Lenses and Years; M36-02: and Cameras.
             #expect(statistic.splits.allSatisfy { Split.ordered.contains($0.id) == (statistic.splitRule($0) == .ordered) }, "\(statistic.id)")
         }
         #expect(ordered.filter { $0.hasSuffix(" by Focal range") }.count == 7, "\(ordered)")
-        #expect(ordered.filter { $0.hasSuffix(" by Stops down") } == ["lenses by Stops down", "years by Stops down", "years by Stops down"], "\(ordered)")
+        #expect(ordered.filter { $0.hasSuffix(" by Stops down") } == ["cameras by Stops down", "lenses by Stops down", "years by Stops down", "years by Stops down"], "\(ordered)")
         let years = Statistic.standard.first { $0.id == "years" }!
         #expect(years.splits.filter { !Split.ordered.contains($0.id) }.allSatisfy { years.byMonth().splitRule($0) == .sharedSeries })
     }
@@ -246,8 +247,8 @@ private struct Cell: Hashable {
         }
         // 2 sources × 3 ranges × the table's 28 allowed pairs (M21-00c: Lenses by Brand is gone;
         // M25-04: six by Focal range).
-        // M33-04: two more, Lenses and Years by Stops down.
-        #expect(pairs == 180)
+        // M33-04: two more, Lenses and Years by Stops down; M36-02: Cameras too.
+        #expect(pairs == 186)
     }
 
     @Test func namedSeriesEqualADirectCount() throws {
@@ -583,8 +584,8 @@ private struct Cell: Hashable {
                 }
             }
         }
-        // M33-04: two more, Lenses and Years by Stops down.
-        #expect(pairs == 180)
+        // M33-04: two more, Lenses and Years by Stops down; M36-02: Cameras too.
+        #expect(pairs == 186)
     }
 
     /// M21-00b: a count ahead that is cancelled stops and gives nothing.

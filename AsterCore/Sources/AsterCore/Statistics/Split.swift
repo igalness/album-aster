@@ -69,10 +69,11 @@ public struct Split: Sendable, Hashable, Identifiable {
     /// its own dimension; Cameras not by Brand (a camera has one brand, so every bar
     /// would be one segment), nor Lenses (a lens has one brand too, M21-00c); Focal
     /// lengths not at all (it keeps its own chart). M25-04: Focal range last on six
-    /// statistics; Focal ranges is not split by itself.
+    /// statistics; Focal ranges is not split by itself. M33-04, M36-02: Stops down after it, on
+    /// Lenses, Years and Cameras.
     public static let table: [String: [String]] = [
         "brands": ["camera", "lensName", "country", "focalRange"],
-        "cameras": ["lensName", "country", "focalRange"],
+        "cameras": ["lensName", "country", "focalRange", "stopsDownSplit"],
         "phoneCameras": ["brand", "camera", "lensName", "country", "focalRange"],
         "lenses": ["camera", "country", "focalRange", "stopsDownSplit"],
         "focalRanges": ["brand", "camera", "lensName", "country"],

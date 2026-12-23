@@ -236,12 +236,12 @@ import Testing
         #expect(summary.total == 3 && summary.chartRows.map(\.key) == ["0"] && summary.leftOut == 0)
     }
 
-    /// M33-04: the split's rows add up to the bars they split, on Lenses and on Years.
-    @Test func theSplitAddsUpOnLensesAndYears() throws {
+    /// M33-04, M36-02: the split's rows add up to the bars they split, on Cameras, Lenses and Years.
+    @Test func theSplitAddsUpOnCamerasLensesAndYears() throws {
         let (store, id) = try LensMaximumsTests.store()
         let filters = FilterSet(sourceIds: [id])
         let split = try #require(Split(id: "stopsDownSplit"))
-        for statisticId in ["lenses", "years"] {
+        for statisticId in ["cameras", "lenses", "years"] {
             let statistic = Statistic.standard.first { $0.id == statisticId }!
             #expect(statistic.splits.contains(split) && statistic.splitRule(split) == .ordered)
             let counts = try Statistics(store: store).splitCounts(statistic.dimension, by: split.dimension, filters: filters)
@@ -259,6 +259,37 @@ import Testing
                 #expect(splitSummary.series.last?.kind == .unknown || splitSummary.series.last?.label == "Phone")
             }
         }
-        #expect(Statistic.standard.filter { $0.splits.contains(split) }.map(\.id) == ["lenses", "years"])
+        #expect(Statistic.standard.filter { $0.splits.contains(split) }.map(\.id) == ["cameras", "lenses", "years"])
+    }
+
+    /// M36-02: Cameras split by Stops down. Each segment equals counting that camera's photos one
+    /// by one with the statistic's own per-photo key; a fixed-lens camera that names no lens is
+    /// counted against its stand-in maximum; a phone is all "Phone"; a body with no lens named is Unknown.
+    @Test func camerasSplitByStopsDownCountsEachCamerasOwnPhotos() throws {
+        let (store, id) = try LensMaximumsTests.store()
+        let statistics = Statistics(store: store), filters = FilterSet(sourceIds: [id])
+        let split = try #require(Split(id: "stopsDownSplit"))
+        let cameras = Statistic.standard.first { $0.id == "cameras" }!
+        let counts = try statistics.splitCounts(cameras.dimension, by: split.dimension, filters: filters)
+        var byPhoto: [String: [String: Int]] = [:]
+        try store.writer.read { db in
+            for row in try Row.fetchAll(db, sql: """
+                SELECT \(Dimension.camera.keyExpression) AS camera, \(Dimension.stopsDownSplit.keyExpression) AS stops
+                FROM media_item m WHERE m.source_id = ? AND m.media_kind = 'photo'
+                """, arguments: [id]) {
+                byPhoto[row["camera"] ?? "unknown", default: [:]][row["stops"] ?? "unknown", default: 0] += 1
+            }
+        }
+        var counted: [String: [String: Int]] = [:]
+        for count in counts { counted[count.key, default: [:]][count.splitKey ?? "unknown", default: 0] += count.value }
+        #expect(!byPhoto.isEmpty && counted == byPhoto, "\(counted) \(byPhoto)")
+        let fixed = byPhoto.filter { CleanUp.hasFixedLens(cameraKey: $0.key) }
+        #expect(fixed.contains { camera in !camera.value.keys.contains("phone") && camera.value.keys.contains { Int($0) != nil } },
+                "a fixed-lens camera is counted: \(fixed)")
+        #expect(fixed.contains { $0.value.keys.sorted() == ["phone"] }, "a phone is all Phone: \(fixed)")
+        // The row's line: "Mostly Wide open".
+        let summary = StatisticSummary(groups: try statistics.groupedCounts(.camera, filters: filters), statistic: cameras, chart: .bar)
+        let made = SplitSummary(statistic: cameras, summary: summary, counts: counts, order: SeriesOrder(values: [], unknown: 0), split: split)
+        #expect(made.rule == .ordered && made.mostly.values.contains { $0.label == "Wide open" })
     }
 }

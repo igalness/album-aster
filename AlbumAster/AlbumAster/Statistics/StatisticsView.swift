@@ -681,7 +681,9 @@ private struct StatisticList: View {
             }
             // M33-03: on Stops down, a source scanned before 1.5.0 says so, with its Rescan button.
             // M34-00a: on All sources one note names them all, and its one button rescans them in turn.
-            if statistic.id == "stopsDown", !model.sourcesToRescan.isEmpty {
+            // M36-02: and on Cameras while it is split by Stops down.
+            if statistic.id == "stopsDown" || (statistic.id == "cameras" && split?.split.id == Dimension.stopsDownSplit.id),
+               !model.sourcesToRescan.isEmpty {
                 if model.sourceId == nil {
                     RescanNote(name: RescanNote.names(model.sourcesToRescan.map(\.name)),
                                rescan: rescanSources(model.sourcesToRescan.map(\.id)))

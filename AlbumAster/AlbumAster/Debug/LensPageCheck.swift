@@ -143,6 +143,13 @@ enum LensPageCheck {
             host.layoutSubtreeIfNeeded()
         }
 
+        /// Its view goes too: left in the window it went on laying out the model's next page, and its
+        /// frames landed among those of the window being checked.
+        func close() {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
         func settle(_ milliseconds: Int = 60) async {
             host.layoutSubtreeIfNeeded()
             await C.settle(milliseconds)
@@ -180,7 +187,7 @@ enum LensPageCheck {
         let lenses = (model.groups["lenses"] ?? []).filter { !$0.isUnknown }.map(\.key)
         for (size, name) in [(ContentView.minimumSize, "minimum"), (ContentView.defaultSize, "default"), (CGSize(width: 1440, height: 900), "1440 × 900")] {
             let stage = Stage(model, size: size)
-            defer { stage.window.orderOut(nil) }
+            defer { stage.close() }
             var wrong: [String] = [], cut = 0
             for lens in lenses {
                 LensPageFit.reset()
@@ -196,6 +203,11 @@ enum LensPageCheck {
                 if step != real { wrong.append("\(lens): name size step \(step), measured \(real)") }
                 if LensPageFacts.steps[step].cuts { cut += 1 }
                 let font = NSFont(name: Typography.displayFontName, size: LensPageFacts.steps[step].name)!
+                // Its lines are the words the arithmetic put on them: none broken, at a slash or a hyphen either.
+                if !LensPageFacts.steps[step].cuts {
+                    let lines = (title.height / ceil(font.ascender - font.descender + font.leading)).rounded()
+                    if Int(lines) != LensPageFacts.lines(of: page.item.label, font: font).count { wrong.append("\(lens): name on \(Int(lines)) lines") }
+                }
                 if title.height > (font.ascender - font.descender) * 2.2 { wrong.append("\(lens): name on more than two lines") }
                 for (chart, size) in LensPageFit.charts {
                     let layout = PageChartLayout(chart, of: page.item, in: size), bounds = CGRect(origin: .zero, size: size).insetBy(dx: -0.5, dy: -0.5)
@@ -228,7 +240,7 @@ enum LensPageCheck {
                         await model.applySplit(split, for: model.selected)
                         model.setSmallerOpen(smaller, for: model.selected)
                         let stage = Stage(model, size: size)
-                        defer { stage.window.orderOut(nil) }
+                        defer { stage.close() }
                         await stage.settle(500)
                         let what = "\(Int(size.width)) wide, \(style), split \(split?.id ?? "none"), Smaller items \(smaller ? "open" : "closed")"
                         guard let scroll = stage.scroll else { check(false, "\(what): the list scrolls"); continue }
@@ -286,7 +298,7 @@ enum LensPageCheck {
         check(model.lensPage == nil, "the screen starts on the list")
         model.setSmallerOpen(true, for: model.selected)
         let stage = Stage(model, size: CGSize(width: 1440, height: 2600))
-        defer { stage.window.orderOut(nil) }
+        defer { stage.close() }
         await stage.settle(500)
         func row(_ label: String) -> AXNode? {
             C.descendants(stage.host).first { $0.axRole == NSAccessibility.Role.button.rawValue && ($0.axLabel ?? "").lowercased().hasPrefix(label.lowercased()) }

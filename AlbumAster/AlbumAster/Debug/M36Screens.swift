@@ -82,7 +82,6 @@ extension ScreenRenderer {
             return model
         }
         add("back/1-before", await list())
-        add("back/control", await list())
         let back = await list()
         await back.openLensAndWait(mostUsed)
         note("back: on a page \(back.lensPage != nil)")

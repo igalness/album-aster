@@ -106,18 +106,27 @@ struct LensPageFacts: View {
     /// column is no taller than `height`; else the last. Worked out from the type's own measures:
     /// building every step to measure it took as long as all the rest of the page.
     static func step(for item: ItemPage, height: CGFloat) -> Int {
-        let words = item.label.uppercased().split(separator: " ").map(String.init)
-        return steps.dropLast().firstIndex { step in
+        steps.dropLast().firstIndex { step in
             let font = NSFont(name: Typography.displayFontName, size: step.name) ?? .systemFont(ofSize: step.name)
-            func width(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
-            guard words.allSatisfy({ width($0) <= Self.width }) else { return false }
-            var lines = 1, line = ""
-            for word in words {
-                let longer = line.isEmpty ? word : line + " " + word
-                if width(longer) <= Self.width { line = longer } else { lines += 1; line = word }
-            }
-            return lines <= 2 && columnHeight(item, step: step, nameHeight: lineHeight(font) * CGFloat(lines)) <= height
+            let lines = lines(of: item.label, font: font)
+            return lines.count <= 2 && lines.allSatisfy { textWidth($0, font) <= width }
+                && columnHeight(item, step: step, nameHeight: lineHeight(font) * CGFloat(lines.count)) <= height
         } ?? steps.count - 1
+    }
+
+    /// The name's lines in `font`, whole words on each; a word wider than the column has a line to itself.
+    static func lines(of label: String, font: NSFont) -> [String] {
+        label.uppercased().split(separator: " ").reduce(into: []) { lines, word in
+            if let line = lines.last, textWidth(line + " " + word, font) <= width { lines[lines.count - 1] = line + " " + word } else { lines.append(String(word)) }
+        }
+    }
+
+    private static func textWidth(_ text: String, _ font: NSFont) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
+
+    /// The name with its words held together: text also breaks after a slash or a hyphen, which
+    /// left "F/" at the end of one line and "2.8L" on the next.
+    private static func unbroken(_ label: String) -> String {
+        label.replacingOccurrences(of: "/", with: "/\u{2060}").replacingOccurrences(of: "-", with: "-\u{2060}")
     }
 
     #if DEBUG
@@ -154,7 +163,8 @@ struct LensPageFacts: View {
         VStack(alignment: .leading, spacing: step.spacing) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Lens").font(Typography.serif(step.serif))
-                PickName(text: item.label, size: step.name, cut: step.cuts)
+                PickName(text: step.cuts ? item.label : Self.unbroken(item.label), size: step.name, cut: step.cuts)
+                    .accessibilityLabel(item.label)
                     .foregroundStyle(accent.accent)
                     .accessibilityIdentifier("lensPage.name")
                     .lensPageFrame("name")

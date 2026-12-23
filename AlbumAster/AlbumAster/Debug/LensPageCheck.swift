@@ -46,7 +46,7 @@ enum LensPageCheck {
 
     static func run() async -> [String] {
         guard let shelves = try? shelves() else { return ["the invented stores"] }
-        // `-lensPagePart leaving`: that part alone (numbers, fit, back, leaving).
+        // `-lensPagePart leaving`: that part alone (numbers, fit, back, leaving, rescan).
         let only = UserDefaults.standard.string(forKey: "lensPagePart")
         func runs(_ part: String) -> Bool { only == nil || only == part }
         // The numbers off the main thread, beside the screens: neither waits for the other.
@@ -58,6 +58,7 @@ enum LensPageCheck {
         if runs("fit") { for shelf in shelves { await fit(shelf) } }
         if runs("back") { await back(shelves[1]) }
         if runs("leaving") { await leaving(shelves[1]) }
+        if runs("rescan") { await rescan() }
         let (compared, wrong) = await numbers
         if runs("numbers") { check(wrong, of: compared, "a lens on a range has the views' numbers, and a direct count's") }
         return failures
@@ -248,6 +249,32 @@ enum LensPageCheck {
                     }
                 }
             }
+        }
+    }
+
+    /// A rescan ends while a page shows and the range is let go before the closing count lands:
+    /// the page has the new photos, not a sum of those it held.
+    private static func rescan() async {
+        for wait in [0, 5, 20, 60] {
+            guard let store = try? MediaStore.inMemory(), (try? store.importSource(CrowdedLenses())) != nil else { return check(false, "the crowded store") }
+            let model = await model(Shelf(name: "crowded", store: store, sourceId: nil, items: []))
+            check(model.canSaveView, "the list can be saved as a view")
+            model.scanInProgress = true
+            await model.openLensAndWait(CrowdedLenses.zoom)
+            check(!model.canSaveView, "a page cannot")
+            _ = try? store.importSource(CrowdedLenses(more: 500))
+            model.scanInProgress = false
+            let load = Task { await model.load() }
+            await C.settle(wait)
+            let range = DateRange(first: Month(year: 2013, month: 1), last: Month(year: 2015, month: 12))
+            model.setRange(range, final: true)
+            await load.value
+            await C.settle(1_500)
+            var filters = FilterSet()
+            filters.dateRange = range
+            let now = (try? Statistics(store: store).lensPage(CrowdedLenses.zoom, filters: filters, track: model.histogram).item.photos) ?? -1
+            check(now > 500 && model.lensPage?.item.photos == now,
+                  "a rescan ends, the range is let go \(wait) ms later: the page has \(model.lensPage?.item.photos ?? -1) photos of \(now)")
         }
     }
 

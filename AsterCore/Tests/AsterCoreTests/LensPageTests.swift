@@ -142,6 +142,7 @@ import Testing
         let item = try statistics.lensPage("AO 50mm F1.8", filters: filters, track: try statistics.monthHistogram(filters: filters), today: Self.today).item
         #expect(item.companions.rows.map(\.label) == ["X-T1", "X-T2", "X-T3", "X-T4", "Others"])
         #expect(item.companions.rows.map(\.value) == [12, 10, 8, 6, 6])
+        #expect(PageChart.companions.spoken(item) == "Cameras: 6, mostly X-T1, 12 photos")
         #expect(item.companions.largest?.label == "X-T1" && item.mostlyWith?.label == "X-T1")
         #expect(abs((item.mostlyWith?.share ?? 0) - 12.0 / 42) < 1e-9)
     }

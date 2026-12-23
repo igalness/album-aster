@@ -159,7 +159,7 @@ struct StatisticsView: View {
     /// Opens the Save view sheet for the screen's choices (M25-03): not at twenty views, nor
     /// while there is nothing to draw.
     func openSaveSheet() {
-        guard model.canShare, !model.showsGear, !model.savedViews.views.isFull else { return }
+        guard model.canSaveView else { return }
         let state = model.savedState
         saveRequest = SaveViewRequest(state: state, suggested: state.suggestedName(in: model.histogram),
                                       kept: state.keptLine(in: model.histogram))

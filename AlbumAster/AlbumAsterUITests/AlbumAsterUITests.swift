@@ -175,7 +175,10 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
 
     @MainActor private static func isolatedApp() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-isolated"]
+        // M36-06: after a copy was stopped mid-run, macOS asks whether to reopen its windows
+        // before the app shows any. The pair comes first: after `-isolated`, YES would be taken for
+        // a file to open, and no window would show.
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-isolated"]
         return app
     }
 

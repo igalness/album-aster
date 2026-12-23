@@ -15,8 +15,11 @@ public struct PageCount: Sendable, Hashable {
     public let total: Int
     /// Photos with none.
     public let unknown: Int
+    /// How many different values the bars hold, the ones folded into the last bar too.
+    public let values: Int
 
-    public init(rows: [SummaryRow], total: Int, unknown: Int) {
+    public init(rows: [SummaryRow], total: Int, unknown: Int, values: Int? = nil) {
+        self.values = values ?? rows.count
         self.rows = rows
         self.total = total
         self.unknown = unknown
@@ -40,7 +43,7 @@ public struct PageCount: Sendable, Hashable {
         var rows = known.prefix(keep).map { row($0.key, statistic.label(for: $0.key), Int($0.value)) }
         let rest = known.dropFirst(keep).reduce(0) { $0 + Int($1.value) }
         if rest > 0 { rows.append(row(SummaryRow.otherKey, others, rest)) }
-        self.init(rows: rows, total: total, unknown: groups.filter(\.isUnknown).reduce(0) { $0 + Int($1.value) })
+        self.init(rows: rows, total: total, unknown: groups.filter(\.isUnknown).reduce(0) { $0 + Int($1.value) }, values: known.count)
     }
 }
 

@@ -1699,9 +1699,9 @@ final class StatisticsModel {
     /// list. Set only once it is counted, so there is never a blank one. Not remembered: the app
     /// never starts on a page.
     private(set) var lensPage: LensPage?
-    /// Bumped at every count of a page and at every way off one, so only the newest lands.
     /// What the page adds up for a range, while it shows.
     @ObservationIgnored private var lensPhotos: LensPhotos?
+    /// Bumped at every count of a page and at every way off one, so only the newest lands.
     @ObservationIgnored private var lensPageSerial = 0
     /// The sources' lenses, counted ahead while the Lenses list shows: the same for every page.
     @ObservationIgnored private var knownLenses: KnownLenses?
@@ -1749,12 +1749,14 @@ final class StatisticsModel {
     private func forgetKnownLenses() {
         knownLensesSerial += 1
         knownLenses = nil
+        // The page showing too: its next tick asks the store.
+        lensPhotos = nil
     }
 
     /// Counts the page of `lens` in one pass off the main thread, for the filters as they are now.
     private func countLensPage(_ lens: String, reuse: Bool = false) async {
         lensPageSerial += 1
-        let mine = lensPageSerial
+        let mine = lensPageSerial, photosSerial = knownLensesSerial
         lensPageCount?.cancel()
         let store = store, filters = filters, histogram = histogram, photoCount = photoCount
         // A tick adds up the photos already counted; the store is asked when they may have changed.
@@ -1766,7 +1768,8 @@ final class StatisticsModel {
         }
         lensPageCount = count
         guard let (photos, page) = await count.value, mine == lensPageSerial else { return }
-        lensPhotos = photos
+        // Held only while they are still the sources' photos.
+        lensPhotos = photosSerial == knownLensesSerial ? photos : nil
         // The range or the sources moved meanwhile: counted once more.
         guard filters == self.filters else { return await countLensPage(lens, reuse: reuse) }
         // Any hover ends with the list; the highlight would still be there on Back.
@@ -1914,6 +1917,8 @@ final class StatisticsModel {
 
     /// The Share image button works: the statistic showing has something to draw.
     var canShare: Bool { (summary(for: selected)?.total ?? 0) > 0 }
+    /// Save View… works: a statistic's list or chart shows, with something to draw, and fewer than twenty are saved.
+    var canSaveView: Bool { canShare && !showsGear && lensPage == nil && !savedViews.views.isFull }
 }
 
 #if DEBUG

@@ -107,7 +107,7 @@ struct SavedList: View {
     private var list: SavedViewList { model.savedViews }
     private var views: [SavedView] { list.views.views }
     /// "Save this view…" works: fewer than twenty saved, and something to draw.
-    private var canSave: Bool { !list.views.isFull && model.canShare && !model.showsGear }
+    private var canSave: Bool { model.canSaveView }
 
     var body: some View {
         content

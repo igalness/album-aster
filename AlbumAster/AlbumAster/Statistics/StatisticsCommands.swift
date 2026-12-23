@@ -72,7 +72,7 @@ struct StatisticsCommands {
     var canShare: Bool { !noList && model.canShare }
 
     /// M25-03: Save View… works: something to draw, and fewer than twenty views saved.
-    var canSaveView: Bool { !noList && model.canShare && !model.savedViews.views.isFull }
+    var canSaveView: Bool { model.canSaveView }
     /// The saved views, in the order saved, and the one the screen matches.
     var savedViews: [SavedView] { model.savedViews.views.views }
     var tickedView: String? { model.savedViews.views.matching(model.savedState)?.name }

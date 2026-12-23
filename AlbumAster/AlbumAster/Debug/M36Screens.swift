@@ -110,6 +110,8 @@ struct CrowdedLenses: LibrarySource {
     static let zoom = "AO 18-300mm F2.8-6.3 Di III-A VC VXD"
     static let long = "AO Aster Optical Anastigmat Super Wide Angle Tilt Shift Macro 100-400mm F4.5-5.6 GM OSS II Limited Anniversary Edition Mark Three"
     static let bare = "AO Nothing Known"
+    /// Photos more with the zoom, for a second scan of the same source.
+    var more = 0
     var displayName: String { "Crowded lenses" }
     var location: String { "/invented/crowded" }
 
@@ -129,6 +131,7 @@ struct CrowdedLenses: LibrarySource {
             try emit(item)
             number += 1
         }
+        for index in 0..<more { try photo(Self.zoom, focal: 50, aperture: 8, model: "A-1", date: "2014-0\(1 + index % 9)-12T10:00:00") }
         for index in 0..<9_000 {
             // Many at the ends of the zoom, the rest at any length between.
             let focal = index.isMultiple(of: 4) ? 18 : index.isMultiple(of: 5) ? 300 : Double(18 + index * 37 % 283)

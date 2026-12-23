@@ -96,7 +96,7 @@ public enum PageChart: String, Sendable, Hashable, CaseIterable, Identifiable {
         guard let row = count.largest, let largest = largest(item) else { return "\(title(item)): \(nothing(item) ?? "")" }
         let photos = "\(row.value.formatted()) \(row.value == 1 ? "photo" : "photos")"
         let most = largest.prefix(1).lowercased() + largest.dropFirst()
-        if self == .companions { return "\(title(item)): \(count.rows.count), \(most), \(photos)" }
+        if self == .companions { return "\(title(item)): \(count.values), \(most), \(photos)" }
         let shown = count.rows.filter { $0.value > 0 }
         func name(_ row: SummaryRow) -> String { Month(key: row.key).map(\.spokenLabel) ?? row.label }
         guard let first = shown.first, let last = shown.last, shown.count > 1 else { return "\(title(item)): \(name(row)), \(photos)" }

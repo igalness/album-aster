@@ -3,6 +3,10 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m38" it renders the 1.6.0 store screenshots from the sample: the App Store listing's
+# ten, in its order (store/listing/), and the others with the lens cards (store/extra/); then
+# checks the ten with check-store-screens.sh.
+#
 # With "m37" it renders a zoom's, a prime's and a phone lens's pages and the lens
 # cards (1.6.0), from in-memory stores only.
 #
@@ -142,3 +146,4 @@ for line in sys.stdin:
 print(f"{count} screens written to {out}")
 if count == 0:
     sys.exit("no screens rendered")' "$out"
+[[ ${2:-} != m38 ]] || scripts/check-store-screens.sh "$out/store"

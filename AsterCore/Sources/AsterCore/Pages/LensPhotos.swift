@@ -182,31 +182,34 @@ extension Statistics {
         // The one length its photos have, else the one its name gives.
         let length = kind == .prime ? (lengths.count == 1 ? lengths.first.flatMap(Double.init) : nil) ?? named : nil
         let focal = length.map { length in
-            // On cameras of different sensor sizes there is no one equivalent (M38-00b).
-            let factor = Self.oneSensorSize(factors.values.compactMap(Self.median), at: length) ? Self.median(factors.values.flatMap { $0 }) : nil
-            return OneFocalLength(length: length, equivalent: factor.map { $0 * length })
+            // On cameras of different sensor sizes there is no one equivalent, nor for a camera that
+            // cropped as many of its photos as not (M38-00b).
+            let one = Self.oneSensorSize(factors.values.compactMap(Self.middles).flatMap { [$0.0, $0.1] }, at: length)
+            let middles = one ? Self.middles(factors.values.flatMap { $0 }) : nil
+            return OneFocalLength(length: length, equivalent: middles.map { ($0.0 + $0.1) / 2 * length })
         }
         return LensPhotos(lens: lens, months: counted[0], cameras: counted[1], focalLengths: counted[2], apertures: counted[3],
                           stops: widest == nil ? nil : counted[4], widest: widest, kind: kind,
                           focal: focal, firstUsed: firstUsed, lastUsed: lastUsed, known: known)
     }
 
-    /// Whether crop factors, one per camera, are one sensor size. A file gives its equivalent in
-    /// whole millimetres, so two that round differently at `length`, or a camera's own factor (1.62)
-    /// beside its format's (1.6), are the same size.
+    /// Whether crop factors, the middle ones of each camera, are one sensor size. A file gives its
+    /// equivalent in whole millimetres, so two that round differently at `length`, or a camera's own
+    /// factor (1.62) beside its format's (1.6), are the same size.
     private static func oneSensorSize(_ factors: [Double], at length: Double) -> Bool {
         guard let least = factors.min(), let most = factors.max() else { return true }
         return most - 0.5 / length <= (least + 0.5 / length) * 1.02
     }
 
-    /// The middle of `values`, each there `count` times; between two middles, halfway.
-    private static func median(_ values: [(factor: Double, count: Int)]) -> Double? {
+    /// The two middle ones of `values`, each there `count` times: the median is halfway between
+    /// them. The same one twice for an odd number.
+    private static func middles(_ values: [(factor: Double, count: Int)]) -> (Double, Double)? {
         let sorted = values.sorted { $0.factor < $1.factor }, total = sorted.reduce(0) { $0 + $1.count }
         guard total > 0 else { return nil }
         func at(_ index: Int) -> Double {
             var passed = 0
             return sorted.first { passed += $0.count; return passed > index }!.factor
         }
-        return total.isMultiple(of: 2) ? (at(total / 2 - 1) + at(total / 2)) / 2 : at(total / 2)
+        return (at((total - 1) / 2), at(total / 2))
     }
 }

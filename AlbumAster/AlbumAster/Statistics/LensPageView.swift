@@ -123,18 +123,20 @@ struct LensPageFacts: View {
 
     /// The first size at which the name takes two lines at most, no word of it is broken and a
     /// column with every line a lens can have is no taller than `height`, the lines close together;
-    /// else the last, cut. Then the most air this page's own lines leave room for. Worked out from
-    /// the type's own measures: building every step to measure it took as long as all the rest of
-    /// the page.
+    /// else the smallest where this page's own lines fit, else that one, cut. Then the most air this
+    /// page's own lines leave room for. Worked out from the type's own measures: building every step
+    /// to measure it took as long as all the rest of the page.
     static func step(for page: LensPage, height: CGFloat) -> Step {
-        var step = sizes.first { step in
+        let share = page.item.photos > 0
+        func holds(_ step: Step, _ column: [LensPage.Line], share: Bool) -> Bool {
             let font = font(step.name), lines = lines(of: page, font: font)
             return lines.count <= 2 && fits(lines, font)
-                && columnHeight(everyLine(page), share: true, step: step, nameLines: lines.count, air: .tightest) <= height
-        } ?? last
+                && columnHeight(column, share: share, step: step, nameLines: lines.count, air: .tightest) <= height
+        }
+        var step = sizes.first { holds($0, everyLine(page), share: true) } ?? sizes.suffix(1).first { holds($0, page.lines, share: share) } ?? last
         let nameLines = step.cuts ? 2 : lines(of: page, font: font(step.name)).count
         step.air = Air.all.dropFirst(step.cuts ? 1 : 0).first { air in
-            columnHeight(page.lines, share: page.item.photos > 0, step: step, nameLines: nameLines, air: air) <= height
+            columnHeight(page.lines, share: share, step: step, nameLines: nameLines, air: air) <= height
         } ?? .tightest
         return step
     }
@@ -189,15 +191,17 @@ struct LensPageFacts: View {
             let host = NSHostingController(rootView: facts.layout(step, lines, share: share).frame(width: width))
             return host.sizeThatFits(in: CGSize(width: width, height: 2_000_000)).height <= height
         }
-        var step = sizes.first { step in
+        let share = page.item.photos > 0
+        @MainActor func holds(_ step: Step, _ lines: [LensPage.Line], share: Bool) -> Bool {
             @MainActor func measured(_ text: String) -> CGFloat {
                 NSHostingController(rootView: Text(text.uppercased()).displayText(step.name).fixedSize()).sizeThatFits(in: CGSize(width: 9_999, height: 999)).width
             }
             // What must stay on one line: each word; or, of a name broken at its dot, each half.
             let whole = page.nameParts.count == 2 && measured(page.item.label) > width ? page.nameParts : page.item.label.split(separator: " ").map(String.init)
-            return whole.allSatisfy { measured($0) <= width } && fits(Step(serif: step.serif, name: step.name, air: .tightest), everyLine(page), share: true)
-        } ?? last
-        step.air = Air.all.dropFirst(step.cuts ? 1 : 0).first { fits(Step(serif: step.serif, name: step.name, air: $0, cuts: step.cuts), page.lines, share: page.item.photos > 0) } ?? .tightest
+            return whole.allSatisfy { measured($0) <= width } && fits(Step(serif: step.serif, name: step.name, air: .tightest), lines, share: share)
+        }
+        var step = sizes.first { holds($0, everyLine(page), share: true) } ?? sizes.suffix(1).first { holds($0, page.lines, share: share) } ?? last
+        step.air = Air.all.dropFirst(step.cuts ? 1 : 0).first { fits(Step(serif: step.serif, name: step.name, air: $0, cuts: step.cuts), page.lines, share: share) } ?? .tightest
         return step
     }
     #endif

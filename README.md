@@ -4,7 +4,7 @@ Album Aster is a Mac app that reads your photo libraries and charts how you shoo
 
 The **Lenses** tab holds five views of the glass you shoot with: Lenses, Focal ranges, Focal lengths, Apertures and Stops down. **Apertures** counts your photos by f-number, in thirds of a stop. **Stops down** counts how far each photo was taken from the widest its lens opens, so a fast prime and a kit zoom can be compared; under it, one line counts the photos taken at ISO 3,200 or above while two or more stops down, light you could have let in. Pick one lens to see its own.
 
-**Every lens has a page.** Click a lens in the list to see how much you used it and since when, how wide it opens, the camera it was mostly on, and small charts of its years, cameras, focal lengths and apertures. A prime shows its full-frame equivalent instead of a chart of focal lengths; a phone's lens shows its years and cameras. The page follows the date range you set, and Escape goes back to the list as you left it.
+**Every lens has a page.** Click a lens in the list to see how much you used it and since when, how wide it opens, the camera it was mostly on, and small charts of its years, cameras, focal lengths and apertures. A prime shows its focal length, in full-frame terms too where the camera is known, instead of a chart of focal lengths; a phone's lens shows its years and cameras. Its counts and charts follow the date range you set, and Escape goes back to the list as you left it.
 
 **Share Image** makes a picture of any chart to copy, share or drag out. On a lens's page it makes a lens card: the lens's name, its facts and its charts. A shared picture never holds a photo, or the name of a library or folder.
 

@@ -100,13 +100,16 @@ import Testing
             // A camera of no known size says nothing against the others.
             + photos(70, 2, "AO 35mm F2", "X-T3", focal: 35, focal35: 53) + photos(80, 5, "AO 35mm F2", "Unheard Of", focal: 35, focal35: nil)
             // One camera, some photos cropped in it: its sensor is still one.
-            + photos(90, 5, "AO 50mm F2", "GFX100S", focal: 50, focal35: 40) + photos(100, 2, "AO 50mm F2", "GFX100S", focal: 50, focal35: 63))
+            + photos(90, 5, "AO 50mm F2", "GFX100S", focal: 50, focal35: 40) + photos(100, 2, "AO 50mm F2", "GFX100S", focal: 50, focal35: 63)
+            // As many cropped as not: nothing halfway either.
+            + photos(110, 4, "AO 80mm F2", "GFX100S", focal: 80, focal35: 63) + photos(120, 4, "AO 80mm F2", "GFX100S", focal: 80, focal35: 101))
         func line(_ lens: String) throws -> String? { try shelf.page(lens).item.focalLine }
         #expect(try line("AO 23mm F2") == "23 mm")
         #expect(try line("AO 45mm F2.8") == "45 mm")
         #expect(try line("AO 23mm F1.4")?.hasSuffix("mm in full-frame terms") == true)
         #expect(try line("AO 35mm F2") == "35 mm · 53 mm in full-frame terms")
         #expect(try line("AO 50mm F2") == "50 mm · 40 mm in full-frame terms")
+        #expect(try line("AO 80mm F2") == "80 mm")
         // Focal lengths keeps its own axis.
         #expect(try shelf.statistics.cropFactor(forLens: "AO 23mm F2", filters: shelf.filters) != nil)
         // The page's own card: no halfway value either.

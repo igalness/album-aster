@@ -85,6 +85,35 @@ import Testing
         #expect(try line("iPhone 13 · main") == nil)
     }
 
+    /// M38-00b: on cameras of different sensor sizes a prime has no one equivalent, and none
+    /// halfway between: its length stands alone. Values a camera rounds are no other sensor.
+    @Test func aPrimeOnTwoSensorSizesHasNoOneEquivalent() throws {
+        func photos(_ start: Int, _ count: Int, _ lens: String, _ model: String, focal: Double, focal35: Double?) -> [MediaItem] {
+            (0..<count).map { Self.photo(start + $0, lens: lens, model: model, focal: focal, focal35: focal35) }
+        }
+        let shelf = try Shelf(photos(0, 4, "AO 23mm F2", "X-T3", focal: 23, focal35: 35) + photos(10, 4, "AO 23mm F2", "GFX100S", focal: 23, focal35: 18)
+            // One photo on the other sensor is enough.
+            + photos(20, 9, "AO 45mm F2.8", "GFX100S", focal: 45, focal35: nil) + photos(30, 1, "AO 45mm F2.8", "X-T3", focal: 45, focal35: nil)
+            // The same sensor size: a value from the file (35), one from the camera (34.5), and a file that rounds down.
+            + photos(40, 2, "AO 23mm F1.4", "X-T3", focal: 23, focal35: 35) + photos(50, 2, "AO 23mm F1.4", "X-T5", focal: 23, focal35: nil)
+            + photos(60, 2, "AO 23mm F1.4", "X100V", focal: 23, focal35: 34)
+            // A camera of no known size says nothing against the others.
+            + photos(70, 2, "AO 35mm F2", "X-T3", focal: 35, focal35: 53) + photos(80, 5, "AO 35mm F2", "Unheard Of", focal: 35, focal35: nil)
+            // One camera, some photos cropped in it: its sensor is still one.
+            + photos(90, 5, "AO 50mm F2", "GFX100S", focal: 50, focal35: 40) + photos(100, 2, "AO 50mm F2", "GFX100S", focal: 50, focal35: 63))
+        func line(_ lens: String) throws -> String? { try shelf.page(lens).item.focalLine }
+        #expect(try line("AO 23mm F2") == "23 mm")
+        #expect(try line("AO 45mm F2.8") == "45 mm")
+        #expect(try line("AO 23mm F1.4")?.hasSuffix("mm in full-frame terms") == true)
+        #expect(try line("AO 35mm F2") == "35 mm · 53 mm in full-frame terms")
+        #expect(try line("AO 50mm F2") == "50 mm · 40 mm in full-frame terms")
+        // Focal lengths keeps its own axis.
+        #expect(try shelf.statistics.cropFactor(forLens: "AO 23mm F2", filters: shelf.filters) != nil)
+        // The page's own card: no halfway value either.
+        let card = try #require(LensCard(page: try shelf.page("AO 23mm F2"), track: shelf.track, isSample: false))
+        #expect(!card.texts.joined(separator: "|").contains("full-frame"))
+    }
+
     /// The equivalent is the one Focal lengths draws a picked lens's axis with: the median crop factor.
     @Test func theEquivalentIsFocalLengthsOwn() throws {
         for (name, store, id) in try LensPageTests.stores() {

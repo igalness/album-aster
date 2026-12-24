@@ -193,6 +193,7 @@ enum LensPageCheck {
             let stage = Stage(model, size: size)
             defer { stage.close() }
             var wrong: [String] = [], cut = 0, kinds: Set<LensKind> = [], phoneLines: Set<Int> = []
+            var names: [(page: LensPage, size: CGFloat, lines: Int)] = []
             for lens in lenses {
                 LensPageFit.reset()
                 await model.openLensAndWait(lens)
@@ -204,13 +205,14 @@ enum LensPageCheck {
                 if facts.maxX > column.minX + LensPageFacts.width + 0.5 { wrong.append("\(lens): column too wide") }
                 let space = column.maxY - facts.minY, step = LensPageFacts.step(for: page, height: space)
                 let real = LensPageFacts.measuredStep(for: page, height: space)
-                if step != real { wrong.append("\(lens): name size step \(step), measured \(real)") }
-                if LensPageFacts.steps[step].cuts { cut += 1 }
-                let font = NSFont(name: Typography.displayFontName, size: LensPageFacts.steps[step].name)!
+                if step != real { wrong.append("\(lens): \(step), measured \(real)") }
+                if step.cuts { cut += 1 }
+                let font = NSFont(name: Typography.displayFontName, size: step.name)!
                 // Its lines are the words the arithmetic put on them: none broken, at a slash or a hyphen either.
-                if !LensPageFacts.steps[step].cuts {
+                if !step.cuts {
                     let lines = (title.height / ceil(font.ascender - font.descender + font.leading)).rounded()
                     if Int(lines) != LensPageFacts.lines(of: page, font: font).count { wrong.append("\(lens): name on \(Int(lines)) lines") }
+                    names.append((page, font.pointSize, Int(lines)))
                 }
                 if title.height > (font.ascender - font.descender) * 2.2 { wrong.append("\(lens): name on more than two lines") }
                 for (chart, size) in LensPageFit.charts {
@@ -232,13 +234,23 @@ enum LensPageCheck {
                 kinds.insert(page.kind)
                 if page.kind == .phone, page.lines.contains(where: { ["widest", "stopsLeft", "focal"].contains($0.id) }) { wrong.append("\(lens): a phone's lens with a maximum") }
                 // A phone lens's name breaks at its dot or not at all, and then the dot is gone.
-                if page.kind == .phone, !LensPageFacts.steps[step].cuts {
+                if page.kind == .phone, !step.cuts {
                     let lines = LensPageFacts.lines(of: page, font: font)
                     if lines != [page.item.label.uppercased()], lines != page.nameParts.map({ $0.uppercased() }) { wrong.append("\(lens): broken as \(lines)") }
                     phoneLines.insert(lines.count)
                 }
                 model.closeLensPage()
                 await stage.settle(5)
+            }
+            // M38-00a: the kind takes nothing from the name. One that would have room in another's type,
+            // on no more lines than that one takes, is drawn no smaller.
+            for one in names {
+                for other in names where other.size > one.size && other.page.kind != one.page.kind {
+                    let lines = LensPageFacts.lines(of: one.page, font: LensPageFacts.font(other.size))
+                    if lines.count <= other.lines, LensPageFacts.fits(lines, LensPageFacts.font(other.size)) {
+                        wrong.append("\(one.page.lens), \(one.page.kind), at \(Int(one.size)) points; \(other.page.lens), \(other.page.kind), at \(Int(other.size))")
+                    }
+                }
             }
             check(wrong, of: lenses.count, "\(shelf.name), \(name): every lens's page fits, its kind's charts (\(kinds.map { "\($0)" }.sorted().joined(separator: ", "))), "
                   + "\(cut) names cut in the middle, phone lenses' names on \(phoneLines.sorted()) lines")

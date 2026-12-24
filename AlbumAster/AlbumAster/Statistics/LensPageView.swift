@@ -79,23 +79,31 @@ struct LensPageView: View {
 
 /// The lens's name and what is known of it. The name's type steps down until the name is on at
 /// most two lines and everything fits, by the rule of My gear's pick; nothing else changes size.
+/// The name is the headline, so its size is the same for every kind of lens: the size that leaves
+/// room for the longest column, a prime's with its lines close together. What then stays free goes
+/// between the lines (M38-00a).
 struct LensPageFacts: View {
     let page: LensPage
     @Environment(\.accentColors) private var accent
     private var item: ItemPage { page.item }
 
-    /// "Lens" and the name, largest first; the last cuts the name in the middle of its second line.
+    /// The type of "Lens" and of the name, and the air between the lines.
     struct Step: Hashable {
         let serif: CGFloat, name: CGFloat
-        /// Less air between the parts; the type stays.
-        var tight = false
+        var air = Air.all[0]
+        /// The name is cut in the middle of its second line.
         var cuts = false
-        var spacing: CGFloat { tight ? 8 : 14 }
-        var padding: CGFloat { tight ? 6 : 9 }
     }
-    static let steps = [Step(serif: 28, name: 76), Step(serif: 28, name: 64), Step(serif: 26, name: 56), Step(serif: 24, name: 48),
-                                Step(serif: 22, name: 40), Step(serif: 22, name: 32), Step(serif: 22, name: 32, tight: true),
-                                Step(serif: 22, name: 32, tight: true, cuts: true)]
+    /// The space between the three parts, and above and below each line.
+    struct Air: Hashable {
+        let spacing: CGFloat, padding: CGFloat
+        /// Loosest first.
+        static let all = [Air(spacing: 14, padding: 9), Air(spacing: 8, padding: 6), Air(spacing: 6, padding: 4)]
+        static let tightest = all[2]
+    }
+    /// Largest first.
+    static let sizes = [Step(serif: 28, name: 76), Step(serif: 28, name: 64), Step(serif: 26, name: 56), Step(serif: 24, name: 48),
+                        Step(serif: 22, name: 40), Step(serif: 22, name: 32)]
 
     /// The column's width.
     static let width: CGFloat = 430
@@ -103,24 +111,40 @@ struct LensPageFacts: View {
     var body: some View {
         GeometryReader { space in
             let step = Self.step(for: page, height: space.size.height)
-            // The last step is there should the arithmetic ever be wrong by a point.
+            // The last is there should the arithmetic ever be wrong by a point.
             ViewThatFits(in: .vertical) {
-                layout(Self.steps[step])
-                layout(Self.steps[Self.steps.count - 1])
+                layout(step, page.lines, share: item.photos > 0)
+                layout(Self.last, page.lines, share: item.photos > 0)
             }
         }
     }
 
-    /// The first step at which the name takes two lines at most, no word of it is broken and the
-    /// column is no taller than `height`; else the last. Worked out from the type's own measures:
-    /// building every step to measure it took as long as all the rest of the page.
-    static func step(for page: LensPage, height: CGFloat) -> Int {
-        steps.dropLast().firstIndex { step in
-            let font = Self.font(step.name)
-            let lines = lines(of: page, font: font)
-            return lines.count <= 2 && lines.allSatisfy { textWidth($0, font) <= width }
-                && columnHeight(page, step: step, nameHeight: lineHeight(font) * CGFloat(lines.count)) <= height
-        } ?? steps.count - 1
+    private static let last = Step(serif: 22, name: 32, air: .tightest, cuts: true)
+
+    /// The first size at which the name takes two lines at most, no word of it is broken and a
+    /// column with every line a lens can have is no taller than `height`, the lines close together;
+    /// else the last, cut. Then the most air this page's own lines leave room for. Worked out from
+    /// the type's own measures: building every step to measure it took as long as all the rest of
+    /// the page.
+    static func step(for page: LensPage, height: CGFloat) -> Step {
+        var step = sizes.first { step in
+            let font = font(step.name), lines = lines(of: page, font: font)
+            return lines.count <= 2 && fits(lines, font)
+                && columnHeight(everyLine(page), share: true, step: step, nameLines: lines.count, air: .tightest) <= height
+        } ?? last
+        let nameLines = step.cuts ? 2 : lines(of: page, font: font(step.name)).count
+        step.air = Air.all.dropFirst(step.cuts ? 1 : 0).first { air in
+            columnHeight(page.lines, share: page.item.photos > 0, step: step, nameLines: nameLines, air: air) <= height
+        } ?? .tightest
+        return step
+    }
+
+    /// The page's lines, and one as tall as it would be for each that a lens can have and this one has not.
+    private static func everyLine(_ page: LensPage) -> [LensPage.Line] {
+        let ids = Set(page.lines.map(\.id))
+        return page.lines + ["used", "focal", "widest", "mostly"].filter { !ids.contains($0) }.map { LensPage.Line(id: $0, text: $0) }
+            // The longest is on two lines; a phone's lens has its own in the place of the stops left.
+            + (ids.isDisjoint(with: ["stopsLeft", "phone"]) ? [LensPage.Line(id: "stopsLeft", text: "stops\nleft")] : [])
     }
 
     static func font(_ size: CGFloat) -> NSFont { NSFont(name: Typography.displayFontName, size: size) ?? .systemFont(ofSize: size) }
@@ -140,6 +164,9 @@ struct LensPageFacts: View {
         } ?? 24
     }
 
+    /// Whether every line is inside the column.
+    static func fits(_ lines: [String], _ font: NSFont) -> Bool { lines.allSatisfy { textWidth($0, font) <= width } }
+
     private static func lines(of text: String, font: NSFont) -> [String] {
         text.uppercased().split(separator: " ").reduce(into: []) { lines, word in
             if let line = lines.last, textWidth(line + " " + word, font) <= width { lines[lines.count - 1] = line + " " + word } else { lines.append(String(word)) }
@@ -155,38 +182,43 @@ struct LensPageFacts: View {
     }
 
     #if DEBUG
-    /// For the check: the same choice, made by laying out every step.
-    @MainActor static func measuredStep(for page: LensPage, height: CGFloat) -> Int {
+    /// For the check: the same choice, made by laying out every size.
+    @MainActor static func measuredStep(for page: LensPage, height: CGFloat) -> Step {
         let facts = LensPageFacts(page: page)
-        return steps.dropLast().indices.first { index in
-            let host = NSHostingController(rootView: facts.layout(steps[index]).frame(width: width))
+        @MainActor func fits(_ step: Step, _ lines: [LensPage.Line], share: Bool) -> Bool {
+            let host = NSHostingController(rootView: facts.layout(step, lines, share: share).frame(width: width))
+            return host.sizeThatFits(in: CGSize(width: width, height: 2_000_000)).height <= height
+        }
+        var step = sizes.first { step in
             @MainActor func measured(_ text: String) -> CGFloat {
-                NSHostingController(rootView: Text(text.uppercased()).displayText(steps[index].name).fixedSize()).sizeThatFits(in: CGSize(width: 9_999, height: 999)).width
+                NSHostingController(rootView: Text(text.uppercased()).displayText(step.name).fixedSize()).sizeThatFits(in: CGSize(width: 9_999, height: 999)).width
             }
             // What must stay on one line: each word; or, of a name broken at its dot, each half.
             let whole = page.nameParts.count == 2 && measured(page.item.label) > width ? page.nameParts : page.item.label.split(separator: " ").map(String.init)
-            return whole.allSatisfy { measured($0) <= width } && host.sizeThatFits(in: CGSize(width: width, height: 2_000_000)).height <= height
-        } ?? steps.count - 1
+            return whole.allSatisfy { measured($0) <= width } && fits(Step(serif: step.serif, name: step.name, air: .tightest), everyLine(page), share: true)
+        } ?? last
+        step.air = Air.all.dropFirst(step.cuts ? 1 : 0).first { fits(Step(serif: step.serif, name: step.name, air: $0, cuts: step.cuts), page.lines, share: page.item.photos > 0) } ?? .tightest
+        return step
     }
     #endif
 
     private static func lineHeight(_ font: NSFont) -> CGFloat { ceil(font.ascender - font.descender + font.leading) }
 
-    private static func columnHeight(_ page: LensPage, step: Step, nameHeight: CGFloat) -> CGFloat {
+    private static func columnHeight(_ lines: [LensPage.Line], share: Bool, step: Step, nameLines: Int, air: Air) -> CGFloat {
         let label = NSFont.systemFont(ofSize: 12), number = NSFont(name: Typography.displayFontName, size: 40) ?? label
         let serif = NSFont(name: Typography.serifFontName, size: step.serif) ?? label
-        let factsHeight = page.lines.reduce(CGFloat(0)) { total, line in
+        let linesHeight = lines.reduce(CGFloat(0)) { total, line in
             let box = (line.text.uppercased() as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
                                                                    options: .usesLineFragmentOrigin, attributes: [.font: label, .kern: 1.2])
-            return total + ceil(box.height) + 2 * step.padding
+            return total + ceil(box.height) + 2 * air.padding
         }
         // "PHOTOS" stands on the number's baseline, the share under it.
-        let below = max(-number.descender, page.item.photos > 0 ? -label.descender + 2 + lineHeight(label) : 0)
-        return lineHeight(serif) + nameHeight + ceil(number.ascender + below) + factsHeight + 2 * step.spacing
+        let below = max(-number.descender, share ? -label.descender + 2 + lineHeight(label) : 0)
+        return lineHeight(serif) + lineHeight(font(step.name)) * CGFloat(nameLines) + ceil(number.ascender + below) + linesHeight + 2 * air.spacing
     }
 
-    private func layout(_ step: Step) -> some View {
-        VStack(alignment: .leading, spacing: step.spacing) {
+    private func layout(_ step: Step, _ lines: [LensPage.Line], share: Bool) -> some View {
+        VStack(alignment: .leading, spacing: step.air.spacing) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Lens").font(Typography.serif(step.serif))
                 name(step)
@@ -197,7 +229,7 @@ struct LensPageFacts: View {
                 Text(item.photos.formatted()).font(Typography.display(40)).monospacedDigit().fixedSize()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.photosNoun).labelText(12, tracking: 0.12)
-                    if item.photos > 0 {
+                    if share {
                         Text(item.shareLine).labelText(12, weight: .regular, tracking: 0.08).foregroundStyle(Theme.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -206,11 +238,11 @@ struct LensPageFacts: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("lensPage.photos")
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(page.lines) { line in
+                ForEach(lines) { line in
                     Text(line.text).labelText(12, weight: .regular, tracking: 0.1)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, step.padding)
+                        .padding(.vertical, step.air.padding)
                         .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
                         .accessibilityIdentifier("lensPage.\(line.id)")
                 }

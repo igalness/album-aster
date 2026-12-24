@@ -148,7 +148,7 @@ extension Statistics {
         arguments += [today.key]
         let named = isPhone ? nil : CleanUp.focalLength(fromLensName: lens)
         if !isPhone { parts.append("""
-            SELECT \(ratios), NULL, aster_focal35(make_raw, model_raw, focal_length, focal_length_35) / focal_length, n FROM (
+            SELECT \(ratios), IFNULL(make_raw, '') || '|' || IFNULL(model_raw, ''), aster_focal35(make_raw, model_raw, focal_length, focal_length_35) / focal_length, n FROM (
               SELECT make_raw, model_raw, focal_length, focal_length_35, COUNT(*) AS n FROM lens_photos WHERE focal_length > 0
               \(named == nil ? "AND (SELECT aster_focal_length(MIN(focal_length)) = aster_focal_length(MAX(focal_length)) FROM lens_photos WHERE focal_length > 0)" : "") GROUP BY 1, 2, 3, 4)
             """) }
@@ -159,7 +159,7 @@ extension Statistics {
             \(parts.joined(separator: "\nUNION ALL\n"))
             """
         var cells = Array(repeating: [LensPhotos.ByMonth.Cell](), count: dimensions.count)
-        var firstUsed: Day?, lastUsed: Day?, factors: [(factor: Double, count: Int)] = []
+        var firstUsed: Day?, lastUsed: Day?, factors: [String: [(factor: Double, count: Int)]] = [:]
         for row in try store.writer.read({ db in try Row.fetchAll(db, sql: sql, arguments: arguments) }) {
             let part: Int = row["part"]
             if part == used {
@@ -168,7 +168,7 @@ extension Statistics {
                 continue
             }
             if part == ratios {
-                if let factor: Double = row["key"] { factors.append((factor, row["n"])) }
+                if let factor: Double = row["key"] { factors[row["month"], default: []].append((factor, row["n"])) }
                 continue
             }
             cells[part].append(.init(month: row["month"], key: row["key"], count: row["n"]))
@@ -181,10 +181,22 @@ extension Statistics {
         let kind: LensKind = isPhone ? .phone : named != nil || lengths.count == 1 ? .prime : .zoom
         // The one length its photos have, else the one its name gives.
         let length = kind == .prime ? (lengths.count == 1 ? lengths.first.flatMap(Double.init) : nil) ?? named : nil
-        let focal = length.map { length in OneFocalLength(length: length, equivalent: Self.median(factors).map { $0 * length }) }
+        let focal = length.map { length in
+            // On cameras of different sensor sizes there is no one equivalent (M38-00b).
+            let factor = Self.oneSensorSize(factors.values.compactMap(Self.median), at: length) ? Self.median(factors.values.flatMap { $0 }) : nil
+            return OneFocalLength(length: length, equivalent: factor.map { $0 * length })
+        }
         return LensPhotos(lens: lens, months: counted[0], cameras: counted[1], focalLengths: counted[2], apertures: counted[3],
                           stops: widest == nil ? nil : counted[4], widest: widest, kind: kind,
                           focal: focal, firstUsed: firstUsed, lastUsed: lastUsed, known: known)
+    }
+
+    /// Whether crop factors, one per camera, are one sensor size. A file gives its equivalent in
+    /// whole millimetres, so two that round differently at `length`, or a camera's own factor (1.62)
+    /// beside its format's (1.6), are the same size.
+    private static func oneSensorSize(_ factors: [Double], at length: Double) -> Bool {
+        guard let least = factors.min(), let most = factors.max() else { return true }
+        return most - 0.5 / length <= (least + 0.5 / length) * 1.02
     }
 
     /// The middle of `values`, each there `count` times; between two middles, halfway.

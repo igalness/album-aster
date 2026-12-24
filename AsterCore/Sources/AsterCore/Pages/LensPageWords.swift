@@ -18,6 +18,11 @@ extension LensPage {
     public struct Line: Sendable, Hashable, Identifiable {
         public let id: String
         public let text: String
+
+        public init(id: String, text: String) {
+            self.id = id
+            self.text = text
+        }
     }
 
     /// The lines under the photos, as drawn and as read.

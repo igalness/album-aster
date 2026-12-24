@@ -100,7 +100,8 @@ public struct ItemPage: Sendable, Hashable {
 }
 
 /// The one focal length of a prime, in millimetres, and its 35mm equivalent where it is known: by
-/// the median of its photos' crop factors, as Focal lengths draws a picked lens's axis.
+/// the median of its photos' crop factors, as Focal lengths draws a picked lens's axis. `nil` too
+/// when its cameras have different sensor sizes.
 public struct OneFocalLength: Sendable, Hashable {
     public let length: Double
     public let equivalent: Double?

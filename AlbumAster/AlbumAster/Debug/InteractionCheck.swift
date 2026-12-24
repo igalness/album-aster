@@ -418,7 +418,7 @@ enum SplitChecks {
         // M20-03: View › Split By, on the real window.
         await C.key(.character("2"), .command)
         _ = await C.wait(timeout: 2) { C.isSelected("statistic.cameras") }
-        C.check(splitMenuTitles() == ["None", "Lens", "Country", "Focal range"], "View › Split By lists None, Lens, Country, Focal range on Cameras (\(splitMenuTitles()))")
+        C.check(splitMenuTitles() == ["None", "Lens", "Country", "Focal range", "Stops down"], "View › Split By lists None, Lens, Country, Focal range, Stops down on Cameras (\(splitMenuTitles()))")
         C.check(splitMenuEnabled() && ticked() == "None", "View › Split By is enabled, None ticked (\(ticked() ?? "-"))")
         chooseInMenu("Lens")
         C.check(await C.wait { C.exists("statistics.legend") && C.containsText("split by lens") }, "View › Split By › Lens splits the chart")
@@ -494,7 +494,8 @@ enum ControlWidthChecks {
         return C.elements().filter { node in
             guard let frame = node.axFrame, let label = node.axLabel ?? node.axValue else { return false }
             return abs(frame.minX - (window.minX + 36)) < 2 && (400...431).contains(frame.width) && (30...90).contains(frame.height)
-                && label.contains("%")
+                // A lens's row, a button since M36, says "15 percent" in its label.
+                && (label.contains("%") || label.contains(" percent"))
         }
     }
 
@@ -518,7 +519,7 @@ enum ControlWidthChecks {
                     if hovered {
                         // The row with the longest name of the first four, which are always in view.
                         let rows = listRows().sorted { ($0.axFrame?.maxY ?? 0) > ($1.axFrame?.maxY ?? 0) }.prefix(4)
-                        guard let row = rows.max(by: { ($0.axValue ?? "").count < ($1.axValue ?? "").count }), let frame = row.axFrame else {
+                        guard let row = rows.max(by: { ($0.axValue ?? $0.axLabel ?? "").count < ($1.axValue ?? $1.axLabel ?? "").count }), let frame = row.axFrame else {
                             C.check(false, "\(statistic.id) has a list row to hover"); continue
                         }
                         await move(to: centre(frame))

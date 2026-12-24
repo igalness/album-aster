@@ -5,6 +5,8 @@ extension XCTestCase {
     /// First in every launch (M36-06, M37: in all of them): after a copy was stopped mid-run, macOS
     /// asks whether to reopen its windows before the app shows any. The pair comes before
     /// `-isolated`: after it, YES would be taken for a file to open, and no window would show.
+    /// Arguments are read in pairs: "-isolated -today 2026-12-07" would leave the date alone, macOS would
+    /// take it for a file to open, and a clean launch then shows no window. So `-today` goes before `-isolated`.
     static let cleanLaunch = ["-ApplePersistenceIgnoreState", "YES"]
 }
 
@@ -1092,7 +1094,10 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// the area is the scroll view's frame.)
     @MainActor private func visibleRows(column left: CGFloat) -> [XCUIElement] {
         let area = listScrollView(column: left)?.frame ?? app.windows.firstMatch.frame
-        return app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "%")).allElementsBoundByIndex
+        // A lens's row is a button that says "15 percent" (M37-03); any other row is a text with its "%".
+        let texts = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "%")).allElementsBoundByIndex
+        let lenses = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", " percent")).allElementsBoundByIndex
+        return (texts + lenses)
             .filter { abs($0.frame.minX - left) < 4 && $0.frame.height < 120 && $0.frame.minY >= area.minY - 1 && $0.frame.maxY <= area.maxY + 1 }
     }
 
@@ -1176,7 +1181,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// ticks are there after a relaunch, which opens on Mine.
     @MainActor func testMyGearTicksMineAndThePick() {
         app.terminate()
-        app.launchArguments = Self.cleanLaunch + ["-isolated", "-today", "2026-12-07"]
+        app.launchArguments = Self.cleanLaunch + ["-today", "2026-12-07", "-isolated"]
         app.launch()
         openSample("cameras")
         chooseInViewMenu("My gear")
@@ -1243,7 +1248,7 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
     /// this run's isolated settings.
     @MainActor func testThePickIsMarkedAndMovesWithAnother() {
         app.terminate()
-        app.launchArguments = Self.cleanLaunch + ["-isolated", "-today", "2026-12-07"]
+        app.launchArguments = Self.cleanLaunch + ["-today", "2026-12-07", "-isolated"]
         app.launch()
         openSample("cameras")
         chooseInViewMenu("My gear")

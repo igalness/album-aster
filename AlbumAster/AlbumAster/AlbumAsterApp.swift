@@ -573,6 +573,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m36") { return await ScreenRenderer.m36Screens() }
             // `-renderScreens m38`: the 1.6.0 store screenshots, the listing's ten apart.
             if arguments.contains("m38") { return await ScreenRenderer.m38Screens() }
+            // `-renderScreens m38b`: a lens's name on its page, on one line first, at three window sizes.
+            if arguments.contains("m38b") { return await ScreenRenderer.m38bScreens() }
             // `-renderScreens m37`: a prime's and a phone lens's own pages, and the lens cards.
             if arguments.contains("m37") { return await ScreenRenderer.m37Screens() }
             // `-renderScreens m34`: the 1.5.0 store screenshots, and the M34 review fixes.

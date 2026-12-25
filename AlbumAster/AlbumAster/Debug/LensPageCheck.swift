@@ -58,7 +58,10 @@ enum LensPageCheck {
             for shelf in counted { group.addTask { Self.numbers(shelf) } }
             return await group.reduce(into: (0, [String]())) { $0.0 += $1.0; $0.1 += $1.1 }
         } }.value
-        if runs("fit") { for shelf in shelves { await fit(shelf) } }
+        if runs("fit") {
+            for shelf in shelves { await fit(shelf) }
+            await names()
+        }
         if runs("reading") { await reading(shelves[0]) }
         if runs("back") { await back(shelves[1]) }
         if runs("leaving") { await leaving(shelves[1]) }
@@ -186,14 +189,15 @@ enum LensPageCheck {
     /// Every lens's page at three sizes: the column inside its height, the name on two lines at
     /// most, its size the one a layout of every size would take, and in the charts every label
     /// inside the chart and none over another.
-    private static func fit(_ shelf: Shelf) async {
+    @discardableResult private static func fit(_ shelf: Shelf) async -> [String: [DrawnName]] {
+        var drawn: [String: [DrawnName]] = [:]
         let model = await model(shelf)
         let lenses = (model.groups["lenses"] ?? []).filter { !$0.isUnknown }.map(\.key)
         for (size, name) in [(ContentView.minimumSize, "minimum"), (ContentView.defaultSize, "default"), (CGSize(width: 1440, height: 900), "1440 × 900")] {
             let stage = Stage(model, size: size)
             defer { stage.close() }
             var wrong: [String] = [], cut = 0, kinds: Set<LensKind> = [], phoneLines: Set<Int> = []
-            var names: [(page: LensPage, size: CGFloat, lines: Int)] = []
+            var names: [DrawnName] = []
             for lens in lenses {
                 LensPageFit.reset()
                 await model.openLensAndWait(lens)
@@ -212,7 +216,7 @@ enum LensPageCheck {
                 if !step.cuts {
                     let lines = (title.height / ceil(font.ascender - font.descender + font.leading)).rounded()
                     if Int(lines) != LensPageFacts.lines(of: page, font: font).count { wrong.append("\(lens): name on \(Int(lines)) lines") }
-                    names.append((page, font.pointSize, Int(lines)))
+                    names.append(DrawnName(page: page, size: font.pointSize, lines: Int(lines)))
                 }
                 if title.height > (font.ascender - font.descender) * 2.2 { wrong.append("\(lens): name on more than two lines") }
                 for (chart, size) in LensPageFit.charts {
@@ -242,18 +246,64 @@ enum LensPageCheck {
                 model.closeLensPage()
                 await stage.settle(5)
             }
+            drawn[name] = names
+            // M38b-00: the names the store shows, each on one line.
+            if shelf.name == "sample" {
+                for lens in ["XF18-55mmF2.8-4 R LM OIS", "XF23mmF2 R WR", "iPhone 13 · main"] {
+                    let one = names.first { $0.page.lens == lens }
+                    check(one?.lines == 1, "\(name): \(lens) on one line (\(one.map { "\(Int($0.size)) points, \($0.lines)" } ?? "not drawn"))")
+                }
+            }
             // M38-00a: the kind takes nothing from the name. One that would have room in another's type,
-            // on no more lines than that one takes, is drawn no smaller.
+            // on no more lines than that one takes, is drawn no smaller; but one line comes before
+            // larger type (M38b-00).
             for one in names {
                 for other in names where other.size > one.size && other.page.kind != one.page.kind {
                     let lines = LensPageFacts.lines(of: one.page, font: LensPageFacts.font(other.size))
-                    if lines.count <= other.lines, LensPageFacts.fits(lines, LensPageFacts.font(other.size)) {
+                    if lines.count <= min(one.lines, other.lines), LensPageFacts.fits(lines, LensPageFacts.font(other.size)) {
                         wrong.append("\(one.page.lens), \(one.page.kind), at \(Int(one.size)) points; \(other.page.lens), \(other.page.kind), at \(Int(other.size))")
                     }
                 }
             }
+            if shelf.name == "kinds" {
+                let short = names.first { $0.page.lens == "iPad · main" }, long = names.first { $0.page.lens == "iPhone 16 Pro Max · ultra wide" }
+                // The minimum window is too low for two lines: one, in the smallest type.
+                check(short?.lines == 1 && (long?.lines == 2 || name == "minimum" && long?.size == 32),
+                      "\(name): a phone lens's name on one line (\(Int(short?.size ?? 0)) points), and a long one on \(long?.lines ?? 0) (\(Int(long?.size ?? 0)) points)")
+            }
             check(wrong, of: lenses.count, "\(shelf.name), \(name): every lens's page fits, its kind's charts (\(kinds.map { "\($0)" }.sorted().joined(separator: ", "))), "
                   + "\(cut) names cut in the middle, phone lenses' names on \(phoneLines.sorted()) lines")
+        }
+        return drawn
+    }
+
+    private struct DrawnName {
+        let page: LensPage
+        let size: CGFloat, lines: Int
+    }
+
+    /// M38b-00: one line first. A name for each branch of the rule, as a prime's and as a zoom's;
+    /// and a phone lens's name on one line, with its dot, and on two, without.
+    private static func names() async {
+        func shelf(zooms: Bool) -> Shelf? {
+            guard let store = try? MediaStore.inMemory(), (try? store.importSource(NamedLenses(zooms: zooms))) != nil else { return nil }
+            return Shelf(name: zooms ? "named zooms" : "named primes", store: store, sourceId: nil, items: [])
+        }
+        guard let primeShelf = shelf(zooms: false), let zoomShelf = shelf(zooms: true) else { return check(false, "the named lenses") }
+        let primes = await fit(primeShelf), zooms = await fit(zoomShelf)
+        for (window, drawn) in primes.sorted(by: { $0.key < $1.key }) {
+            var wrong: [String] = []
+            for (lens, size) in NamedLenses.oneLine {
+                guard let prime = drawn.first(where: { $0.page.lens == lens }), let zoom = zooms[window]?.first(where: { $0.page.lens == lens }),
+                      prime.page.kind == .prime, zoom.page.kind == .zoom else { wrong.append("\(lens): not a prime and a zoom"); continue }
+                if prime.size != zoom.size || prime.lines != zoom.lines { wrong.append("\(lens): \(prime.size) on \(prime.lines) as a prime, \(zoom.size) on \(zoom.lines) as a zoom") }
+                // Two lines, but where the window is too low for two and one takes the smallest type.
+                let lines = size == nil && !(window == "minimum" && prime.size == 32) ? 2 : 1
+                if prime.lines != lines { wrong.append("\(lens): on \(prime.lines) lines at \(prime.size)") }
+                // A low window may have no room for the largest type.
+                if let size, prime.size > size || (window == "1440 × 900" && prime.size != size) { wrong.append("\(lens): \(prime.size) points, not \(size)") }
+            }
+            check(wrong, of: NamedLenses.oneLine.count, "\(window): a name for each size on one line, and one for two lines, the same as a prime's and as a zoom's")
         }
     }
 

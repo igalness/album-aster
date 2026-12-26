@@ -83,9 +83,10 @@ import Testing
         _ = first
     }
 
-    @Test func releasingLetsTheNextOneIn() throws {
+    @Test func releasingLetsTheNextOneIn() {
         let path = lockPath()
-        var first: StoreLock? = try #require(StoreLock(path: path))
+        var first = StoreLock(path: path)
+        #expect(first != nil)
         #expect(StoreLock(path: path) == nil)
         first = nil
         #expect(first == nil)

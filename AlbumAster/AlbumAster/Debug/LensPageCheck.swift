@@ -169,6 +169,37 @@ enum LensPageCheck {
             return rep.bitmapData.map { Data(bytes: $0, count: rep.bytesPerRow * rep.pixelsHigh) }
         }
 
+        /// The bitmap once it stops changing: a chart that is still fading in is not what the user
+        /// is left with. Three alike in a row, or `nil` when it never stands still.
+        func stillBitmap() async -> Data? {
+            var last = bitmap(), alike = 1
+            for _ in 0..<40 {
+                await settle(100)
+                let next = bitmap()
+                alike = next == last ? alike + 1 : 1
+                last = next
+                if alike == 3 { return last }
+            }
+            return nil
+        }
+
+        /// Where two bitmaps differ, in points from the top left, and by how much; empty when they do not.
+        func difference(_ one: Data?, _ other: Data?) -> String {
+            guard let one, let other, one != other, one.count == other.count,
+                  let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return "" }
+            var box = (left: Int.max, top: Int.max, right: 0, bottom: 0), count = 0, most = 0
+            let row = rep.bytesPerRow, pixel = rep.bitsPerPixel / 8, scale = rep.pixelsHigh / Int(host.bounds.height)
+            one.withUnsafeBytes { a in other.withUnsafeBytes { b in
+                for index in 0..<a.count where a[index] != b[index] {
+                    let x = index % row / pixel / scale, y = index / row / scale
+                    box = (min(box.left, x), min(box.top, y), max(box.right, x), max(box.bottom, y))
+                    count += 1
+                    most = max(most, abs(Int(a[index]) - Int(b[index])))
+                }
+            } }
+            return ": \(count) values differ, by \(most) at most, in \(box)"
+        }
+
         /// The list's scroll view: the one with more in it than it shows.
         var scroll: NSScrollView? {
             var queue: [NSView] = [host]
@@ -340,8 +371,10 @@ enum LensPageCheck {
 
     /// The list before a page and after Back, as bitmaps, in every state it can be left in.
     private static func back(_ shelf: Shelf) async {
+        // `-lensPageStyle overTime`: that kind of chart alone.
+        let onlyStyle = UserDefaults.standard.string(forKey: "lensPageStyle")
         for size in [ContentView.minimumSize, ContentView.defaultSize] {
-            for style in [ChartStyle.bar, .pie, .overTime] {
+            for style in [ChartStyle.bar, .pie, .overTime] where onlyStyle == nil || onlyStyle == style.rawValue {
                 for split in [nil, Split(id: "stopsDownSplit")] where split == nil || style == .bar {
                     for smaller in [false, true] {
                         let model = await model(shelf)
@@ -357,16 +390,16 @@ enum LensPageCheck {
                         scroll.contentView.scroll(to: NSPoint(x: 0, y: min(97, far)))
                         scroll.reflectScrolledClipView(scroll.contentView)
                         await stage.settle(300)
-                        let place = scroll.contentView.bounds.origin.y, before = stage.bitmap()
+                        let place = scroll.contentView.bounds.origin.y, before = await stage.stillBitmap()
                         let row = model.summary(for: model.selected)?.listRows.first { !$0.isOther }?.key ?? ""
                         await model.openLensAndWait(row)
                         await stage.settle(200)
                         let page = stage.bitmap()
                         model.closeLensPage()
                         await stage.settle(400)
-                        let after = stage.bitmap()
+                        let after = await stage.stillBitmap()
                         check(before != nil && before == after && page != before && place > 0 && stage.scroll?.contentView.bounds.origin.y == place,
-                              "\(what): after Back the list is as it was, pixel for pixel, scrolled by \(Int(place))")
+                              "\(what): after Back the list is as it was, pixel for pixel, scrolled by \(Int(place))" + stage.difference(before, after))
                     }
                 }
             }

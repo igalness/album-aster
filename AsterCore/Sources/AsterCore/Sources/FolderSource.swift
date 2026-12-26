@@ -15,10 +15,21 @@ public struct FolderScanSummary: Sendable, Hashable {
     public var videos = 0
     /// Image files ImageIO could not read.
     public var unreadable = 0
+    /// Items kept from the last scan because their subfolder could not be listed (M40-01).
+    public var keptUnlisted = 0
+}
+
+public enum FolderError: Error, Equatable, Sendable {
+    /// The folder is missing (its drive may not be connected) or may not be read.
+    case cannotBeListed
 }
 
 /// Any folder of image and video files, with all its subfolders. Read-only:
 /// only file headers are read, and no file is modified, moved or copied.
+///
+/// M40-01: a folder that cannot be listed fails the scan, so an earlier import stays as it
+/// was; it never counts as empty. A subfolder that cannot be listed keeps the items it had
+/// at the last scan, and the rest of the folder is read.
 public struct FolderSource: LibrarySource {
     public static let kind = "folder"
 
@@ -48,7 +59,7 @@ public struct FolderSource: LibrarySource {
 
     public func scan(expectedTotal: (Int) throws -> Void, _ emit: (MediaItem) throws -> Void) throws -> FolderScanSummary {
         var summary = FolderScanSummary()
-        let groups = try mediaGroups()
+        let (groups, unlisted) = try mediaGroups()
         summary.mediaFiles = groups.reduce(0) { $0 + $1.files.count }
         try expectedTotal(groups.count)
         for group in groups {
@@ -81,6 +92,16 @@ public struct FolderSource: LibrarySource {
             CountryLookup.shared.fillCountry(&item)
             try emit(item)
         }
+        if !unlisted.isEmpty {
+            let read = Set(groups.map(\.id))
+            for (id, item) in previous where !read.contains(id) && unlisted.contains(where: { id.hasPrefix($0 + "/") }) {
+                summary.keptUnlisted += 1
+                if item.kind == .video { summary.videos += 1 }
+                try emit(item)
+            }
+        }
+        // Its drive may have gone while it was read: what is missing then is not deleted.
+        try checkListable()
         return summary
     }
 
@@ -108,21 +129,36 @@ public struct FolderSource: LibrarySource {
         }
     }
 
-    func mediaGroups() throws -> [Group] {
+    /// Throws unless the folder itself can be listed.
+    private func checkListable() throws {
+        guard let directory = opendir(folder.path(percentEncoded: false)) else { throw FolderError.cannotBeListed }
+        closedir(directory)
+    }
+
+    /// The media files, grouped, and the subfolders that could not be listed (relative paths).
+    func mediaGroups() throws -> (groups: [Group], unlisted: [String]) {
+        try checkListable()
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else { return [] }
         let base = folder.standardizedFileURL.path(percentEncoded: false).trimmingSuffix("/") + "/"
+        func relativePath(_ url: URL) -> String {
+            let path = url.standardizedFileURL.path(percentEncoded: false)
+            return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : url.lastPathComponent
+        }
+        var unlisted: [String] = []
+        guard let enumerator = FileManager.default.enumerator(
+            at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants],
+            errorHandler: { url, _ in
+                unlisted.append(relativePath(url).trimmingSuffix("/"))
+                return true
+            }
+        ) else { throw FolderError.cannotBeListed }
         var files: [(file: File, video: Bool, raw: Bool)] = []
         for case let url as URL in enumerator {
             let values = try? url.resourceValues(forKeys: Set(keys))
             guard values?.isRegularFile == true else { continue }
             let video = Self.isVideoFile(url)
             guard video || FileHeaderReader.isImageFile(url) else { continue }
-            let path = url.standardizedFileURL.path(percentEncoded: false)
-            let relative = path.hasPrefix(base) ? String(path.dropFirst(base.count)) : url.lastPathComponent
-            files.append((File(url: url, relativePath: relative, size: values?.fileSize ?? 0,
+            files.append((File(url: url, relativePath: relativePath(url), size: values?.fileSize ?? 0,
                                modified: values?.contentModificationDate ?? .distantPast), video, FileHeaderReader.isRAWFile(url)))
         }
         files.sort { $0.file.relativePath < $1.file.relativePath }
@@ -149,7 +185,7 @@ public struct FolderSource: LibrarySource {
                 groups.append(Group(primary: entry.file, twin: nil, isVideo: entry.video))
             }
         }
-        return groups
+        return (groups, unlisted)
     }
 
     static func isVideoFile(_ url: URL) -> Bool {

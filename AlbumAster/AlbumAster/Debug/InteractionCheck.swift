@@ -716,6 +716,7 @@ enum CarriedOverChecks {
         _ = await C.wait { !C.exists("back") }
         C.check(library.lightroom == rescanned, "dropping a folder leaves the Lightroom tile as it was (\(library.lightroom.phase))")
         if let id = library.folders.last?.id { library.removeFolder(id) }
+        await library.waitForScans()
 
         // A Finder alias of a folder: the drop is a folder once the alias is resolved.
         let alias = base.appending(path: "Alias of trips")
@@ -728,6 +729,7 @@ enum CarriedOverChecks {
         _ = await C.wait { !C.exists("back") }
         C.check(library.lightroom == rescanned, "dropping an alias of a folder leaves the Lightroom tile as it was (\(library.lightroom.phase))")
         if library.folders.count == before + 1, let id = library.folders.last?.id { library.removeFolder(id) }
+        await library.waitForScans()
 
         // A file that is neither a library nor a folder: a message, and every tile as it was.
         let file = base.appending(path: "Notes.txt")

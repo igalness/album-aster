@@ -204,6 +204,16 @@ final class AlbumAsterIsolatedUITests: XCTestCase {
         XCTAssertFalse(element("tile.all").exists)
     }
 
+    /// M40-03: a damaged store says so instead of crashing, and Start again opens an empty first run.
+    @MainActor func testADamagedStoreSaysSoAndStartsAgain() {
+        app.terminate()
+        app.launchArguments = Self.cleanLaunch + ["-isolated", "-damagedStore"]
+        app.launch()
+        XCTAssertTrue(element("storeProblem.title").waitForExistence(timeout: 5))
+        app.button("Start again").click()
+        XCTAssertTrue(element("tile.trySample").waitForExistence(timeout: 5))
+    }
+
     /// M19-01: Rescan on a scanned Lightroom tile runs a scan and ends with Rescan and
     /// Open again. On an isolated store with the core's synthetic fixture
     /// (`-addFixtureLightroom`), never a real library; `-slowLightroom` makes each scan of

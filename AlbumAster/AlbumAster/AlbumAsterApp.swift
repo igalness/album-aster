@@ -22,7 +22,7 @@ struct AlbumAsterApp: App {
 
     private var mainWindow: some Scene {
         WindowGroup("Album Aster") {
-            ContentView(library: delegate.library)
+            MainView(opening: delegate.opening)
                 .environment(appearance)
                 .environment(\.accentColors, appearance.colors)
                 .preferredColorScheme(.dark)
@@ -100,7 +100,8 @@ enum LaunchEnvironment {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    @MainActor lazy var library = Library()
+    @MainActor lazy var opening = LibraryOpening()
+    @MainActor private var library: Library? { opening.library }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // M19-01: one window and no tabs, so no "Show Tab Bar", "Show All Tabs" or other tab items.
@@ -201,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Launch options for checking the app from the command line. Debug builds
     /// only: a Release build ignores them.
     @MainActor private func runDebugLaunchOptions() {
+        guard let library else { return }
         let arguments = CommandLine.arguments
         // The M3-04 Apple Photos measurement. Asks for access, measures, prints, quits.
         if arguments.contains("-measurePhotos") {
@@ -388,6 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await tiles.waitForPicks()
                 check(folder.flatMap { tiles.stack(for: $0) }?.images.count == 3, "switch on: a stack again")
                 if let id = library.folders.first?.id { library.removeFolder(id) }
+                await library.waitForScans()
                 check(tiles.files.isEmpty, "removing the folder deletes its photos")
                 FileHandle.standardError.write(Data("checkTilePhotos: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
                 exit(failures.isEmpty ? 0 : 1)
@@ -461,6 +464,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor [library] in
                 let failures = await SavedViewsCheck.run(library: library)
                 FileHandle.standardError.write(Data("checkSavedViews: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
+                exit(failures.isEmpty ? 0 : 1)
+            }
+            return
+        }
+        // M40: what 1.6.1 made steady: removing while another source scans, rescans in turn after
+        // Photos access is refused, and counts that cannot be read. PASS or FAIL.
+        if arguments.contains("-checkStability"), LaunchEnvironment.isolated {
+            Task { @MainActor [library] in
+                let failures = await StabilityCheck.run(library: library)
+                FileHandle.standardError.write(Data("checkStability: \(failures.isEmpty ? "PASS" : "FAIL \(failures)")\n".utf8))
                 exit(failures.isEmpty ? 0 : 1)
             }
             return
@@ -577,6 +590,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if arguments.contains("m38b") { return await ScreenRenderer.m38bScreens() }
             // `-renderScreens m37`: a prime's and a phone lens's own pages, and the lens cards.
             if arguments.contains("m37") { return await ScreenRenderer.m37Screens() }
+            // `-renderScreens m40`: the store that cannot be opened, and a source being removed (1.6.1).
+            if arguments.contains("m40") { return ScreenRenderer.m40Screens() }
             // `-renderScreens m34`: the 1.5.0 store screenshots, and the M34 review fixes.
             if arguments.contains("m34") { return await ScreenRenderer.m34Screens() }
             return await ScreenRenderer.reviewScreens(library: library)
@@ -587,7 +602,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A library opened with the app (Finder's Open With, or `open -a`).
     func application(_ application: NSApplication, open urls: [URL]) {
         MainActor.assumeIsolated {
-            if let url = urls.first { library.open(url) }
+            if let url = urls.first { library?.open(url) }
         }
     }
 

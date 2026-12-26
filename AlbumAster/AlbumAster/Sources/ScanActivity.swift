@@ -41,6 +41,8 @@ struct ScanActivity: Equatable, Identifiable {
     static let camerasStatus = "Years and countries ready · reading cameras"
     static let iCloudDetailsStatus = "Reading camera details from the Photos library…"
     static let sampleStatus = "Making the sample library…"
+    /// M40-02: Remove waits for a scan that is writing.
+    static func removingStatus(waits: Bool) -> String { waits ? "Removing · waits for the scan to end" : "Removing…" }
 
     /// Pass two's progress: photos tried of all photos.
     static func camerasFraction(_ coverage: ApplePhotosHeaderPass.Coverage) -> Double {

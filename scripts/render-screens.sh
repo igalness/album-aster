@@ -3,6 +3,9 @@
 #
 #   scripts/render-screens.sh [output folder] [m14]   (default: ../pm/m2-screens)
 #
+# With "m40" it renders the message for a store that cannot be opened and a source
+# being removed while another scans (1.6.1), at the minimum window and at 1280 x 820.
+#
 # With "m38b" it renders lens pages for their names, one line first (1.6.0), at the
 # minimum window, at 1280 x 820 and at 1440 x 900, from in-memory stores only.
 #

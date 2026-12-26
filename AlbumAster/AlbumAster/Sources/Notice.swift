@@ -45,6 +45,12 @@ struct Notice: Identifiable, Equatable {
         )
     }
 
+    /// M40-02: a source that could not be taken out of the store.
+    static func notRemoved(_ name: String, sourceId: String) -> Notice {
+        Notice(id: "remove-\(sourceId)", title: "Not removed",
+               message: "Album Aster could not remove \(name). Check there is free space on this Mac, then try again.")
+    }
+
     static func lightroomBusy(sourceId: String) -> Notice {
         Notice(
             id: "lightroom-busy", title: "Lightroom is busy",

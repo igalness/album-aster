@@ -13,6 +13,8 @@ final class Library {
     enum Phase: Equatable {
         case idle
         case scanning(ImportProgress?)
+        /// M40-02: being taken out of the store, once nothing else writes to it.
+        case removing
         case failed(String)
     }
 
@@ -55,6 +57,7 @@ final class Library {
         }
 
         var isScanning: Bool { if case .scanning = phase { true } else { false } }
+        var isRemoving: Bool { phase == .removing }
     }
 
     let store: MediaStore
@@ -139,29 +142,46 @@ final class Library {
     /// The defaults domain a reset removes: the app's own, or a test suite's.
     private let defaultsDomain: String
 
-    /// Opens the store in the app container and remembers the picked sources.
-    convenience init() {
+    /// Where the store is: in the app container, or an isolated run's throwaway file.
+    static var storePath: String {
+        LaunchEnvironment.isolated ? FileManager.default.temporaryDirectory.appending(path: "isolated-store.sqlite").path
+            : storeFolder.appending(path: "library.sqlite").path
+    }
+    private static var storeFolder: URL { URL.applicationSupportDirectory.appending(path: "Album Aster", directoryHint: .isDirectory) }
+
+    #if DEBUG
+    /// M40-03: `-isolated -damagedStore` starts on a file that is no database, once.
+    private static var damagesStore = CommandLine.arguments.contains("-damagedStore")
+    #endif
+
+    /// Opens the store in the app container and remembers the picked sources. Throws when the
+    /// store cannot be opened (M40-03): `LibraryOpening` then says so.
+    convenience init() throws {
         // UI tests and checks run on a throwaway store and defaults, never on what the
         // user has scanned (M33-00b: in every build).
         if LaunchEnvironment.isolated {
             // A fresh file in the app's temporary folder rather than memory, so
             // statistics can read while a first scan writes (M10-01).
-            let path = FileManager.default.temporaryDirectory.appending(path: "isolated-store.sqlite").path
+            let path = Self.storePath
             // `-keepIsolated` relaunches on what the previous isolated run left (M14-06).
             if !LaunchEnvironment.keepsIsolated {
                 for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
             }
+            #if DEBUG
+            if Self.damagesStore {
+                Self.damagesStore = false
+                try Data(repeating: 0x41, count: 8192).write(to: URL(filePath: path))
+            }
+            #endif
             let tiles = FileManager.default.temporaryDirectory.appending(path: "isolated-tile-photos", directoryHint: .isDirectory)
             if !LaunchEnvironment.keepsIsolated { try? FileManager.default.removeItem(at: tiles) }
-            self.init(store: try! MediaStore(path: path), defaults: LaunchEnvironment.defaults, defaultsDomain: LaunchEnvironment.domain,
+            self.init(store: try MediaStore(path: path), defaults: LaunchEnvironment.defaults, defaultsDomain: LaunchEnvironment.domain,
                       tilePhotoFiles: TilePhotoFiles(root: tiles))
             tilePhotos.pickAll(realSources, store: store)
             return
         }
-        let folder = URL.applicationSupportDirectory.appending(path: "Album Aster", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // A store that cannot open is a broken install; there is nothing to show without it.
-        let store = try! MediaStore(path: folder.appending(path: "library.sqlite").path)
+        try? FileManager.default.createDirectory(at: Self.storeFolder, withIntermediateDirectories: true)
+        let store = try MediaStore(path: Self.storePath)
         self.init(store: store, defaults: .standard, tilePhotoFiles: .standard)
         // M15-03: the saved set shows at once; a new one is picked in the background.
         tilePhotos.pickAll(realSources, store: store)
@@ -334,13 +354,44 @@ final class Library {
             return
         }
         dismissWrongPick()
-        if let data = Self.bookmark(url) { defaults.set(data, forKey: Self.bookmarkKey) }
         // A different library replaces the earlier one.
-        if let old = lightroom.record, old.location != LightroomSource(library: url, workingDirectory: url).location {
-            removeSource(old.id)
-        }
+        let location = LightroomSource(library: url, workingDirectory: url).location
+        let current = lightroom.record?.location
+            ?? (lightroom.isScanning ? lightroom.url.map { LightroomSource(library: $0, workingDirectory: $0).location } : nil)
+        if lightroom.isRemoving || (current != nil && current != location) { replaceLightroom(with: url) } else { connectLightroom(url) }
+    }
+
+    private func connectLightroom(_ url: URL) {
+        if let data = Self.bookmark(url) { defaults.set(data, forKey: Self.bookmarkKey) }
         lightroom.url = url
         scan(lightroom.id)
+    }
+
+    /// The library picked to replace the one connected, while that one is taken out of the store.
+    private var nextLightroom: URL?
+
+    /// M40-02: takes the old library out in the background (after stopping its scan, if one runs),
+    /// then connects the new one. Until then the old one stays connected, also if the app quits.
+    /// The library picked last wins.
+    private func replaceLightroom(with url: URL) {
+        let running = nextLightroom != nil
+        nextLightroom = url
+        guard !running else { return }
+        let scan = scanTasks[lightroom.id]
+        scan?.cancel()
+        Task {
+            await scan?.value
+            if let old = lightroom.record, !(await removeFromStore(lightroom.id, old.id)) {
+                nextLightroom = nil
+                return
+            }
+            // Reset meanwhile: nothing to connect.
+            guard let url = nextLightroom else { return }
+            nextLightroom = nil
+            lightroom = SourceState(id: lightroom.id, kind: .lightroom)
+            scanGeneration += 1
+            connectLightroom(url)
+        }
     }
 
     private func addFolder(_ url: URL) {
@@ -354,17 +405,37 @@ final class Library {
         scan(id)
     }
 
-    /// Takes a source out of the store and forgets its date range (M14-05).
-    private func removeSource(_ id: Int64) {
-        try? store.removeSource(id)
-        DateRangeMemory(defaults: defaults).save(nil, for: id)
-        tilePhotos.remove(id)
+    private var removals: [String: Task<Bool, Never>] = [:]
+
+    /// Takes a source out of the store and forgets its date range (M14-05). M40-02: in the
+    /// background, since the store has one writer and another source's scan can hold it for
+    /// minutes; its tile says it is being removed. `false`: it could not be, and it stays.
+    private func removeFromStore(_ id: String, _ recordId: Int64) async -> Bool {
+        update(id) { $0.phase = .removing }
+        let store = store
+        let task = Task.detached(priority: .userInitiated) { (try? store.removeSource(recordId)) != nil }
+        removals[id] = task
+        let removed = await task.value
+        removals[id] = nil
+        update(id) { $0.phase = .idle }
+        if removed {
+            DateRangeMemory(defaults: defaults).save(nil, for: recordId)
+            tilePhotos.remove(recordId)
+        } else {
+            post(.notRemoved(state(id)?.name ?? "This source", sourceId: id))
+        }
+        return removed
     }
 
     /// Removes a folder: its records leave the store, and nothing on disk changes.
     func removeFolder(_ id: String) {
-        guard let state = folders.first(where: { $0.id == id }), !state.isScanning else { return }
-        if let record = state.record { removeSource(record.id) }
+        guard let state = folders.first(where: { $0.id == id }), !state.isScanning, !state.isRemoving else { return }
+        guard let record = state.record else { return forgetFolder(id) }
+        update(id) { $0.phase = .removing }
+        Task { if await removeFromStore(id, record.id) { forgetFolder(id) } }
+    }
+
+    private func forgetFolder(_ id: String) {
         let kept = folderBookmarks().filter { data in (resolve(data, refresh: nil) ?? Self.bookmarkedURL(data)).map(Self.folderId) != id }
         defaults.set(kept, forKey: Self.folderBookmarksKey)
         folders.removeAll { $0.id == id }
@@ -379,9 +450,13 @@ final class Library {
     /// Nothing in any library or folder is touched, and the macOS Photos
     /// permission stays. Afterwards the grid is the empty first run.
     func reset() async {
+        headerRestart.paused()
+        rescanTurns = []
+        nextLightroom = nil
         let running = Array(scanTasks.values) + [headerTask, photosDatabaseTask].compactMap { $0 }
         for task in running { task.cancel() }
         for task in running { await task.value }
+        for task in removals.values { _ = await task.value }
         scanTasks = [:]
         headerTask = nil
         photosDatabaseTask = nil
@@ -450,10 +525,13 @@ final class Library {
 
     /// Removes the sample library from the store. There is nothing on disk to touch.
     func removeSample() {
-        guard let record = sample.record, !sample.isScanning else { return }
-        removeSource(record.id)
-        sample = SourceState(id: sample.id, kind: .sample)
-        scanGeneration += 1
+        guard let record = sample.record, !sample.isScanning, !sample.isRemoving else { return }
+        sample.phase = .removing
+        Task {
+            guard await removeFromStore(sample.id, record.id) else { return }
+            sample = SourceState(id: sample.id, kind: .sample)
+            scanGeneration += 1
+        }
     }
 
     /// Runs a check on a picked or dropped item with access to it.
@@ -530,7 +608,7 @@ final class Library {
     /// only files that are new or changed since its last scan.
     func scan(_ id: String) {
         // The sample is made from code: there is nothing to rescan.
-        guard let state = state(id), !state.isScanning, state.kind != .sample else { return }
+        guard let state = state(id), !state.isScanning, !state.isRemoving, state.kind != .sample else { return }
         if state.kind == .applePhotos {
             scanApplePhotos()
             return
@@ -761,6 +839,8 @@ final class Library {
     private func accessDeclined() {
         if applePhotos.record != nil { post(.photosDenied) }
         finished(applePhotos.id, .idle, detail: " (Photos access not allowed)")
+        // M40-04: no later passes follow, so the sources waiting their turn go on.
+        nextRescanTurn()
     }
 
     /// The Photos pane of System Settings, where access can be turned on.
@@ -912,7 +992,16 @@ final class Library {
     /// M33-01: `rereadsOlder` reads once more the headers read before 1.5.0; only a scan the user
     /// started, or the user's own Resume, does. A pass resumed at launch never does.
     func startHeaderPass(userAsked: Bool, rereadsOlder: Bool = false) {
-        guard headerTask == nil, let sourceId = applePhotos.record?.id else { return }
+        guard let sourceId = applePhotos.record?.id else { return }
+        guard headerTask == nil else {
+            // M40-05: Resume while the paused pass finishes its last batch: it goes on right after.
+            if userAsked, headerPass.status == .paused {
+                defaults.set(false, forKey: Self.headerPausedKey)
+                headerPass.status = .running
+                headerRestart.resumed()
+            }
+            return
+        }
         if userAsked { defaults.set(false, forKey: Self.headerPausedKey) }
         guard !defaults.bool(forKey: Self.headerPausedKey) else {
             headerPass.status = .paused
@@ -935,10 +1024,13 @@ final class Library {
         }
     }
 
+    private var headerRestart = PassRestart()
+
     /// Stops pass two after the current batch; it stays paused across launches until resumed.
     func pauseHeaderPass() {
         defaults.set(true, forKey: Self.headerPausedKey)
         headerTask?.cancel()
+        headerRestart.paused()
         headerPass.status = .paused
         applePhotosMaybeSettled()
     }
@@ -958,6 +1050,10 @@ final class Library {
         headerTask = nil
         if headerPass.status == .running { headerPass.status = .idle }
         refresh()
+        if headerRestart.ended() {
+            startHeaderPass(userAsked: true)
+            if headerTask != nil { return }
+        }
         scanGeneration += 1
         applePhotosMaybeSettled()
         let c = headerPass.coverage
@@ -1111,6 +1207,8 @@ final class Library {
             folder.photoCount = 2_318
             folder.videoCount = 41
             folders.append(folder)
+        case "folder-removing":
+            if !folders.isEmpty { folders[folders.count - 1].phase = .removing }
         case "lightroom-first-scan":
             // M10-01: a first scan past its first commit can be opened.
             lightroom.phase = .scanning(ImportProgress(itemsRead: 12_000, expectedTotal: 47_270))
@@ -1191,9 +1289,18 @@ final class Library {
         open(url)
     }
 
-    /// Waits until no scan is running, for rendered screens.
+    /// M40-04: `ids` waiting to be rescanned after Apple Photos, whose access is then refused,
+    /// as `scanApplePhotos` finds it. No question is asked and no photo library is read.
+    func simulatePhotosRefused(thenRescan ids: [String]) {
+        applePhotos.phase = .scanning(nil)
+        rescanTurns = ids
+        accessDeclined()
+    }
+
+    /// Waits until no scan or removal is running, for rendered screens.
     func waitForScans() async {
         while let task = scanTasks.values.first { await task.value }
+        while !removals.isEmpty || all.contains(where: \.isRemoving) { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
     private static func fakeRecord(_ id: Int64, kind: String, name: String) -> SourceRecord {

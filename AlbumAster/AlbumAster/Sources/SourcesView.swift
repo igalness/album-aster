@@ -369,6 +369,19 @@ private struct ProgressBar: View {
     }
 }
 
+/// M40-02: a source on its way out of the store; nothing to press until it has gone.
+private struct RemovingTile: View {
+    let number: String
+    let glyph: Glyph
+    let name: String
+    let waits: Bool
+    var stack: TilePhotos.Stack? = nil
+
+    var body: some View {
+        Tile(number: number, glyph: glyph, name: name, status: ScanActivity.removingStatus(waits: waits), stack: stack) { EmptyView() }
+    }
+}
+
 /// A Lightroom library or folder tile: choose, scan with progress, then Rescan and Open.
 private struct SourceTile: View {
     let library: Library
@@ -387,6 +400,8 @@ private struct SourceTile: View {
                  progress: .some(progress?.fraction), stack: stack, primary: openWhileScanning) {
                 ScanningButtons(cancel: { library.cancelScan(state.id) }, open: openWhileScanning)
             }
+        case .removing:
+            RemovingTile(number: numberText, glyph: glyph, name: state.name, waits: library.otherScanRunning(than: state.id), stack: stack)
         case .failed(let message) where state.record == nil:
             let retry = { state.url == nil ? library.chooseLightroomLibrary() : library.scan(state.id) }
             Tile(number: numberText, glyph: glyph, name: state.name, status: message, primary: retry) {
@@ -601,6 +616,8 @@ private struct SampleTile: View {
                  progress: .some(progress?.fraction), primary: open) {
                 ScanningButtons(cancel: { library.cancelScan(state.id) }, open: open)
             }
+        case .removing:
+            RemovingTile(number: numberText, glyph: .mirrorless, name: state.name, waits: library.otherScanRunning(than: state.id))
         case .failed(let message) where state.record == nil:
             Tile(number: numberText, glyph: .mirrorless, name: state.name, status: message, primary: { library.addSample() }) {
                 TileButton("Try again", style: .accent) { library.addSample() }

@@ -63,13 +63,13 @@ final class Library {
     let store: MediaStore
     /// Photos on the tiles (M15-03).
     let tilePhotos: TilePhotos
-    private(set) var lightroom = SourceState(id: "lightroom", kind: .lightroom)
-    private(set) var folders: [SourceState] = []
-    private(set) var applePhotos = SourceState(id: "applePhotos", kind: .applePhotos)
+    var lightroom = SourceState(id: "lightroom", kind: .lightroom)
+    var folders: [SourceState] = []
+    var applePhotos = SourceState(id: "applePhotos", kind: .applePhotos)
     /// The invented sample library: made from code, removable, never rescanned.
     private(set) var sample = SourceState(id: "sample", kind: .sample)
-    private(set) var headerPass = HeaderPass()
-    private(set) var photosAccess = PhotoKitLibrary.access
+    var headerPass = HeaderPass()
+    var photosAccess = PhotoKitLibrary.access
     private var headerTask: Task<Void, Never>?
     /// Bumped whenever results that are still growing change: a first scan
     /// committed more items, or pass two read more headers (M10-01). Open
@@ -77,7 +77,7 @@ final class Library {
     private(set) var liveGeneration = 0
     /// Sources whose running scan is their first: it commits as it goes, so
     /// its statistics fill in live. A rescan replaces the old results in one go.
-    private(set) var firstScans: Set<String> = []
+    var firstScans: Set<String> = []
     /// Apple Photos first scans waiting for their later passes (M11-01).
     private var completion = FirstScanCompletion()
     /// A source whose first scan just completed, so its statistics can open by
@@ -132,7 +132,7 @@ final class Library {
             markRunning(state.id, false)
         }
     }
-    private var scanTasks: [String: Task<Void, Never>] = [:]
+    var scanTasks: [String: Task<Void, Never>] = [:]
     /// Bumped after every scan, so open statistics know to reload.
     private(set) var scanGeneration = 0
 
@@ -405,7 +405,7 @@ final class Library {
         scan(id)
     }
 
-    private var removals: [String: Task<Bool, Never>] = [:]
+    var removals: [String: Task<Bool, Never>] = [:]
 
     /// Takes a source out of the store and forgets its date range (M14-05). M40-02: in the
     /// background, since the store has one writer and another source's scan can hold it for
@@ -582,7 +582,7 @@ final class Library {
 
     /// M34-00a: sources to rescan one after another (Stops down's note on All sources). The next
     /// starts once the one before has finished; Apple Photos once its later passes have settled.
-    private var rescanTurns: [String] = []
+    var rescanTurns: [String] = []
 
     /// Rescans `ids` one after another, from the first; ids already waiting are not added again.
     func rescanInTurn(_ ids: [String]) {
@@ -836,7 +836,7 @@ final class Library {
     /// Photos access was declined. Before a first scan that is a calm choice,
     /// not an error: the tile says how to allow it later (M6-03). Only a
     /// library that was scanned before and lost its access gets a notice.
-    private func accessDeclined() {
+    func accessDeclined() {
         if applePhotos.record != nil { post(.photosDenied) }
         finished(applePhotos.id, .idle, detail: " (Photos access not allowed)")
         // M40-04: no later passes follow, so the sources waiting their turn go on.
@@ -858,7 +858,7 @@ final class Library {
     /// Whether the user has given Album Aster the Photos library file to read
     /// camera details from. Stored, not read from the defaults, so the tile
     /// and statistics update when it changes.
-    private(set) var hasPhotosLibraryFile = false
+    var hasPhotosLibraryFile = false
 
     /// Apple Photos asks for the Photos library file as its main step (M9-02):
     /// most photos lack camera details because their originals are in iCloud.
@@ -962,7 +962,7 @@ final class Library {
     }
 
     /// Reading camera details from the Photos library's database (after it is linked, or after a rescan).
-    private(set) var readingICloudDetails = false
+    var readingICloudDetails = false
     private var photosDatabaseTask: Task<Void, Never>?
 
     /// Stops reading iCloud details before anything is written, and forgets the
@@ -1157,163 +1157,6 @@ final class Library {
         default: kind == .folder ? "Folder could not be read" : "Library could not be opened"
         }
     }
-
-    #if DEBUG
-    /// Debug: shows one of the error states without causing it (`-simulate <case>`).
-    static let simulatedCases = ["lightroom-format", "lightroom-copy", "folder-read", "photos-denied", "photos-limited", "interrupted"]
-
-    func simulate(_ name: String) {
-        switch name {
-        case "lightroom-format":
-            post(.unknownLightroomFormat("1.3"))
-            lightroom.phase = .failed(Self.message(for: LightroomError.unsupportedSchemaVersion("1.3"), kind: .lightroom))
-        case "lightroom-copy":
-            post(.couldNotRead("Lightroom", sourceId: lightroom.id, isFolder: false))
-            lightroom.phase = .failed("Library could not be opened")
-        case "folder-read":
-            post(.couldNotRead(folders.first?.name ?? "Wedding", sourceId: folders.first?.id ?? "folder", isFolder: true))
-        case "photos-denied":
-            // Declined before a first scan: a calm tile, no notice (M6-03).
-            if applePhotos.record != nil { post(.photosDenied) }
-            photosAccess = .denied
-        case "photos-limited":
-            post(.photosLimited)
-            photosAccess = .limited
-        case "interrupted":
-            post(.interrupted("Lightroom", sourceId: lightroom.id))
-        // Tile states for the minimum-window screens (M9-03); invented numbers, no real library.
-        case "lightroom-scanning":
-            lightroom.phase = .scanning(ImportProgress(itemsRead: 12_480, expectedTotal: 47_270))
-        case "lightroom-scanned":
-            lightroom.record = Self.fakeRecord(-1, kind: LightroomSource.kind, name: "Lightroom")
-            lightroom.photoCount = 47_270
-        case "photos-reading":
-            fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 6_120, pending: 9_870, notLocal: 2_422))
-            headerPass.status = .running
-        case "photos-needs-icloud":
-            fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 3_105, notLocal: 15_307))
-        case "photos-scanned":
-            fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 3_105, notLocal: 12, fromLibrary: 15_295))
-            hasPhotosLibraryFile = true
-        case "photos-no-access", "photos-access-off":
-            // M16-01: scanned, but this copy of the app may not read Photos.
-            fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 3_105, notLocal: 12, fromLibrary: 15_295))
-            hasPhotosLibraryFile = true
-            photosAccess = name == "photos-no-access" ? .notDetermined : .denied
-        case "folder-long-name":
-            var folder = SourceState(id: "/Volumes/Archive/long", kind: .folder,
-                                     url: URL(filePath: "/Volumes/Archive/Anna and Ben\u{2019}s wedding, Lake Como, June 2019", directoryHint: .isDirectory))
-            folder.record = Self.fakeRecord(-3, kind: FolderSource.kind, name: folder.name)
-            folder.photoCount = 2_318
-            folder.videoCount = 41
-            folders.append(folder)
-        case "folder-removing":
-            if !folders.isEmpty { folders[folders.count - 1].phase = .removing }
-        case "lightroom-first-scan":
-            // M10-01: a first scan past its first commit can be opened.
-            lightroom.phase = .scanning(ImportProgress(itemsRead: 12_000, expectedTotal: 47_270))
-            lightroom.record = Self.fakeRecord(-1, kind: LightroomSource.kind, name: "Lightroom")
-            firstScans.insert(lightroom.id)
-        case "photos-icloud-reading":
-            fakeApplePhotos(ApplePhotosHeaderPass.Coverage(read: 3_105, notLocal: 15_307))
-            hasPhotosLibraryFile = true
-            readingICloudDetails = true
-        case "folder-scanning":
-            var folder = SourceState(id: "/Volumes/Archive/scanning", kind: .folder,
-                                     url: URL(filePath: "/Volumes/Archive/Iceland 2024", directoryHint: .isDirectory))
-            folder.phase = .scanning(ImportProgress(itemsRead: 640, expectedTotal: nil))
-            folders.append(folder)
-        default: break
-        }
-    }
-
-    /// Rendered screens and UI tests (M15-07): a folder of invented photos in
-    /// the app's own temporary folder, added and scanned without the open dialog.
-    func addInventedFolder(named name: String = "Invented trips") {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "invented-\(UUID().uuidString)/\(name)", directoryHint: .isDirectory)
-        guard (try? InventedPhotos.write(into: folder)) != nil else { return }
-        let id = Self.folderId(folder)
-        folders.append(SourceState(id: id, kind: .folder, url: folder))
-        scan(id)
-    }
-
-    /// M28-05: the large invented library (about 88,000 photos, never anyone's own) as one
-    /// folder source, for UI tests (isolated runs only): the sample and the fixture fold no
-    /// list, this one folds on every statistic. The folder itself is empty and never scanned;
-    /// its items go straight into the store under the folder's location.
-    func addLargeInventedFolder() {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "invented-\(UUID().uuidString)/Invented large", directoryHint: .isDirectory)
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return }
-        folders.append(SourceState(id: Self.folderId(folder), kind: .folder, url: folder))
-        let location = FolderSource(folder: folder).location
-        Task.detached { [store] in
-            _ = try? store.importSource(LargeInventedFolderSource(location: location))
-            await MainActor.run { self.refresh() }
-        }
-    }
-
-    /// M30b-00: invented gear with names of chosen lengths as one folder source, for the panel
-    /// checks (isolated runs only). Like the large invented folder, its items go straight into
-    /// the store under the folder's location; the folder itself is empty and never scanned.
-    func addGearNamesFolder() {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "invented-\(UUID().uuidString)/Invented gear names", directoryHint: .isDirectory)
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return }
-        folders.append(SourceState(id: Self.folderId(folder), kind: .folder, url: folder))
-        let location = FolderSource(folder: folder).location
-        Task.detached { [store] in
-            _ = try? store.importSource(GearNamesFolderSource(location: location))
-            await MainActor.run { self.refresh() }
-        }
-    }
-
-    /// M34-00a: a folder of invented photos as 1.4.0 read them (no maximum aperture read), for
-    /// the rescan note's fit check (isolated runs only). Its items go straight into the store
-    /// under the folder's location; the folder itself is empty and never scanned.
-    func addBefore15Folder(named name: String) {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "invented-\(UUID().uuidString)/\(name)", directoryHint: .isDirectory)
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return }
-        folders.append(SourceState(id: Self.folderId(folder), kind: .folder, url: folder))
-        let location = FolderSource(folder: folder).location
-        Task.detached { [store] in
-            _ = try? store.importSource(Before15FolderSource(location: location, name: name))
-            await MainActor.run { self.refresh() }
-        }
-    }
-
-    /// M19-01: the synthetic Lightroom library of the core's tests, written into the
-    /// temporary folder and opened as the Lightroom library (isolated runs only), so
-    /// the Lightroom tile can be scanned, rescanned and dropped on without anyone's library.
-    func addFixtureLightroom() {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "fixture-\(UUID().uuidString)", directoryHint: .isDirectory)
-        guard let url = try? FixtureLightroom.write(into: folder) else { return }
-        open(url)
-    }
-
-    /// M40-04: `ids` waiting to be rescanned after Apple Photos, whose access is then refused,
-    /// as `scanApplePhotos` finds it. No question is asked and no photo library is read.
-    func simulatePhotosRefused(thenRescan ids: [String]) {
-        applePhotos.phase = .scanning(nil)
-        rescanTurns = ids
-        accessDeclined()
-    }
-
-    /// Waits until no scan or removal is running, for rendered screens.
-    func waitForScans() async {
-        while let task = scanTasks.values.first { await task.value }
-        while !removals.isEmpty || all.contains(where: \.isRemoving) { try? await Task.sleep(for: .milliseconds(10)) }
-    }
-
-    private static func fakeRecord(_ id: Int64, kind: String, name: String) -> SourceRecord {
-        SourceRecord(id: id, kind: kind, name: name, location: name, importedAt: Date.now.ISO8601Format())
-    }
-
-    private func fakeApplePhotos(_ coverage: ApplePhotosHeaderPass.Coverage) {
-        applePhotos.record = Self.fakeRecord(-2, kind: ApplePhotosSource.kind, name: "Apple Photos")
-        applePhotos.photoCount = coverage.photos
-        headerPass.coverage = coverage
-        photosAccess = .full
-    }
-    #endif
 }
 
 /// Enables items in an open dialog by name (M9-01), and turns away a wrong

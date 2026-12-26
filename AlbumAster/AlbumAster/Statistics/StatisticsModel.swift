@@ -207,10 +207,12 @@ final class StatisticsModel {
         if splitCounted[statistic.id]?.split == split.id { return }
         let mine = serial
         let store = store, filters = filters, histogram = histogram
-        let counted = await Task.detached(priority: .userInitiated) {
+        let problems = ReadProblems()
+        let counted = await Self.counting(problems) {
             Self.countSplit(statistic, split: split, filters: filters, histogram: histogram, statistics: Statistics(store: store))
         }.value
         guard mine == serial, filters == self.filters, splitChoice(statistic.id) == split.id else { return }
+        note(problems)
         // Counted ahead meanwhile: the same numbers, already showing.
         if splitCounted[statistic.id] == nil { withAnimation(Self.change) { splitCounted[statistic.id] = counted } }
         countAhead()
@@ -237,7 +239,7 @@ final class StatisticsModel {
     nonisolated static func countSplit(_ statistic: Statistic, split: Split, filters: FilterSet, histogram: MonthHistogram,
                                        statistics: Statistics, order: SeriesOrder? = nil) -> SplitCounted {
         let (dimension, filters) = splitQuery(statistic, filters: filters, histogram: histogram)
-        let counts = (try? statistics.splitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters)) ?? []
+        let counts = ReadProblems.read { try statistics.splitCounts(dimension, by: split.dimension, measure: statistic.measure, filters: filters) } ?? []
         return splitCounted(statistic, split: split, dimension: dimension, counts: counts, order: order)
     }
 
@@ -300,19 +302,20 @@ final class StatisticsModel {
         let plan = overTimePlan(statistic, filters: filters, histogram: histogram)
         // Years' groups added up from the same counts: one query in all.
         if plan.yearsFromCounts {
-            let counts = (try? statistics.splitCounts(plan.counted, by: plan.time, measure: statistic.measure, filters: plan.filters)) ?? []
+            let counts = ReadProblems.read { try statistics.splitCounts(plan.counted, by: plan.time, measure: statistic.measure, filters: plan.filters) } ?? []
             return plan.assemble(counts: counts, years: nil)
         }
         // A statistic that counts only some photos (Phone cameras: phones only) needs Years' own
         // query; the two read side by side (the app's store allows reads at the same time).
         let both = OverTimeReads()
-        DispatchQueue.concurrentPerform(iterations: 2) { index in
+        let problems = ReadProblems.current
+        DispatchQueue.concurrentPerform(iterations: 2) { index in ReadProblems.$current.withValue(problems) {
             if index == 0 {
-                both.counts = (try? statistics.splitCounts(plan.counted, by: plan.time, measure: statistic.measure, filters: plan.filters)) ?? []
+                both.counts = ReadProblems.read { try statistics.splitCounts(plan.counted, by: plan.time, measure: statistic.measure, filters: plan.filters) } ?? []
             } else {
-                both.years = (try? statistics.groupedCounts(plan.time, measure: years.measure, filters: plan.yearsFilters)) ?? []
+                both.years = ReadProblems.read { try statistics.groupedCounts(plan.time, measure: years.measure, filters: plan.yearsFilters) } ?? []
             }
-        }
+        } }
         return plan.assemble(counts: both.counts, years: both.years)
     }
 
@@ -391,10 +394,12 @@ final class StatisticsModel {
         }
         let mine = serial
         let store = store, filters = filters, histogram = histogram
-        let (counted, overTime) = await Task.detached(priority: .userInitiated) {
+        let problems = ReadProblems()
+        let (counted, overTime) = await Self.counting(problems) {
             Self.countWithOverTime(statistic, filters: filters, histogram: histogram, statistics: Statistics(store: store))
         }.value
         guard mine == serial, filters == self.filters, showsOverTime(statistic), overTimeCounted[statistic.id] == nil else { return }
+        note(problems)
         withAnimation(Self.change) {
             groups[statistic.id] = counted.groups
             countedBy[statistic.id] = counted.dimension
@@ -639,8 +644,24 @@ final class StatisticsModel {
         filters.dateRange != nil && histogram.undated > 0 ? histogram.undated : nil
     }
 
+    /// M40-06: the last count could not read the store, so nothing drawn does not mean no photos.
+    private(set) var readFailed = false
+
+    /// Runs `work` off the main thread, noting in `problems` every read of the store that fails.
+    nonisolated private static func counting<T: Sendable>(_ problems: ReadProblems, _ work: @escaping @Sendable () -> T) -> Task<T, Never> {
+        Task.detached(priority: .userInitiated) { ReadProblems.$current.withValue(problems, operation: work) }
+    }
+
+    private func note(_ problems: ReadProblems) {
+        if readFailed != !problems.isEmpty { readFailed = !problems.isEmpty }
+        for problem in problems.descriptions.prefix(1) {
+            FileHandle.standardError.write(Data("Album Aster: a count could not read the store: \(problem)\n".utf8))
+        }
+    }
+
     /// Why a chart has nothing to draw, in plain words.
     func emptyReason(for statistic: Statistic, summary: StatisticSummary? = nil) -> String {
+        if readFailed { return "These numbers could not be read. Quit Album Aster and open it again." }
         if let summary, isEmptyRange(summary), !scanInProgress {
             if lens != nil, statistic.hasLensPicker { return "No photos with this lens in this range." }
             if statistic.id == "phoneCameras", rangeCount > 0 { return "None of the photos in this range were taken with a phone." }
@@ -719,7 +740,7 @@ final class StatisticsModel {
     /// One source, or all sources except the sample library.
     nonisolated private static func sources(store: MediaStore, sourceId: Int64?) -> Set<Int64> {
         if let sourceId { return [sourceId] }
-        return (try? FilterSet.allSources(in: store))?.sourceIds ?? []
+        return ReadProblems.read { try FilterSet.allSources(in: store) }?.sourceIds ?? []
     }
 
     /// Every full load takes a number. A load, re-count or lens change keeps
@@ -743,7 +764,7 @@ final class StatisticsModel {
         var filters = filters
         if !statistic.hasLensPicker { filters.lens = nil }
         let dimension = dimension(of: statistic, filters: filters, histogram: histogram)
-        let groups = (try? statistics.groupedCounts(dimension, measure: statistic.measure, filters: filters)) ?? []
+        let groups = ReadProblems.read { try statistics.groupedCounts(dimension, measure: statistic.measure, filters: filters) } ?? []
         return (groups, dimension.id)
     }
 
@@ -752,7 +773,7 @@ final class StatisticsModel {
         guard filters.dateRange != nil else { return photoCount }
         var filters = filters
         filters.lens = nil
-        return ((try? Statistics(store: store).groupedCounts(.year, filters: filters)) ?? []).reduce(0) { $0 + Int($1.value) }
+        return (ReadProblems.read { try Statistics(store: store).groupedCounts(.year, filters: filters) } ?? []).reduce(0) { $0 + Int($1.value) }
     }
 
     /// Loads every statistic, the one showing first. Safe to await before
@@ -770,7 +791,8 @@ final class StatisticsModel {
         discardAhead()
         fullLoadRunning = true
         let store = store, sourceId = sourceId
-        let ids = await Task.detached { Self.sources(store: store, sourceId: sourceId) }.value
+        let problems = ReadProblems()
+        let ids = await Self.counting(problems) { Self.sources(store: store, sourceId: sourceId) }.value
         guard mine == serial else { return }
         filters.sourceIds = ids
         // M28-04: a scan or a source changed what My gear counts. M29-03: what it shows stays
@@ -786,12 +808,12 @@ final class StatisticsModel {
         // M15-00: the statistic on screen and the band's count first, so the chart and
         // the label move together at once; then everything else. On a first load the
         // brand ranking comes too, so the chart draws in its colours.
-        let quick = await Task.detached(priority: .userInitiated) { () -> Quick in
+        let quick = await Self.counting(problems) { () -> Quick in
             let statistics = Statistics(store: store)
             // Brand colours come from the ranking of all real sources together, so a
             // brand has one colour whichever source is open.
-            let allBrands = firstLoad ? (try? statistics.brandOrder()) ?? [] : nil
-            let histogram = (try? statistics.monthHistogram(filters: filters)) ?? MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
+            let allBrands = firstLoad ? ReadProblems.read { try statistics.brandOrder() } ?? [] : nil
+            let histogram = ReadProblems.read { try statistics.monthHistogram(filters: filters) } ?? MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
             var ranged = filters
             ranged.dateRange = chosen?.clamped(to: histogram)
             let photoCount = Self.photoCount(store: store, filters: ranged)
@@ -824,9 +846,9 @@ final class StatisticsModel {
         let kept = Loaded(groups: [:], countedBy: [:], splits: [:], overTimes: [:], allLenses: lenses, lensBrands: lensBrands, photoCount: 0, rangeCount: 0,
                           brandOrder: brandOrder, sourceCount: sourceCount, coverage: headerCoverage, lensCropFactor: nil,
                           histogram: histogram, range: nil)
-        let result = await Task.detached(priority: .userInitiated) { () -> Loaded in
+        let result = await Self.counting(problems) { () -> Loaded in
             let statistics = Statistics(store: store)
-            let histogram = (try? statistics.monthHistogram(filters: filters)) ?? MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
+            let histogram = ReadProblems.read { try statistics.monthHistogram(filters: filters) } ?? MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
             // The remembered range on the track as it is now: clamped after a rescan,
             // an open end reaching whatever is newest.
             var filters = filters
@@ -853,7 +875,7 @@ final class StatisticsModel {
             }
             var crop: Double?
             if let lens = filters.lens {
-                crop = try? statistics.cropFactor(forLens: lens, filters: filters)
+                crop = ReadProblems.read { try statistics.cropFactor(forLens: lens, filters: filters) } ?? nil
             }
             var unranged = filters
             unranged.lens = nil
@@ -874,21 +896,22 @@ final class StatisticsModel {
             }
             // The lens picker lists every lens of the source, whatever the range (M14-04).
             let allLenses = filters.dateRange == nil ? groups["lenses"] ?? []
-                : (try? statistics.groupedCounts(.lensName, filters: unranged)) ?? []
+                : ReadProblems.read { try statistics.groupedCounts(.lensName, filters: unranged) } ?? []
             // M33-03: the sources (not the sample) whose photos' maxima are not read yet.
-            let toRescan = ((try? store.sources()) ?? []).filter { filters.sourceIds?.contains($0.id) ?? true }
-                .filter { $0.kind != SampleSource.kind && ((try? store.needsRescanForMaximums($0.id)) ?? false) }
+            let toRescan = (ReadProblems.read { try store.sources() } ?? []).filter { filters.sourceIds?.contains($0.id) ?? true }
+                .filter { source in source.kind != SampleSource.kind && (ReadProblems.read { try store.needsRescanForMaximums(source.id) } ?? false) }
             return Loaded(groups: groups, countedBy: countedBy, splits: splitCounts, overTimes: overTimeCounts, allLenses: allLenses,
                           // Colours hold still whatever the range: a lens keeps its brand's colour.
-                          lensBrands: (try? statistics.lensBrands(filters: unranged)) ?? [:],
+                          lensBrands: ReadProblems.read { try statistics.lensBrands(filters: unranged) } ?? [:],
                           photoCount: photoCount,
                           rangeCount: Self.rangeCount(store: store, filters: filters, photoCount: photoCount),
-                          brandOrder: (try? statistics.brandOrder()) ?? [],
-                          sourceCount: ((try? store.sources()) ?? []).count,
+                          brandOrder: ReadProblems.read { try statistics.brandOrder() } ?? [],
+                          sourceCount: (ReadProblems.read { try store.sources() } ?? []).count,
                           coverage: Self.coverage(store: store, sourceId: sourceId), lensCropFactor: crop,
                           histogram: histogram, range: filters.dateRange, toRescan: toRescan)
         }.value
         guard mine == serial, generation == rangeGeneration else { return }
+        note(problems)
         var loaded = result.groups
         var loadedBy = result.countedBy
         var loadedSplits = result.splits
@@ -974,15 +997,15 @@ final class StatisticsModel {
     static let change = Animation.easeInOut(duration: 0.35)
 
     nonisolated private static func photoCount(store: MediaStore, filters: FilterSet) -> Int {
-        let ids = filters.sourceIds.map(Array.init) ?? ((try? store.sources()) ?? []).map(\.id)
-        return ids.reduce(0) { $0 + ((try? store.itemCount(inSource: $1, kind: .photo)) ?? 0) }
+        let ids = filters.sourceIds.map(Array.init) ?? (ReadProblems.read { try store.sources() } ?? []).map(\.id)
+        return ids.reduce(0) { count, id in count + (ReadProblems.read { try store.itemCount(inSource: id, kind: .photo) } ?? 0) }
     }
 
     /// Apple Photos camera details come from file headers read in pass two.
     nonisolated private static func coverage(store: MediaStore, sourceId: Int64?) -> ApplePhotosHeaderPass.Coverage? {
-        guard let photos = (try? store.sources())?.first(where: { $0.kind == ApplePhotosSource.kind }),
+        guard let photos = ReadProblems.read({ try store.sources() })?.first(where: { $0.kind == ApplePhotosSource.kind }),
               sourceId == nil || sourceId == photos.id else { return nil }
-        return try? ApplePhotosHeaderPass.coverage(store: store, sourceId: photos.id)
+        return ReadProblems.read { try ApplePhotosHeaderPass.coverage(store: store, sourceId: photos.id) }
     }
 
     // MARK: the date range (M14-03)
@@ -1074,11 +1097,12 @@ final class StatisticsModel {
         // number as its query, so a tick runs one query, not two. While a scan feeds the store
         // the histogram may be behind it: then the query.
         let fromHistogram = !scanInProgress && !isPartial
+        let problems = ReadProblems()
         let start = ContinuousClock.now
         #if DEBUG
         TickProbe.mark("recount starts", at: start)
         #endif
-        let result = await Task.detached(priority: .userInitiated) { () -> ((groups: [GroupCount], dimension: String), Int, SplitCounted?, OverTimeCounted?) in
+        let result = await Self.counting(problems) { () -> ((groups: [GroupCount], dimension: String), Int, SplitCounted?, OverTimeCounted?) in
             #if DEBUG
             let began = ContinuousClock.now
             defer { Task { @MainActor in TickProbe.mark("query begins", at: began) } }
@@ -1099,6 +1123,7 @@ final class StatisticsModel {
         TickProbe.mark("back on the main actor")
         #endif
         guard mine == serial, myLive == liveSerial, filters == self.filters, generation == rangeGeneration else { return }
+        note(problems)
         groups[statistic.id] = result.0.groups
         countedBy[statistic.id] = result.0.dimension
         splitCounted[statistic.id] = splitChoice(statistic.id) == result.2?.split ? result.2 : nil
@@ -1509,13 +1534,14 @@ final class StatisticsModel {
         let store = store, sourceId = sourceId, statistic = selected, split = split(for: selected)
         let overTime = showsOverTime(selected)
         var filters = filters
-        filters.sourceIds = await Task.detached { Self.sources(store: store, sourceId: sourceId) }.value
+        let problems = ReadProblems()
+        filters.sourceIds = await Self.counting(problems) { Self.sources(store: store, sourceId: sourceId) }.value
         let asked = filters, chosen = chosenRange, generation = rangeGeneration
-        let result = await Task.detached(priority: .userInitiated) { () -> Refreshed in
+        let result = await Self.counting(problems) { () -> Refreshed in
             let statistics = Statistics(store: store)
-            let histogram = (try? statistics.monthHistogram(filters: filters)) ?? MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
+            let histogram = ReadProblems.read { try statistics.monthHistogram(filters: asked) } ?? MonthHistogram(counts: [:], start: nil, end: nil, earlier: 0, undated: 0)
             // A range set during a first scan is kept as the track grows.
-            var filters = filters
+            var filters = asked
             filters.dateRange = chosen?.clamped(to: histogram)
             let withOverTime = overTime ? Self.countWithOverTime(statistic, filters: filters, histogram: histogram, statistics: statistics) : nil
             let counted = withOverTime?.0 ?? Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics)
@@ -1524,10 +1550,11 @@ final class StatisticsModel {
             return Refreshed(range: filters.dateRange, counted: counted, split: splitCounted, overTime: withOverTime?.1, photoCount: photoCount,
                              rangeCount: Self.rangeCount(store: store, filters: filters, photoCount: photoCount),
                              coverage: Self.coverage(store: store, sourceId: sourceId),
-                             sourceCount: ((try? store.sources()) ?? []).count, histogram: histogram)
+                             sourceCount: (ReadProblems.read { try store.sources() } ?? []).count, histogram: histogram)
         }.value
         guard mine == serial, myLive == liveSerial, asked.lens == self.filters.lens, chosen == chosenRange,
               generation == rangeGeneration else { return }
+        note(problems)
         self.filters.sourceIds = asked.sourceIds
         self.filters.dateRange = result.range
         // M34-01: while a handle moves, the numbers land at once. A 0.35 s move to them, started
@@ -1568,7 +1595,8 @@ final class StatisticsModel {
         let mine = serial
         let store = store, filters = filters, histogram = histogram
         let overTime = Set(lensed.filter(showsOverTime).map(\.id))
-        let (counted, crop) = await Task.detached(priority: .userInitiated) {
+        let problems = ReadProblems()
+        let (counted, crop) = await Self.counting(problems) {
             () -> ([String: ((groups: [GroupCount], dimension: String), OverTimeCounted?)], Double?) in
             let statistics = Statistics(store: store)
             var counted: [String: ((groups: [GroupCount], dimension: String), OverTimeCounted?)] = [:]
@@ -1580,10 +1608,11 @@ final class StatisticsModel {
                     counted[statistic.id] = (Self.count(statistic, filters: filters, histogram: histogram, statistics: statistics), nil)
                 }
             }
-            let crop = filters.lens.flatMap { try? statistics.cropFactor(forLens: $0, filters: filters) }
+            let crop = filters.lens.flatMap { lens in ReadProblems.read { try statistics.cropFactor(forLens: lens, filters: filters) } ?? nil }
             return (counted, crop)
         }.value
         guard mine == serial, filters.lens == self.filters.lens else { return }
+        note(problems)
         for statistic in lensed {
             guard let (groups, grid) = counted[statistic.id] else { continue }
             self.groups[statistic.id] = groups.groups
